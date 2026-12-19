@@ -9,9 +9,10 @@ Invoke-WithFoundationTools {
             throw "Set $name explicitly before verification; see web\README.md for offline build values."
         }
     }
-    $env:ALIZEP_OPENAPI_OUTPUT = Join-Path (Get-Location) 'Api\openapi.json'
-    $solution = Join-Path 'Api' 'Api.slnx'
-    $testProject = Join-Path 'Api.Tests' 'Api.Tests.csproj'
+    $schema = Join-Path 'api' 'Api' 'openapi.json'
+    $env:ALIZEP_OPENAPI_OUTPUT = Join-Path (Get-Location) $schema
+    $solution = Join-Path 'api' 'Api.slnx'
+    $testProject = Join-Path 'api' 'Api.Tests' 'Api.Tests.csproj'
     Write-Host '== Contract-drift regression (isolated Git fixture) =='
     Invoke-CheckedNative 'pwsh' @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'test-contract-drift.ps1'))
     Write-Host '== Locked backend restore, Release build and all MTP tests =='
@@ -22,7 +23,7 @@ Invoke-WithFoundationTools {
     Write-Host '== Frozen frontend install and deterministic contract generation =='
     Invoke-FoundationPnpm @('install', '--frozen-lockfile')
     Invoke-FoundationPnpm @('run', 'api:generate')
-    $contract = @((Join-Path 'Api' 'openapi.json'), (Join-Path 'web' 'lib\generated\api.ts'))
+    $contract = @($schema, (Join-Path 'web' 'lib\generated\api.ts'))
     $first = @($contract | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash })
     Invoke-CheckedNative 'dotnet' @('test', '--project', $testProject,
         '-c', 'Release', '--no-build', '--no-restore', '--', '--filter-class', '*OpenApiTests')

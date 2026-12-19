@@ -27,7 +27,7 @@ describe("noncredential environment templates", () => {
   });
 
   it("supplies server-only placeholders and exact browser origins", () => {
-    const env = template("../../Api/.env.example");
+    const env = template("../../api/Api/.env.example");
     expect(env.Clerk__BackendSecret).toContain("REPLACE_WITH_");
     expect(env.Clerk__WebhookSecret).toContain("REPLACE_WITH_");
     expect(env.ConnectionStrings__Postgres).toContain("REPLACE_WITH_");

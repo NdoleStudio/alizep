@@ -7,17 +7,18 @@ starts with the Phase 1 foundation: organisation workspaces, Clerk authenticatio
 and roles, integration API keys, and a generated API client. The ledger and
 currency engine are the next phase.
 
-| Component              | Purpose                                                                        |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| [Api](Api/README.md)   | .NET 10 API, PostgreSQL schema and explicit EF Core migrations                 |
-| [Api.Tests](Api.Tests) | API and PostgreSQL integration tests using Testcontainers                      |
-| [web](web/README.md)   | Static Next.js export, Material UI and browser-side Clerk React authentication |
-| [scripts](scripts)     | Reproducible build, contract and browser checks                                |
+| Component                      | Purpose                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| [api/Api](api/README.md)       | .NET 10 API, PostgreSQL schema and explicit EF Core migrations                 |
+| [api/Api.Tests](api/Api.Tests) | API and PostgreSQL integration tests using Testcontainers                      |
+| [web](web/README.md)           | Static Next.js export, Material UI and browser-side Clerk React authentication |
+| [scripts](scripts)             | Reproducible build, contract and browser checks                                |
 
 ## Development
 
 Use the pinned .NET SDK in `global.json`, Node version in `.node-version` and
-pnpm version in `web/package.json`. The [API guide](Api/README.md) covers
+pnpm version in `web/package.json`. Open `api\Api.slnx` for both backend projects.
+The [API guide](api/README.md) covers
 PostgreSQL, migrations and server-side Clerk settings. The
 [web guide](web/README.md) covers public build settings, local development and
 the separate live Clerk checks. Start with the `.env.example` files and keep

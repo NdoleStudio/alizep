@@ -96,7 +96,7 @@ options/selectors from being interpreted as intended.
 Only one dependency lock, `pnpm-lock.yaml`, is maintained. Do not use npm install.
 The private `tooling/eslint` workspace isolates the lint compiler from the app.
 
-Pre-commit excludes `web` and the generated `Api\openapi.json` from the root formatter.
+Pre-commit excludes `web` and the generated `api\Api\openapi.json` from the root formatter.
 Web changes run whole-workspace local `scripts\check-web.ps1` hooks using the
 same pinned tool discovery, with no filenames passed to the runners. Install
 dependencies first; hooks never restore or bypass checks. The format hook
@@ -159,14 +159,14 @@ The release-age policy is documented in
 The .NET public contract is exported without live Clerk credentials:
 
 ```powershell
-$env:ALIZEP_OPENAPI_OUTPUT = Join-Path (Get-Location) 'Api\openapi.json'
-dotnet test --project Api.Tests\Api.Tests.csproj -- --filter-class '*OpenApiTests'
+$env:ALIZEP_OPENAPI_OUTPUT = Join-Path (Get-Location) 'api\Api\openapi.json'
+dotnet test --project api\Api.Tests\Api.Tests.csproj -- --filter-class '*OpenApiTests'
 corepack pnpm@12.10.1 --dir web run api:generate
 ```
 
 Use the pinned repository .NET SDK. The test runner is Microsoft.Testing.Platform,
 so use `--project` / `--solution`, not positional test project arguments.
-Commit `Api\openapi.json` and `web\lib\generated\api.ts` together. The generator's
+Commit `api\Api\openapi.json` and `web\lib\generated\api.ts` together. The generator's
 programmatic option is `fileName`, not CLI `name`; it cleans only its generated
 output directory. Never hand-edit generated code.
 
