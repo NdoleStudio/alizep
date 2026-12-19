@@ -1,0 +1,48 @@
+:root {
+  color-scheme: dark;
+  background: #121212;
+  color: #fff;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+.skip-link {
+  position: absolute;
+  left: 16px;
+  top: -80px;
+  padding: 12px;
+  background: #121212;
+  z-index: 1500;
+}
+
+.skip-link:focus {
+  top: 8px;
+}
+
+.cl-rootBox,
+.cl-cardBox {
+  max-width: 100%;
+}
+
+:focus-visible {
+  outline: 2px solid #90caf9;
+  outline-offset: 4px;
+}
+
+::selection {
+  background: #90caf9;
+  color: #121212;
+}

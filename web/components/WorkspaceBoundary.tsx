@@ -1,0 +1,185 @@
+"use client";
+
+import { CreateOrganization, useAuth } from "@clerk/react";
+import { Alert, Button, Stack, Typography } from "@mui/material";
+import { useQuery } from "@tanstack/react-query";
+import { createContext, useContext, type ReactNode } from "react";
+import { ApiError } from "@/lib/api";
+import { validateApiUrl } from "@/lib/api-config";
+import { useApi } from "@/lib/use-api";
+import type { OrganisationResponse } from "@/lib/generated/api";
+import { SignInControl } from "@/components/AppShell";
+
+const WorkspaceContext = createContext<OrganisationResponse | null>(null);
+export const workspaceKey = (
+  userId: string | null | undefined,
+  orgId: string | null | undefined,
+) => ["workspace", userId, orgId] as const;
+
+export function useWorkspace() {
+  const workspace = useContext(WorkspaceContext);
+  if (!workspace) throw new Error("WorkspaceBoundary is required");
+  return workspace;
+}
+
+export function LoadingState({ children }: { children: ReactNode }) {
+  return (
+    <Typography role="status" aria-live="polite">
+      {children}
+    </Typography>
+  );
+}
+
+export function WorkspaceError({
+  error,
+  retry,
+}: {
+  error: unknown;
+  retry: () => void;
+}) {
+  const status = error instanceof ApiError ? error.status : 0;
+  const title =
+    {
+      401: "Sign in again",
+      403: "Access denied",
+      404: "Workspace unavailable",
+      503: "Service temporarily unavailable",
+    }[status] ?? "Unable to load workspace";
+  const message =
+    {
+      401: "Your session could not be verified. Use your account menu to sign out and sign in again.",
+      403: "Your current role cannot access this workspace. Contact an organisation admin.",
+      404: "This organisation is unavailable. Choose another organisation or contact an admin.",
+      503: "A required service is unavailable. Please try again shortly.",
+    }[status] ??
+    "Check your connection and try again. No workspace settings have been changed.";
+  return (
+    <Stack spacing={2}>
+      <Alert severity="error">
+        <strong>{title}</strong>
+        <br />
+        {message}
+      </Alert>
+      <Button onClick={retry} sx={{ alignSelf: "flex-start" }}>
+        Try again
+      </Button>
+    </Stack>
+  );
+}
+
+function WorkspaceQuery({
+  children,
+  onboarding,
+}: {
+  children: ReactNode;
+  onboarding?: ReactNode;
+}) {
+  const { userId, orgId, orgRole } = useAuth();
+  const api = useApi();
+  const query = useQuery({
+    queryKey: workspaceKey(userId, orgId),
+    queryFn: async ({ signal }) => {
+      const { data } = await api.organisations.getCurrentOrganisation({
+        signal,
+      });
+      if (data.clerkOrganisationId !== orgId)
+        throw new Error("Workspace identity mismatch");
+      return data;
+    },
+  });
+  if (query.isPending) return <LoadingState>Loading workspace…</LoadingState>;
+  if (query.error) {
+    if (
+      query.error instanceof ApiError &&
+      query.error.status === 404 &&
+      query.error.code === "workspace_not_initialised"
+    ) {
+      if (orgRole !== "org:admin")
+        return (
+          <Alert severity="info">
+            An admin must finish setting up this workspace
+          </Alert>
+        );
+      return (
+        onboarding ?? (
+          <Stack spacing={2}>
+            <Typography>
+              This organisation does not have a workspace yet.
+            </Typography>
+            <Button
+              href="/onboarding/"
+              variant="contained"
+              sx={{ alignSelf: "flex-start" }}
+            >
+              Set up workspace
+            </Button>
+          </Stack>
+        )
+      );
+    }
+    return (
+      <WorkspaceError
+        error={query.error}
+        retry={() => {
+          void query.refetch();
+        }}
+      />
+    );
+  }
+  return (
+    <WorkspaceContext.Provider value={query.data}>
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+export function WorkspaceBoundary({
+  children,
+  onboarding,
+}: {
+  children: ReactNode;
+  onboarding?: ReactNode;
+}) {
+  const { isLoaded, isSignedIn, orgId } = useAuth();
+  if (!isLoaded) return <LoadingState>Loading sign-in…</LoadingState>;
+  if (!isSignedIn)
+    return (
+      <Stack spacing={2}>
+        <Typography>Sign in to access your workspace.</Typography>
+        <BoxedSignIn />
+      </Stack>
+    );
+  if (!orgId)
+    return (
+      <Stack spacing={3}>
+        <Typography variant="h2">Choose an organisation</Typography>
+        <Typography>
+          Use the organisation switcher above, or create an organisation to get
+          started.
+        </Typography>
+        <CreateOrganization
+          routing="hash"
+          afterCreateOrganizationUrl="/onboarding/"
+        />
+      </Stack>
+    );
+  try {
+    validateApiUrl(process.env.NEXT_PUBLIC_API_URL);
+  } catch {
+    return (
+      <Alert severity="error">
+        Workspace connection is not configured. Ask the site administrator to
+        configure NEXT_PUBLIC_API_URL and rebuild the site.
+      </Alert>
+    );
+  }
+  return <WorkspaceQuery onboarding={onboarding}>{children}</WorkspaceQuery>;
+}
+
+function BoxedSignIn() {
+  return (
+    <div>
+      <SignInControl />
+    </div>
+  );
+}

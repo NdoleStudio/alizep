@@ -1,0 +1,16 @@
+.vscode/
+.idea/
+.vs/
+.worktrees/
+.superpowers/
+.tools/
+**/bin/
+**/obj/
+artifacts/
+**/TestResults/
+**/test-results/
+.env
+.env*.local
+appsettings.json
+appsettings.Development.json
+google-credentials.json

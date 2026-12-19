@@ -1,0 +1,294 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type {
+  ApiKeySummary,
+  CreatedApiKeyResponse,
+  OrganisationResponse,
+} from "../lib/generated/api";
+
+test.describe("static export (no live authentication claim)", () => {
+  test.beforeEach(async ({ page }) => {
+    // Keep offline checks offline. Do not replace Clerk with an authenticated mock.
+    await page.route("**/*", (route) =>
+      new URL(route.request().url()).origin === "http://127.0.0.1:4173"
+        ? route.continue()
+        : route.abort(),
+    );
+  });
+  for (const [path, heading] of [
+    ["/", "Alizep"],
+    ["/dashboard/", "Workspace"],
+    ["/onboarding/", "Set up workspace"],
+    ["/settings/", "Settings"],
+  ]) {
+    test(`serves and reloads ${path}`, async ({ page, request }) => {
+      expect((await request.get(path)).status()).toBe(200);
+      const response = await page.goto(`${path}?return_to=%2Fsettings%2F`);
+      expect(response?.status()).toBe(200);
+      await expect(
+        page.getByRole("heading", { name: heading, exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("navigation", { name: "Main navigation" }),
+      ).toBeVisible();
+      expect((await page.reload())?.status()).toBe(200);
+      await expect(
+        page.getByRole("heading", { name: heading, exact: true }),
+      ).toBeVisible();
+      await expect(page.getByLabel("New API key")).toHaveCount(0);
+      expect(await page.getByText("(mock)", { exact: false }).count()).toBe(0);
+    });
+  }
+  test("does not mask unknown paths with an SPA fallback", async ({
+    request,
+  }) => {
+    expect((await request.get("/not-a-foundation-route/")).status()).toBe(404);
+    expect((await request.get("/tests/browser/index.html")).status()).toBe(404);
+  });
+  test("exported assets contain no test-only auth fixture", () => {
+    const files = readdirSync("out", {
+      withFileTypes: true,
+      recursive: true,
+    }).filter((file) => file.isFile() && /\.(js|html)$/.test(file.name));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const source = readFileSync(join(file.parentPath, file.name), "utf8");
+      for (const marker of [
+        "browser-test-token",
+        "not-a-credential-browser-display-only",
+        "Switch organisation (mock)",
+        "org_browser",
+      ])
+        expect(
+          source.includes(marker),
+          `test-only marker in exported ${file.name}`,
+        ).toBe(false);
+    }
+  });
+});
+
+const workspace: OrganisationResponse = {
+  id: "11111111-1111-4111-8111-111111111111",
+  clerkOrganisationId: "org_browser",
+  baseCurrency: "XAF",
+  timeZone: "Africa/Douala",
+};
+const key: ApiKeySummary = {
+  id: "33333333-3333-4333-8333-333333333333",
+  name: "Order sender",
+  scopes: ["financial:read"],
+  createdAt: "2026-10-07T10:00:00Z",
+  revokedAt: null,
+};
+const created: CreatedApiKeyResponse = {
+  key,
+  token: "not-a-credential-browser-display-only",
+};
+async function fixture(
+  page: Page,
+  options: {
+    listError?: boolean;
+    createError?: boolean;
+    revokeError?: boolean;
+  } = {},
+) {
+  let keys: ApiKeySummary[] = [];
+  let other = false;
+  const calls: string[] = [];
+  await page.route("https://api.alizep.test/**", async (route) => {
+    const request = route.request();
+    calls.push(request.method());
+    if (request.url().endsWith("/current")) {
+      await route.fulfill({
+        json: other
+          ? {
+              ...workspace,
+              id: "22222222-2222-4222-8222-222222222222",
+              clerkOrganisationId: "org_other",
+            }
+          : workspace,
+      });
+    } else if (request.method() === "POST") {
+      if (options.createError) {
+        options.createError = false;
+        await route.fulfill({
+          status: 400,
+          json: {
+            title: "Validation failed",
+            errors: { name: ["Choose another name."] },
+          },
+        });
+      } else {
+        keys = [key];
+        await route.fulfill({ status: 201, json: created });
+      }
+    } else if (request.method() === "DELETE") {
+      if (options.revokeError) {
+        options.revokeError = false;
+        await route.fulfill({ status: 503, json: { title: "Unavailable" } });
+      } else {
+        keys = [{ ...key, revokedAt: "2026-10-07T11:00:00Z" }];
+        await route.fulfill({ status: 204 });
+      }
+    } else if (options.listError) {
+      options.listError = false;
+      await route.fulfill({ status: 503, json: { title: "Unavailable" } });
+    } else await route.fulfill({ json: keys });
+  });
+  return {
+    calls,
+    switch: () => {
+      other = true;
+      keys = [];
+    },
+  };
+}
+async function openSettings(page: Page, scenario = "") {
+  await page.goto(
+    `/tests/browser/index.html?page=settings&scenario=${scenario}`,
+  );
+  await expect(
+    page.getByRole("heading", { name: "Settings", exact: true }),
+  ).toBeVisible();
+}
+async function createKey(page: Page) {
+  await expect(
+    page.getByRole("heading", { name: "Create integration key" }),
+  ).toBeVisible();
+  await page.getByLabel("Key name").fill("Order sender");
+  await page.getByLabel("Read financial data").check();
+  await page.getByRole("button", { name: "Create API key" }).click();
+}
+async function noOverflow(page: Page) {
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+}
+
+test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("admin creates, copies explicitly, confirms revocation and retains history", async ({
+    page,
+    context,
+  }, info) => {
+    const backend = await fixture(page);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openSettings(page);
+    await expect(page.getByText("No integration keys yet.")).toBeVisible();
+    await noOverflow(page);
+    await createKey(page);
+    await expect(page.getByLabel("New API key")).toHaveValue(created.token);
+    await page.getByRole("button", { name: "Copy key" }).click();
+    await expect(page.getByText("Key copied.")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      created.token,
+    );
+    await noOverflow(page);
+    // Synthetic fixture token only; live suite never captures screenshots or traces.
+    await page.screenshot({
+      path: info.outputPath("mock-key-settings.png"),
+      fullPage: true,
+    });
+    await page.getByRole("button", { name: "Revoke Order sender" }).click();
+    const dialog = page.getByRole("dialog", { name: "Revoke API key?" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    expect(backend.calls.filter((method) => method === "DELETE")).toHaveLength(
+      0,
+    );
+    await page.getByRole("button", { name: "Revoke Order sender" }).click();
+    await dialog.getByRole("button", { name: "Revoke key" }).click();
+    await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("New API key")).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("New API key")).toHaveCount(0);
+  });
+  test("list, create, clipboard and revoke errors are actionable", async ({
+    page,
+  }) => {
+    await fixture(page, {
+      listError: true,
+      createError: true,
+      revokeError: true,
+    });
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async () => {
+            throw new Error("test denial");
+          },
+        },
+      }),
+    );
+    await openSettings(page);
+    await expect(page.getByRole("alert")).toContainText(
+      "Unable to load integration keys",
+    );
+    await page.getByRole("button", { name: "Retry key list" }).click();
+    await expect(page.getByText("No integration keys yet.")).toBeVisible();
+    await page.getByRole("button", { name: "Create API key" }).click();
+    await expect(page.getByText("Select at least one scope.")).toBeVisible();
+    await createKey(page);
+    await expect(page.getByText("Choose another name.")).toBeVisible();
+    await expect(page.getByLabel("New API key")).toHaveCount(0);
+    await page.getByRole("button", { name: "Create API key" }).click();
+    await expect(page.getByLabel("New API key")).toHaveValue(created.token);
+    await page.getByRole("button", { name: "Copy key" }).click();
+    await expect(page.getByRole("alert")).toContainText("Could not copy");
+    await page.getByRole("button", { name: "Revoke Order sender" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Revoke key" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Unable to revoke API key",
+    );
+    await dialog.getByRole("button", { name: "Revoke key" }).click();
+    await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
+  });
+  test("scope switching and logout clear a revealed key", async ({ page }) => {
+    const backend = await fixture(page);
+    await openSettings(page);
+    await createKey(page);
+    await expect(page.getByLabel("New API key")).toHaveValue(created.token);
+    backend.switch();
+    await page
+      .getByRole("button", { name: "Switch organisation (mock)" })
+      .click();
+    await expect(page.getByLabel("New API key")).toHaveCount(0);
+    await expect(page.getByText("No integration keys yet.")).toBeVisible();
+    await createKey(page);
+    await expect(page.getByLabel("New API key")).toBeVisible();
+    await page.getByRole("button", { name: "Sign out (mock)" }).click();
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByLabel("New API key")).toHaveCount(0);
+  });
+  for (const scenario of ["member", "signed-out", "no-org", "loading"]) {
+    test(`${scenario} cannot manage keys`, async ({ page }) => {
+      const backend = await fixture(page);
+      await openSettings(page, scenario);
+      if (scenario === "member")
+        await expect(
+          page.getByText(
+            "Only organisation admins can manage integration keys.",
+          ),
+        ).toBeVisible();
+      else if (scenario === "signed-out")
+        await expect(
+          page.getByRole("button", { name: "Sign in" }),
+        ).toBeVisible();
+      else if (scenario === "no-org")
+        await expect(page.getByText("Choose an organisation")).toBeVisible();
+      else
+        await expect(page.getByRole("status")).toHaveText("Loading sign-in…");
+      await expect(
+        page.getByRole("button", { name: "Create API key" }),
+      ).toHaveCount(0);
+      expect(backend.calls).toHaveLength(scenario === "member" ? 1 : 0);
+      await noOverflow(page);
+    });
+  }
+});

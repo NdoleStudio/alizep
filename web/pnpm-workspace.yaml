@@ -1,0 +1,15 @@
+packages:
+  - tooling/eslint
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true
+strictPeerDependencies: true
+# The lint workspace must resolve its own supported TS compiler API.
+resolvePeersFromWorkspaceRoot: false
+overrides:
+  typescript-eslint: 8.71.1
+  "@typescript-eslint/parser": 8.71.1
+  "@typescript-eslint/eslint-plugin": 8.71.1
+# Native resolver used by eslint-import-resolver-typescript. Reviewed postinstall
+# delegates to napi-postinstall to select the platform binding.
+allowBuilds:
+  unrs-resolver@1.12.2: true

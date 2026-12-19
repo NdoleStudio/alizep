@@ -1,0 +1,47 @@
+# Alizep
+
+[![Foundation checks](https://github.com/NdoleStudio/alizep/actions/workflows/foundation.yml/badge.svg)](https://github.com/NdoleStudio/alizep/actions/workflows/foundation.yml)
+
+Alizep is a multi-currency financial management application. This repository
+starts with the Phase 1 foundation: organisation workspaces, Clerk authentication
+and roles, integration API keys, and a generated API client. The ledger and
+currency engine are the next phase.
+
+| Component              | Purpose                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| [Api](Api/README.md)   | .NET 10 API, PostgreSQL schema and explicit EF Core migrations                 |
+| [Api.Tests](Api.Tests) | API and PostgreSQL integration tests using Testcontainers                      |
+| [web](web/README.md)   | Static Next.js export, Material UI and browser-side Clerk React authentication |
+| [scripts](scripts)     | Reproducible build, contract and browser checks                                |
+
+## Development
+
+Use the pinned .NET SDK in `global.json`, Node version in `.node-version` and
+pnpm version in `web/package.json`. The [API guide](Api/README.md) covers
+PostgreSQL, migrations and server-side Clerk settings. The
+[web guide](web/README.md) covers public build settings, local development and
+the separate live Clerk checks. Start with the `.env.example` files and keep
+local credentials out of Git.
+
+For offline verification, run these commands from the repository root with
+PowerShell 7 and Docker running:
+
+```powershell
+$env:NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_' + [Convert]::ToBase64String(
+  [Text.Encoding]::UTF8.GetBytes('clerk.alizep.test$'))
+$env:NEXT_PUBLIC_API_URL = 'https://api.alizep.test'
+pwsh -NoProfile -File scripts\verify-foundation.ps1
+```
+
+These synthetic public settings cannot authenticate. The GitHub Actions
+workflow checks the foundation without deploying it. The frontend targets
+Cloudflare Pages without Workers; the API runs separately.
+
+See the [approved architecture](docs/superpowers/specs/2026-10-07-alizep-rewrite-design.md)
+for the accounting requirements and delivery phases. The previous applications
+and their history remain in [alizep-legacy](https://github.com/NdoleStudio/alizep-legacy).
+
+## License
+
+Alizep is licensed under the [GNU Affero General Public License, version 3 only](LICENSE)
+(`AGPL-3.0-only`). Third-party components and assets retain their respective licenses.
