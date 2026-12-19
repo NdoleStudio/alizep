@@ -36,6 +36,9 @@ Production provisioning, final CI/CD and cutover remain phase 5.
   OpenAPI is available only in Development/Testing.
 - Static `web\out` is built with `output: "export"` and `trailingSlash: true`.
   No Next server, Server Actions, middleware, Workers, OpenNext or vinext.
+- For frontend branding, use `assets\04-accounting.svg` for the full logo and
+  `assets\04-accounting-mark.svg` for compact spaces. Follow the
+  [logo and static export guidance](../web/README.md#alizep-logos).
 - Use public `@clerk/react` 6.17.6 throughout. The Next provider imports Server
   Actions and fails static export. Clerk controls use modal/hash routing.
   For Clerk MCP lookups use the `alizep.com` project.
