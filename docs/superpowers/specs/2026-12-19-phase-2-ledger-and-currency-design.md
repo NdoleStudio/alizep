@@ -1,8 +1,9 @@
 # Phase 2: ledger and currency
 
-**Status: proposed for review.** This is the focused design for Phase 2 of the
+**Status: approved on 2026-12-19.** This is the focused design for Phase 2 of the
 [approved rewrite architecture](2026-10-07-alizep-rewrite-design.md). It is not
-an implementation plan or a migration runbook.
+an implementation plan or a migration runbook. The first implementation slice
+is [Phase 2A: money and wallet positions](../plans/2026-12-19-phase-2a-money-and-positions.md).
 
 ## 1. What a caller records
 
