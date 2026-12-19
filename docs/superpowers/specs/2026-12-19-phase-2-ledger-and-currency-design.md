@@ -54,24 +54,32 @@ explicit EF migrations. No separate service, database, or Clerk configuration
 change. The local organisation UUID is the ledger boundary. Never use an
 unverified organisation ID from an event body.
 
-| Record             | Identity and purpose                                                                                                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Account            | Stable UUID, organisation, code, name, parent, classification, group/posting kind, currency, role and archived state. Unique code per organisation.                                           |
-| Transaction group  | UUID, organisation, description and searchable reference. Optional integration source plus external ID, unique together per organisation when supplied.                                       |
-| Journal            | Stable UUID, organisation, group and immutable ordering sequence. Optional provider event ID unique within its organisation and source.                                                       |
-| Journal version    | Journal, version number, effective UTC instant, event kind, exact input facts, reason and link to the superseded version. A void is a version without financial effects.                      |
-| Valuation          | A complete balanced interpretation of a journal version at a ledger revision. Includes the calculation policy version. Revaluation does not change the user's original inputs.                |
-| Entry              | Valuation and ordinal, account, debit/credit side, native amount and currency, base amount, economic value, rate provenance, and optional statement reference.                                |
-| Rate point version | Organisation, foreign currency, effective start, recorded revision, rate and actor. Retired points remain available to historical reads.                                                      |
-| Account position   | Rebuildable current native quantity, book value and last processed ordering key per wallet. A zero balance has zero carrying value.                                                           |
-| Ledger revision    | Monotonic per-organisation publication number, recorded UTC time, actor, operation, earliest affected ordering key and changed event/account IDs. Also the durable change record for Phase 3. |
-| Command receipt    | Organisation, authenticated actor, idempotency key, canonical request fingerprint and immutable outcome identifiers. Unique across that actor's ledger mutations.                             |
+| Record             | Identity and purpose                                                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account            | Stable UUID, organisation, code, name, parent, classification, group/posting kind, currency, role and archived state. Unique code per organisation.                                                 |
+| Transaction group  | UUID, organisation, description and searchable reference. Optional integration source plus external ID, unique together per organisation when supplied.                                             |
+| Journal            | Stable UUID, organisation, group and immutable ordering sequence. Optional provider event ID unique within its organisation and source.                                                             |
+| Journal version    | Journal, version number, publication revision, effective UTC instant, event kind, exact input facts, reason and link to the superseded version. A void has a publication revision but no valuation. |
+| Valuation          | A complete balanced interpretation of a journal version at a ledger revision. Includes the calculation policy version. Revaluation does not change the user's original inputs.                      |
+| Entry              | Valuation and ordinal, account, debit/credit side, native amount and currency, base amount, economic value, rate provenance, and optional statement reference.                                      |
+| Rate point version | Organisation, foreign currency, effective start, publication revision, rate and actor. An append-only retirement references the version and records its retirement revision and actor.              |
+| Account position   | Rebuildable current native quantity, book value and last processed ordering key per wallet. A zero balance has zero carrying value.                                                                 |
+| Ledger revision    | Monotonic per-organisation publication number, recorded UTC time, actor, operation, earliest affected ordering key and changed event/account IDs. Also the durable change record for Phase 3.       |
+| Command receipt    | Organisation, caller namespace, idempotency key, canonical request fingerprint, actual actor and immutable outcome identifiers. Unique on organisation, namespace and idempotency key.              |
 
 Include the organisation in foreign keys between tenant-owned records, including
 parent accounts and correction links. Use restrictive deletion. Reject cycles,
 cross-organisation references and duplicate ordinals. Enforce exactly one current
 version per journal at a selected revision and one active valuation for that
 version unless void. Never edit or delete historical financial facts.
+
+At revision R, select the latest journal version published at or before R,
+including voids. For a non-void version, select its latest valuation published
+at or before R. Never infer a version's publication from its entries. Rate
+points participate only if published by R and not retired by R. A replacement
+retires the prior version and publishes its successor at the same revision.
+Removing a point without replacement extends the preceding point's interval,
+or leaves a gap if no predecessor exists.
 
 ### Proposed chart rules
 
@@ -89,8 +97,15 @@ version unless void. Never edit or delete historical financial facts.
   currency; retain the economic source amount/currency separately on the event.
 - Keep the foundation's base currency and reporting timezone fixed. No account
   reparenting or classification changes in Phase 2. Archive rather than delete accounts.
-  Block new activity on archived leaves; allow historical corrections of their
-  existing activity. No automatic reclassification of old profit reports.
+  Return `409 account_in_use` for a wallet with native or book value outstanding,
+  a parent with active children or a required system leaf. Do not attach new
+  children to archived parents. An Admin can restore an account under an active
+  parent. If a historical correction would leave an archived wallet nonzero,
+  require restoration first, without publishing a partial correction.
+- Block unrelated postings on archived leaves. Allow corrections of their own
+  history and explicitly linked refunds or returned fees on the original archived
+  classification leaf, limited to the unrefunded amount. The paying or receiving
+  wallet must be active. No automatic reclassification of old profit reports.
 
 Index organisation and journal order, group/reference lookup, rate selection
 by currency and effective start, and account history by organisation, account,
@@ -147,7 +162,7 @@ or insufficient-funds rejection applies.
    A partial close reduces the magnitude of the book value by
    `round(abs(b) * closed / abs(q))` using midpoint-to-even rounding. A full
    close consumes `abs(b)` exactly. Never divide by a zero quantity.
-3. If the movement crosses zero, allocate the transaction's economic amount
+3. If a movement valued at one rate crosses zero, allocate its economic amount
    proportionally to the closing portion. Assign the remaining exact monetary
    difference to the opening portion. Start the opposite pool with that portion
    only. Do not average debt and assets together.
@@ -170,7 +185,18 @@ not reorder the calculation.
 | Same-currency internal transfer | Move the same native quantity between distinct wallets. Transfer owned funds at source book cost, not a fresh market rate. Value newly borrowed principal at the applicable transaction rate. Apply the destination repayment rule if it was negative. Post fees independently. |
 | Currency exchange               | Credit the quantity sold and debit the quantity received using the same base consideration. Account for source carrying cost and any destination debt settlement separately. No sale revenue.                                                                                   |
 | Borrowing and repayment         | A wallet moving below zero establishes debt; incoming funds clear debt before increasing owned funds. The opposite side is the actual economic event, not invented income.                                                                                                      |
+| Named liability repayment       | Debit the named liability for principal, debit interest and fees separately to expenses, and credit the paying wallet. Do not classify loan principal as an expense or as repayment of a different wallet's overdraft.                                                          |
 | Refund                          | A later linked event debits the original income category and credits the paying wallet for a customer refund; a provider refund debits the wallet and credits the original cost category. Use the refund's effective terms. Reverse fees only if actually returned.             |
+
+**Same-currency transfers are not single-rate withdrawals.** The event compiler
+must split the source first. Transfer the owned part at its allocated book cost,
+then value only the borrowed remainder at the applicable transaction rate.
+Apply those two source movements in order, then use their combined economic
+value for the receiving wallet's incoming movement (an accounting debit).
+For 150 NGN sent from 100 NGN carried at 50 XAF with borrowing at 0.6, the
+source closes 100 NGN at 50 XAF and borrows 50 NGN at 30 XAF. The destination
+receives 150 NGN valued at 80 XAF. Source FX is zero. Do not prorate the combined
+80 XAF back over the two source movements. All legs commit in one journal.
 
 Support partial refunds up to the original refundable native quantity, net of
 prior non-void refunds. The original event must precede its refund. A correction
@@ -217,8 +243,13 @@ and new positions. Live posting and replay call the same calculator.
 2. Begin a PostgreSQL transaction. Use the existing organisation lifecycle lock
    key in transaction scope. Recheck disabled/deleted state and, for a key,
    the bound organisation, scope and revocation after acquiring the lock.
-3. Require `Idempotency-Key` on every mutation. Look up the actor-scoped receipt
-   before checking the expected version. The same normalized command returns
+3. Require `Idempotency-Key` on every mutation. Use a Clerk user's stable subject
+   as their namespace. All API keys in one organisation share the integration
+   namespace: integrations must generate globally unique command UUIDs and retain
+   them across retries and key rotations. Authorise the current credential first,
+   but never put its key ID in the deduplication identity. Keep the actual key ID
+   in audit records. Look up the receipt before checking the expected version.
+   The same normalized command returns
    its prior outcome; a different command with the same key is a conflict.
    Fingerprint the operation, target and canonical inputs, not credentials.
 4. Validate references, expected versions and exact amounts. Resolve rates,
@@ -245,13 +276,19 @@ revision. Do not subtract both a void and a separate compensating entry.
 For backdated inserts, replacements or voids, start at the earlier of the old
 and new ordering keys and include both old and new accounts. Replay chronologically
 from the last valid position before that boundary. Until Phase 3 adds checkpoints,
-obtain that opening quantity and book value by summing the wallet's active signed
-entries before the boundary in PostgreSQL, not from today's account position.
-A later transfer can propagate
-a carrying-value change to a second wallet; follow those dependencies and
-recompute **whole journals**, not just individual account rows. Preserve
-unaffected facts and original booked valuations. A repeated replay over the
-same facts and rates must produce identical monetary results.
+prepare the opening quantities and book values from indexed sums of earlier
+active entries in a revision-pinned snapshot **outside the write lock**. Prepare
+the replay in that snapshot. Under the write lock, check the receipt first and
+revalidate the source revision before publishing. Reject stale work with
+`409 stale_revision`; never rescan the prefix while holding the lock.
+
+Seed directly changed events, refunds requiring validation and affected scheduled
+rates. Follow later activity only on foreign wallets whose native or book position
+diverges. Recompute **whole journals** in order, including a transfer's destination.
+Stop following a wallet when both quantities match the previously published
+position at the same ordering boundary, unless another direct change affects it
+later. Apply base-currency and classification deltas without scanning unrelated
+later events on those accounts. Preserve original valuations and unchanged facts.
 
 Historical rate changes require a preview of the affected interval, journal
 count, native and base changes, operating-profit effect and realised FX changes.
@@ -259,9 +296,10 @@ Bind confirmation to the proposal, actor, organisation and source revision.
 Reject a stale preview and require a new one. A schedule change never rewrites
 an explicit quote, though an earlier funding change may still affect its FX.
 
-**Phase boundary:** propose a maximum of 1,000 affected journals for synchronous
-replay, including indirect dependencies. Stop at the first excess journal,
-without committing any correction or invalidating the published ledger. Return
+**Phase boundary:** count every journal evaluated during synchronous replay,
+including unchanged results and indirect dependencies. Stop before evaluating
+the 1,001st journal without committing any correction or invalidating the
+published ledger. Return
 `409 replay_requires_background` until Phase 3 provides durable chunk processing
 and atomic revision publication. Never return an accepted job ID when there is
 no executor. This is an interim engineering limit, not a closed-period rule.
@@ -275,16 +313,16 @@ contain explicit offset timestamps, positive decimal-string quantities and
 typed event details. Reject future-effective journals for this phase rather
 than counting them early. Future schedule points are allowed.
 
-| Route relative to organisation                          | Access         | Behaviour                                                                                                              |
-| ------------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `GET /accounts`, `GET /accounts/{id}`                   | FinancialRead  | Chart metadata or one account with its current native and book position, revision and currency.                        |
-| `POST /accounts`, `POST /accounts/{id}/archive`         | ClerkAdmin     | Create a group/leaf or archive an existing account.                                                                    |
-| `GET /rates`                                            | FinancialRead  | Return the effective schedule and rate-version identifiers.                                                            |
-| `POST /rates/preview`, `POST /rates/confirm`            | ClerkAdmin     | Preview and confirm a schedule change. A preview does not alter the published schedule or advance the ledger revision. |
-| `POST /groups`                                          | FinancialWrite | Create a non-financial group with one or more independent events, all or nothing.                                      |
-| `POST /groups/{id}/journals`                            | FinancialWrite | Append a confirmed event, including a linked refund.                                                                   |
-| `GET /groups`, `GET /groups/{id}`, `GET /journals/{id}` | FinancialRead  | Find a group by reference, inspect its entries, or read a journal at a specified published revision.                   |
-| `POST /corrections`                                     | FinancialWrite | Replace or void one or more journals with expected versions and an audit reason.                                       |
+| Route relative to organisation                                                 | Access         | Behaviour                                                                                                              |
+| ------------------------------------------------------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `GET /accounts`, `GET /accounts/{id}`                                          | FinancialRead  | Chart metadata or one account with its current native and book position, revision and currency.                        |
+| `POST /accounts`, `POST /accounts/{id}/archive`, `POST /accounts/{id}/restore` | ClerkAdmin     | Create a group/leaf or archive/restore an existing account.                                                            |
+| `GET /rates`                                                                   | FinancialRead  | Return the effective schedule and rate-version identifiers.                                                            |
+| `POST /rates/preview`, `POST /rates/confirm`                                   | ClerkAdmin     | Preview and confirm a schedule change. A preview does not alter the published schedule or advance the ledger revision. |
+| `POST /groups`                                                                 | FinancialWrite | Create a non-financial group with one or more independent events, all or nothing.                                      |
+| `POST /groups/{id}/journals`                                                   | FinancialWrite | Append a confirmed event, including a linked refund.                                                                   |
+| `GET /groups`, `GET /groups/{id}`, `GET /journals/{id}`                        | FinancialRead  | Find a group by reference, inspect its entries, or read a journal at a specified published revision.                   |
+| `POST /corrections`                                                            | FinancialWrite | Replace or void one or more journals with expected versions and an audit reason.                                       |
 
 Reads allow an Admin, Member or `financial:read` key. Financial writes allow
 an Admin or `financial:write` key. Write-only credentials receive mutation
@@ -310,7 +348,11 @@ Never expose provider payloads, raw credentials or SQL details.
 - Use real PostgreSQL to prove rollback after a late audit/entry failure,
   rejection of unbalanced direct inserts, tenant-safe composite references,
   one receipt under concurrent retries, no lost wallet updates and a single
-  winner for concurrent edits. Exercise deletion and key revocation races.
+  winner for concurrent edits. Exercise deletion and key revocation races,
+  including lost-response retries across key rotation without external IDs.
+- Read both sides of a void and a rate retirement by revision. Cover a linked
+  refund after category archival, a nonzero wallet archive conflict, and
+  restoring an archived wallet before applying a balance-changing correction.
 - Reconcile a backdated funding correction through a transfer and later spend.
   Compare corrected history with a clean replay and retrieve the original
   version by its previous revision. Test rate boundaries, stale confirmations,

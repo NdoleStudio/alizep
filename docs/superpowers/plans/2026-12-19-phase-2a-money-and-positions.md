@@ -1,5 +1,8 @@
 # Phase 2A: Money and Wallet Positions Implementation Plan
 
+**Status:** The Phase 2 design was approved on 2026-12-19. This plan covers
+the wallet calculator only; journal templates and persistence are separate slices.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Calculate a wallet movement's exact native balance, carrying value and realised FX, including crossings between owned funds and debt.
