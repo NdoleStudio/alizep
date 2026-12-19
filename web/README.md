@@ -317,9 +317,13 @@ new frontend work. Choose the variant based on the space available:
 | [Standalone mark](../assets/04-accounting-mark.svg) (256 × 256) | Collapsed navigation, small screens and favicon artwork.               |
 
 Keep the original proportions and colours (`#33203F` and `#E9A21A`). On the
-dark shell, use a light backing so the purple artwork stays visible. Give a
-standalone logo an accessible name such as `Alizep Accounting`; use empty alt
-text when adjacent text already names the brand.
+dark shell, use a light backing so the purple artwork stays visible.
+
+Give both the full logo and the standalone mark a meaningful accessible name
+when they convey information. For an `<img>` that identifies the brand, use
+`alt="Alizep Accounting"`. If the image is the only content of a link to the
+home page, use `alt="Alizep Accounting home"`. Use `alt=""` only when the image
+is decorative or the same information is already available in adjacent text.
 
 The root `assets` directory is **not** served by Next.js. When wiring a logo
 into the UI, include it in the static build and verify the image resolves from
