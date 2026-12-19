@@ -9,7 +9,7 @@ currency engine are the next phase.
 
 | Component                      | Purpose                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------ |
-| [api/Api](api/Api)             | .NET 10 API, PostgreSQL schema and explicit EF Core migrations                 |
+| [api/Api](api/README.md)       | .NET 10 API, PostgreSQL schema and explicit EF Core migrations                 |
 | [api/Api.Tests](api/Api.Tests) | API and PostgreSQL integration tests using Testcontainers                      |
 | [web](web/README.md)           | Static Next.js export, Material UI and browser-side Clerk React authentication |
 | [scripts](scripts)             | Reproducible build, contract and browser checks                                |
