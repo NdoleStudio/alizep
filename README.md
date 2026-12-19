@@ -24,6 +24,9 @@ PostgreSQL, migrations and server-side Clerk settings. The
 the separate live Clerk checks. Start with the `.env.example` files and keep
 local credentials out of Git.
 
+For frontend work, see the [Alizep logo usage guide](web/README.md#alizep-logos)
+and the [original SVG assets](assets).
+
 For offline verification, run these commands from the repository root with
 PowerShell 7 and Docker running:
 

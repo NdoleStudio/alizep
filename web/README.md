@@ -304,8 +304,27 @@ backend's exact allowed frontend origin, and deploy only with a real Clerk
 publishable key. Never put backend Clerk secrets or API credentials in
 `NEXT_PUBLIC_` variables.
 
-The dark shell retains the incumbent MUI palette and uses system fonts, with no
-remote font download. Existing public logos and the favicon are preserved.
+The dark shell uses Material UI and system fonts without a remote font download.
+
+### Alizep logos
+
+Use the [approved SVGs in the repository's assets directory](../assets) for
+new frontend work. Choose the variant based on the space available:
+
+| Asset                                                           | Use                                                                    |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [Full logo](../assets/04-accounting.svg) (567 × 256)            | Sign-in, onboarding and expanded navigation where the name is legible. |
+| [Standalone mark](../assets/04-accounting-mark.svg) (256 × 256) | Collapsed navigation, small screens and favicon artwork.               |
+
+Keep the original proportions and colours (`#33203F` and `#E9A21A`). On the
+dark shell, use a light backing so the purple artwork stays visible. Give a
+standalone logo an accessible name such as `Alizep Accounting`; use empty alt
+text when adjacent text already names the brand.
+
+The root `assets` directory is **not** served by Next.js. When wiring a logo
+into the UI, include it in the static build and verify the image resolves from
+`web/out` without a Worker or a GitHub URL. The existing coin icons in
+`web/public/img` are not the source artwork for the new branding.
 
 ### Mock and live verification boundaries
 
@@ -430,6 +449,6 @@ or persisted; live screenshots, video, traces, and saved authentication state
 are disabled. The suite does not claim testing the hosted membership editor or
 revocation propagation of a live membership change.
 
-## Logo attribution
+## Existing coin icon attribution
 
 - https://www.svgrepo.com/svg/515597/coin
