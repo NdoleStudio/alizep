@@ -25,9 +25,9 @@ try {
     $entered = $true
     Invoke-CheckedNative 'git' @('init', '--quiet')
     Invoke-CheckedNative 'git' @('config', 'core.autocrlf', 'false')
-    New-Item -ItemType Directory -Path 'empty-hooks', 'Api', 'web\lib\generated' | Out-Null
+    New-Item -ItemType Directory -Path 'empty-hooks', 'api\Api', 'web\lib\generated' | Out-Null
     Invoke-CheckedNative 'git' @('config', 'core.hooksPath', (Join-Path $fixture 'empty-hooks'))
-    $contract = @((Join-Path 'Api' 'openapi.json'), (Join-Path 'web' 'lib\generated\api.ts'))
+    $contract = @((Join-Path 'api' 'Api' 'openapi.json'), (Join-Path 'web' 'lib\generated\api.ts'))
     foreach ($path in $contract) { Set-Content -LiteralPath $path -Value 'baseline' -Encoding utf8NoBOM }
     Invoke-CheckedNative 'git' (@('add', '--') + $contract)
     Invoke-CheckedNative 'git' @('-c', 'user.name=Foundation regression',

@@ -10,8 +10,9 @@ describe the migration source in `NdoleStudio/alizep-legacy`, not local paths.
 
 ## 1. Purpose and scope
 
-Rewrite the legacy `frontend` and `AlizepApi` applications into `web` and `Api`.
-Keep the existing `Api` directory casing. Reuse verified business requirements,
+Rewrite the legacy `frontend` and `AlizepApi` applications into `web` and `api`.
+Keep the `Api` and `Api.Tests` projects together under `api`, with the solution
+at `api\Api.slnx`. Reuse verified business requirements,
 not the existing implementation or database schema. Existing financial data must
 migrate into the redesigned PostgreSQL ledger.
 
@@ -49,18 +50,18 @@ are not physically deleted to implement an ordinary Edit or Delete operation.
 
 ## 2. Technology and deployment decisions
 
-| Surface | Decision |
-| --- | --- |
-| Frontend | Current stable Next.js App Router, React, TypeScript, and Material UI; static export from `web`. |
-| Frontend hosting | Cloudflare Pages. No Workers, OpenNext, or vinext. |
-| Backend | .NET 10 / ASP.NET Core modular monolith in `Api`. |
-| Database | PostgreSQL, using compatible supported .NET data-access dependencies. |
-| Interactive identity | Clerk, replacing Firebase. |
-| Membership and roles | Clerk Organizations; Admin has full financial access, Member is read-only. |
-| Integration identity | Organisation-scoped API keys managed by Admins. |
-| Backend hosting | One Google Cloud Run service, on a separately configured domain such as `v2.api.alizep.com`. |
-| Background execution | Cloud Tasks invokes bounded job handlers in the same service. |
-| Recovery | Cloud Scheduler invokes a recovery/dispatch endpoint in the same service. |
+| Surface              | Decision                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| Frontend             | Current stable Next.js App Router, React, TypeScript, and Material UI; static export from `web`. |
+| Frontend hosting     | Cloudflare Pages. No Workers, OpenNext, or vinext.                                               |
+| Backend              | .NET 10 / ASP.NET Core modular monolith in `api\Api`.                                            |
+| Database             | PostgreSQL, using compatible supported .NET data-access dependencies.                            |
+| Interactive identity | Clerk, replacing Firebase.                                                                       |
+| Membership and roles | Clerk Organizations; Admin has full financial access, Member is read-only.                       |
+| Integration identity | Organisation-scoped API keys managed by Admins.                                                  |
+| Backend hosting      | One Google Cloud Run service, on a separately configured domain such as `v2.api.alizep.com`.     |
+| Background execution | Cloud Tasks invokes bounded job handlers in the same service.                                    |
+| Recovery             | Cloud Scheduler invokes a recovery/dispatch endpoint in the same service.                        |
 
 The user will configure backend hosting and migrate their existing login to
 Clerk. Application ownership still requires an explicit legacy-to-Clerk identity
@@ -136,12 +137,12 @@ do not assume an audience claim or an obsolete organisation-claim layout.
 Clerk owns memberships and role assignments. Alizep owns financial organisation
 settings and maps each organisation to a unique Clerk organisation ID.
 
-| Identity | Application access |
-| --- | --- |
-| Clerk Admin | Financial reads/writes, corrections, restatements, organisation financial settings, and integration-key management. |
-| Clerk Member | Read-only financial access; no posting, edits, voids, restatements, or key management. |
-| Integration key | Only its explicit permissions, in its bound organisation; no Clerk membership administration. |
-| Task service identity | Only the designated internal job/recovery operations, not interactive customer access. |
+| Identity              | Application access                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Clerk Admin           | Financial reads/writes, corrections, restatements, organisation financial settings, and integration-key management. |
+| Clerk Member          | Read-only financial access; no posting, edits, voids, restatements, or key management.                              |
+| Integration key       | Only its explicit permissions, in its bound organisation; no Clerk membership administration.                       |
+| Task service identity | Only the designated internal job/recovery operations, not interactive customer access.                              |
 
 Every resource lookup checks organisation ownership. For interactive financial
 requests, the active authenticated organisation must match the requested
@@ -162,14 +163,14 @@ integrations, and background execution on behalf of an initiating actor.
 
 ## 5. Ledger model and invariants
 
-| Concept | Responsibility |
-| --- | --- |
-| Transaction group | Non-financial grouping by order/reference, with descriptions and provenance. |
-| Journal | One atomic financial event with balanced base-currency debit/credit entries. |
-| Entry | Effect on an account, with native currency/amount, base value, valuation provenance, and financial classification. |
-| Account | Organisation-owned chart node with explicit type, currency, and hierarchy. |
-| Correction | Append-only linkage that voids/replaces an earlier event without erasing its recorded history. |
-| Valuation/report revision | Reproducible interpretation and derived results for a defined source/rate cutoff. |
+| Concept                   | Responsibility                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Transaction group         | Non-financial grouping by order/reference, with descriptions and provenance.                                       |
+| Journal                   | One atomic financial event with balanced base-currency debit/credit entries.                                       |
+| Entry                     | Effect on an account, with native currency/amount, base value, valuation provenance, and financial classification. |
+| Account                   | Organisation-owned chart node with explicit type, currency, and hierarchy.                                         |
+| Correction                | Append-only linkage that voids/replaces an earlier event without erasing its recorded history.                     |
+| Valuation/report revision | Reproducible interpretation and derived results for a defined source/rate cutoff.                                  |
 
 Commit all entries of an event, required balance changes, audit information,
 idempotency outcome, and durable work intent in one database transaction.
@@ -199,20 +200,20 @@ Profit is **68 FCFA**.
 
 Payment journal:
 
-| Account | Debit FCFA | Credit FCFA |
-| --- | ---: | ---: |
-| MTN Collections, asset | 7,138 | 0 |
-| Payment processor fees, expense | 72 | 0 |
-| Sales revenue | 0 | 7,210 |
+| Account                         | Debit FCFA | Credit FCFA |
+| ------------------------------- | ---------: | ----------: |
+| MTN Collections, asset          |      7,138 |           0 |
+| Payment processor fees, expense |         72 |           0 |
+| Sales revenue                   |          0 |       7,210 |
 
 Fulfilment journal:
 
-| Account | Debit FCFA | Credit FCFA |
-| --- | ---: | ---: |
-| Cost of goods sold, expense | 7,000 | 0 |
-| Provider wallet, principal deduction | 0 | 7,000 |
-| Fulfilment fees, expense | 70 | 0 |
-| Provider wallet, fee deduction | 0 | 70 |
+| Account                              | Debit FCFA | Credit FCFA |
+| ------------------------------------ | ---------: | ----------: |
+| Cost of goods sold, expense          |      7,000 |           0 |
+| Provider wallet, principal deduction |          0 |       7,000 |
+| Fulfilment fees, expense             |         70 |           0 |
+| Provider wallet, fee deduction       |          0 |          70 |
 
 This is one group, two journals, and seven entries. Preserve separate principal
 and fee deductions when they correspond to separate provider statement lines.
@@ -232,11 +233,11 @@ Do not discard legacy fractional values during normalisation.
 
 Keep three different valuations:
 
-| Valuation | Purpose |
-| --- | --- |
-| Transaction-date rate | Value income, expenses, or another financial event at its effective time. |
-| Blended carrying value | Track the book value of owned foreign funds or outstanding foreign debt. |
-| Reporting-date rate | Show consolidated foreign balances at the selected report date. |
+| Valuation              | Purpose                                                                   |
+| ---------------------- | ------------------------------------------------------------------------- |
+| Transaction-date rate  | Value income, expenses, or another financial event at its effective time. |
+| Blended carrying value | Track the book value of owned foreign funds or outstanding foreign debt.  |
+| Reporting-date rate    | Show consolidated foreign balances at the selected report date.           |
 
 Maintain an organisation's effective-dated rate schedule against its base
 currency. Rates must be positive and their effective selection unambiguous.
@@ -419,15 +420,15 @@ percentage notes.
 
 ### Acceptance gates
 
-| Check | Required result |
-| --- | --- |
-| Coverage | Every source record is mapped, classified as non-posting, or recorded as an explicit exception. |
+| Check                 | Required result                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Coverage              | Every source record is mapped, classified as non-posting, or recorded as an explicit exception.                    |
 | Native reconciliation | Money-account movements and balances match at sampled historical cutoffs and cutover, except approved adjustments. |
-| Integrity | Journals balance; references, currencies, organisation isolation, and correction links are valid. |
-| Financial meaning | Confirmed examples reproduce the intended revenue, cost categories, fees, and profit. |
-| FX | Book values and valuation differences reproduce the chosen rules; differences from legacy reports are explained. |
-| Derived data | Aggregates/checkpoints match independent calculations from migrated ledger data. |
-| Identity | The new Clerk user/organisations have the correct migrated ownership and access. |
+| Integrity             | Journals balance; references, currencies, organisation isolation, and correction links are valid.                  |
+| Financial meaning     | Confirmed examples reproduce the intended revenue, cost categories, fees, and profit.                              |
+| FX                    | Book values and valuation differences reproduce the chosen rules; differences from legacy reports are explained.   |
+| Derived data          | Aggregates/checkpoints match independent calculations from migrated ledger data.                                   |
+| Identity              | The new Clerk user/organisations have the correct migrated ownership and access.                                   |
 
 Unresolved material exceptions block launch. Do not force new revenue/expense
 reports to reproduce legacy grouping or conversion errors. Document and approve
@@ -491,13 +492,13 @@ memory for routine balances or charts.
 
 ## 11. Delivery phases and approval gates
 
-| Phase | Focused specification and deliverable |
-| --- | --- |
-| 1. Foundation | Exact compatible toolchain, modular backend skeleton, PostgreSQL access, Clerk/static-export auth, roles, key lifecycle, initial OpenAPI contract, and basic automated build checks. |
-| 2. Ledger and currency | Schema/invariants, posting templates, correction semantics, money precision, blended asset/debt transitions, concurrency, rate selection, and reference-case integration tests. |
-| 3. Reporting and jobs | Time/knowledge semantics, chart revision policy, aggregate/checkpoint queries, outbox/chunk/recovery protocol, publication algorithm and measurable performance budgets. |
-| 4. Complete frontend | Legacy feature coverage on the new API, accessible responsive MUI screens, exact money display, role-aware controls, audit views and visible report/job status. |
-| 5. Migration and release | Concrete mappings/exception policy, rehearsals, reconciliation evidence, producer readiness, maintenance runbook, recovery strategy, and final CI/CD/deployment verification. |
+| Phase                    | Focused specification and deliverable                                                                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Foundation            | Exact compatible toolchain, modular backend skeleton, PostgreSQL access, Clerk/static-export auth, roles, key lifecycle, initial OpenAPI contract, and basic automated build checks. |
+| 2. Ledger and currency   | Schema/invariants, posting templates, correction semantics, money precision, blended asset/debt transitions, concurrency, rate selection, and reference-case integration tests.      |
+| 3. Reporting and jobs    | Time/knowledge semantics, chart revision policy, aggregate/checkpoint queries, outbox/chunk/recovery protocol, publication algorithm and measurable performance budgets.             |
+| 4. Complete frontend     | Legacy feature coverage on the new API, accessible responsive MUI screens, exact money display, role-aware controls, audit views and visible report/job status.                      |
+| 5. Migration and release | Concrete mappings/exception policy, rehearsals, reconciliation evidence, producer readiness, maintenance runbook, recovery strategy, and final CI/CD/deployment verification.        |
 
 After approval of this consolidated document, invoke writing-plans for phase 1
 only. Each phase's focused technical specification and executable plan require

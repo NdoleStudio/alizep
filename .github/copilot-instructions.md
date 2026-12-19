@@ -5,11 +5,11 @@
 Alizep contains the Phase 1 foundation, not a completed financial product or
 production deployment. The previous applications live in `NdoleStudio/alizep-legacy`.
 
-| Path        | Implemented stack                                                                                   |
-| ----------- | --------------------------------------------------------------------------------------------------- |
-| `Api`       | .NET 10 minimal APIs, EF Core/Npgsql, PostgreSQL 18.6, Clerk sessions and scoped API keys           |
-| `Api.Tests` | xUnit v3/Microsoft.Testing.Platform, Testcontainers PostgreSQL, controlled Clerk transport          |
-| `web`       | Next.js 16.4 static export, React 19.3, TypeScript 7, MUI 9, public Clerk React SDK, TanStack Query |
+| Path            | Implemented stack                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------------------- |
+| `api\Api`       | .NET 10 minimal APIs, EF Core/Npgsql, PostgreSQL 18.6, Clerk sessions and scoped API keys           |
+| `api\Api.Tests` | xUnit v3/Microsoft.Testing.Platform, Testcontainers PostgreSQL, controlled Clerk transport          |
+| `web`           | Next.js 16.4 static export, React 19.3, TypeScript 7, MUI 9, public Clerk React SDK, TanStack Query |
 
 Phase 1 implements identity, workspace onboarding/reads, lifecycle tombstones,
 scoped integration-key management, generated contracts and checks. Ledger,
@@ -18,7 +18,8 @@ Production provisioning, final CI/CD and cutover remain phase 5.
 
 ## Rewrite conventions
 
-- Keep `Api` casing. The modular minimal API owns persistence and authorisation.
+- Keep both projects in lowercase `api` alongside `api\Api.slnx`. Preserve the
+  project names `Api` and `Api.Tests`. The modular minimal API owns persistence and authorisation.
   Do not copy the legacy Controller/Service/Repository architecture into it.
 - Use `ConnectionStrings__Postgres`; explicitly apply EF migrations, never
   `EnsureCreated` or startup `Migrate`. Direct/session-affine PostgreSQL is
@@ -75,12 +76,12 @@ It returns nonzero on failure.
 With pinned tools on PATH in the current process:
 
 ```powershell
-dotnet restore Api\Api.slnx --locked-mode
-dotnet build Api\Api.slnx -c Release --no-restore
-dotnet test --solution Api\Api.slnx -c Release --no-build --no-restore
+dotnet restore api\Api.slnx --locked-mode
+dotnet build api\Api.slnx -c Release --no-restore
+dotnet test --solution api\Api.slnx -c Release --no-build --no-restore
 dotnet tool restore
-dotnet ef database update --project Api\Api.csproj
-dotnet run --project Api\Api.csproj --no-launch-profile -- --urls http://localhost:8080
+dotnet ef database update --project api\Api\Api.csproj
+dotnet run --project api\Api\Api.csproj --no-launch-profile -- --urls http://localhost:8080
 corepack pnpm@12.10.1 --dir web install --frozen-lockfile
 corepack pnpm@12.10.1 --dir web run dev
 ```
@@ -91,7 +92,7 @@ pnpm 12 script selectors do **not** need an extra `--`.
 Web scripts: `lint`, `typecheck`, `test`, `format`, `format:check`, `build`,
 `api:generate`, `test:e2e`, and separately `test:e2e:clerk`.
 Export schema through `OpenApiTests` with `ALIZEP_OPENAPI_OUTPUT` set, then run
-`api:generate`. Commit `Api\openapi.json` and `web\lib\generated\api.ts` together;
+`api:generate`. Commit `api\Api\openapi.json` and `web\lib\generated\api.ts` together;
 never hand-edit or reformat generated output.
 
 ## Configuration and live acceptance
@@ -99,7 +100,7 @@ never hand-edit or reformat generated output.
 API runtime: `ConnectionStrings__Postgres`, `Clerk__Issuer`,
 `Clerk__AuthorizedParties__0`, `Clerk__BackendSecret`, `Clerk__WebhookSecret`,
 `Cors__Origins__0`. Optional `Clerk__BackendApiUrl` defaults to
-`https://api.clerk.com/v1/`. See `Api\README.md` for migration/JWKS/webhook policy.
+`https://api.clerk.com/v1/`. See `api\README.md` for migration/JWKS/webhook policy.
 
 Frontend build: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.
 Only public values may use `NEXT_PUBLIC_`; rebuilding is required to change them.
