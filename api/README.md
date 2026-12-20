@@ -6,7 +6,8 @@ provisioning/reads, Clerk existence checks, verified deletion webhooks, and
 organisation-scoped API-key creation, metadata listing, authentication and
 revocation. The sibling `web` is the static Next.js/Clerk React foundation.
 The API also exposes the ledger's account chart, versioned rate schedule, and
-forward journal posting for opening balances, collections and expenses.
+forward journal posting for opening balances, collections, expenses and
+same-currency transfers.
 Historical recalculation, reporting, migration of legacy financial data, and
 jobs are not implemented. This is not a production-ready deployment.
 
@@ -81,6 +82,10 @@ without its own `source` inherits the group's source.
   principal from the wallet and debits an expense `categoryId`. Both can specify
   up to 16 fees with expense `categoryId`, `amount` and `statementReference`.
   An explicit `rate` overrides the effective schedule for a foreign event.
+- `transfer` moves `amount` from `walletId` to a distinct `destinationWalletId`
+  in the same currency. Owned funds move at their source book cost. New debt
+  and separate source-wallet fees use the event quote. An owned-only transfer
+  without fees does not need a rate.
 - `GET /groups`, `GET /groups/{id}` and `GET /journals/{id}` require financial
   read permission. The list and journal reads can select a published `revision`.
   Filter the group list by its exact `reference`.
@@ -88,7 +93,7 @@ without its own `source` inherits the group's source.
   `native` and `economic` values are preserved separately.
 
 Future-effective events are rejected. Posting before existing activity in the same wallet returns
-`409 replay_required`. Transfers, refunds, corrections and historical replay
+`409 replay_required`. Currency exchanges, refunds, corrections and historical replay
 are not available in this slice.
 
 ## Toolchain

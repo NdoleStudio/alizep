@@ -2693,6 +2693,11 @@
           "externalId": {
             "type": "string",
             "nullable": true
+          },
+          "destinationWalletId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
           }
         },
         "additionalProperties": false
