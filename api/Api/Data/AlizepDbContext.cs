@@ -1,4 +1,5 @@
 using Api.Ledger;
+using Api.Reporting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Api.Data;
@@ -20,11 +21,14 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
     public DbSet<JournalVersion> JournalVersions => Set<JournalVersion>();
     public DbSet<JournalValuation> JournalValuations => Set<JournalValuation>();
     public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
+    public DbSet<DailyMovementReport> DailyMovementReports => Set<DailyMovementReport>();
+    public DbSet<DailyMovementRow> DailyMovementRows => Set<DailyMovementRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
         LedgerModel.Configure(model);
         JournalModel.Configure(model);
+        DailyMovementModel.Configure(model);
         model.Entity<Organisation>(entity =>
         {
             entity.ToTable("Organisations");

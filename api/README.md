@@ -7,7 +7,8 @@ organisation-scoped API-key creation, metadata listing, authentication and
 revocation. The sibling `web` is the static Next.js/Clerk React foundation.
 The API also exposes the ledger's account chart, versioned rate schedule, and
 forward journal posting for opening balances, collections and expenses.
-Historical recalculation, reporting, migration of legacy financial data, and
+The API publishes per-account movement totals for completed days. Historical
+replay, cumulative balances, migration of legacy financial data, and background
 jobs are not implemented. This is not a production-ready deployment.
 
 ## Accounts and exchange rates
@@ -90,6 +91,27 @@ without its own `source` inherits the group's source.
 Future-effective events are rejected. Posting before existing activity in the same wallet returns
 `409 replay_required`. Transfers, refunds, corrections and historical replay
 are not available in this slice.
+
+## Daily movement reports
+
+- A Clerk Admin sends `POST /reports/daily-movements` with `{"date":"2026-10-01"}`
+  and an `Idempotency-Key` to publish a completed day in the workspace time zone.
+  The snapshot uses one ledger revision and publishes all account totals
+  together. It does not create a ledger revision or change any wallet.
+- `GET /reports/daily-movements?date=2026-10-01` returns the latest complete
+  snapshot for that day, or `404` if no snapshot is available. The response
+  includes the snapshot's `sourceRevision`, `sourceRecordedAt` and
+  `publishedAt`, plus the current `ledgerRevision` so clients can see when
+  the ledger is ahead. Use `revision` to cap the source revision read or
+  `recordedThrough` (an offset timestamp) to exclude reports and source
+  revisions that were not yet published by that cutoff.
+- For the next page, send `after` from `next` and `revision` from
+  `sourceRevision`. Each row reports positive debit and credit totals, and
+  signed net amounts, in the account's currency and in the workspace's base
+  currency. A published day with no movements returns an empty page.
+
+These are movements, not running balances or market valuations. Publication is
+currently explicit; background refresh and checkpoints are separate work.
 
 ## Toolchain
 

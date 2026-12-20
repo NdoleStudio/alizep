@@ -1,0 +1,213 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Api.Ledger;
+using Api.Tests.Support;
+using Microsoft.EntityFrameworkCore;
+
+namespace Api.Tests.Reporting;
+
+[Collection("Postgres")]
+public sealed class DailyMovementTests(PostgresFixture database)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private const string Day = "2026-10-01";
+    private const string FirstInstant = "2026-10-01T04:00:00Z";
+    private const string NextInstant = "2026-10-02T04:00:00Z";
+
+    [Fact]
+    public async Task Published_local_day_has_half_open_boundaries_and_separate_native_and_book_totals()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        using var member = app.ClerkClient(clerk, "member");
+        var id = await WorkspaceAsync(admin);
+        var root = $"/v1/organisations/{id}";
+        var route = root + "/reports/daily-movements";
+        var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "NGN");
+        var cost = await CreateAccountAsync(admin, root, "COST", "category", "expense");
+        var group = await ReadAsync(await PostAsync(admin, root + "/groups", new
+        {
+            reference = "reporting-boundary",
+            journals = new object[]
+            {
+                new { kind = "openingFunds", effectiveAt = "2026-10-01T03:59:59Z", walletId = wallet, amount = "100", baseValue = "50" },
+                new { kind = "expense", effectiveAt = FirstInstant, walletId = wallet, categoryId = cost, amount = "20", rate = "0.6" },
+                new { kind = "expense", effectiveAt = NextInstant, walletId = wallet, categoryId = cost, amount = "10", rate = "0.7" }
+            }
+        }), HttpStatusCode.Created);
+        var selected = group.GetProperty("revision").GetInt64();
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(route + "?date=" + Day, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(member, route, new { date = Day })).StatusCode);
+
+        var key = Guid.NewGuid();
+        var published = await ReadAsync(await PostAsync(admin, route, new { date = Day }, key), HttpStatusCode.Created);
+        var replay = await ReadAsync(await PostAsync(admin, route, new { date = Day }, key), HttpStatusCode.Created);
+        Assert.Equal(published.GetRawText(), replay.GetRawText());
+        Assert.Equal(selected, published.GetProperty("sourceRevision").GetInt64());
+
+        var firstPage = await ReadAsync(await member.GetAsync(route + $"?date={Day}&limit=1", Ct));
+        Assert.Single(firstPage.GetProperty("items").EnumerateArray());
+        Assert.Equal(selected, firstPage.GetProperty("ledgerRevision").GetInt64());
+        var next = firstPage.GetProperty("next").GetGuid();
+        using var readKey = ApiKeyTests.KeyClient(app, (await ApiKeyTests.Create(admin, id)).Token);
+        var secondPage = await ReadAsync(await readKey.GetAsync(route + $"?date={Day}&revision={selected}&after={next}", Ct));
+        var items = firstPage.GetProperty("items").EnumerateArray().Concat(secondPage.GetProperty("items").EnumerateArray()).ToArray();
+        Assert.Equal(3, items.Length);
+        var movement = items.Single(x => x.GetProperty("accountId").GetGuid() == wallet);
+        Assert.Equal("NGN", movement.GetProperty("currency").GetString());
+        Assert.Equal("20.00", movement.GetProperty("nativeCredit").GetString());
+        Assert.Equal("0.00", movement.GetProperty("nativeDebit").GetString());
+        Assert.Equal("-20.00", movement.GetProperty("nativeNet").GetString());
+        Assert.Equal("10.00", movement.GetProperty("bookCredit").GetString());
+        Assert.Equal("-10.00", movement.GetProperty("bookNet").GetString());
+        Assert.Equal("12.00", items.Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("bookDebit").GetString());
+        Assert.Equal("America/New_York", firstPage.GetProperty("timeZone").GetString());
+        Assert.Equal("XAF", firstPage.GetProperty("baseCurrency").GetString());
+        using var outsider = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(route + "?date=" + Day, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Concurrent_publishers_create_one_empty_snapshot_and_reject_an_open_day()
+    {
+        await using var first = new FoundationFactory(database.ConnectionString);
+        await using var second = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = first.ClerkClient(clerk);
+        using var other = second.ClerkClient(clerk);
+        var id = await WorkspaceAsync(admin);
+        var route = $"/v1/organisations/{id}/reports/daily-movements";
+        var today = TimeZoneInfo.ConvertTime(first.Clock.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById("America/New_York"));
+        await AuthenticationTests.AssertProblem(await PostAsync(admin, route,
+            new { date = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }),
+            HttpStatusCode.BadRequest, "validation_failed");
+        var results = await Task.WhenAll(PostAsync(admin, route, new { date = Day }), PostAsync(other, route, new { date = Day }));
+        await ReadAsync(Assert.Single(results, x => x.StatusCode == HttpStatusCode.Created), HttpStatusCode.Created);
+        await AuthenticationTests.AssertProblem(Assert.Single(results, x => x.StatusCode == HttpStatusCode.Conflict),
+            HttpStatusCode.Conflict, "report_already_published");
+        var page = await ReadAsync(await admin.GetAsync(route + "?date=" + Day, Ct));
+        Assert.Empty(page.GetProperty("items").EnumerateArray());
+        Assert.Equal(0, page.GetProperty("sourceRevision").GetInt64());
+        Assert.Equal(JsonValueKind.Null, page.GetProperty("sourceRecordedAt").ValueKind);
+        await using var db = database.CreateContext();
+        Assert.Equal(1, await db.DailyMovementReports.CountAsync(x => x.OrganisationId == id, Ct));
+    }
+
+    [Fact]
+    public async Task Restated_version_leaves_prior_snapshot_intact_and_replaces_the_day_contribution()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await WorkspaceAsync(admin);
+        var root = $"/v1/organisations/{id}";
+        var route = root + "/reports/daily-movements";
+        var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "NGN");
+        var cost = await CreateAccountAsync(admin, root, "COST", "category", "expense");
+        var preview = await ReadAsync(await PostAsync(admin, root + "/rates/preview",
+            new { currency = "NGN", effectiveFrom = FirstInstant, rate = "0.6" }));
+        await ReadAsync(await PostAsync(admin, root + "/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() }));
+        var group = await ReadAsync(await PostAsync(admin, root + "/groups", new
+        {
+            reference = "restated-movement",
+            journals = new object[]
+            {
+                new { kind = "openingFunds", effectiveAt = "2026-10-01T03:59:59Z", walletId = wallet, amount = "100", baseValue = "50" },
+                new { kind = "expense", effectiveAt = FirstInstant, walletId = wallet, categoryId = cost, amount = "20" }
+            }
+        }), HttpStatusCode.Created);
+        var old = group.GetProperty("revision").GetInt64();
+        await ReadAsync(await PostAsync(admin, route, new { date = Day }), HttpStatusCode.Created);
+        var historicalCutoff = app.Clock.GetUtcNow().AddSeconds(1);
+        app.Clock.Advance(TimeSpan.FromSeconds(2));
+
+        // Model the outputs of rate replay and an effective-date correction.
+        await using var db = database.CreateContext();
+        var version = await db.JournalVersions.SingleAsync(x => x.OrganisationId == id && x.Kind == "expense", Ct);
+        var valuation = await db.JournalValuations.SingleAsync(x => x.OrganisationId == id && x.VersionId == version.Id, Ct);
+        var entries = await db.JournalEntries.Where(x => x.OrganisationId == id && x.ValuationId == valuation.Id).ToArrayAsync(Ct);
+        var repriced = new JournalValuation { OrganisationId = id, VersionId = version.Id, Revision = old + 1 };
+        var repricedEntries = entries.Select(entry => new JournalEntry
+        {
+            OrganisationId = id, ValuationId = repriced.Id, Ordinal = entry.Ordinal, AccountId = entry.AccountId,
+            Currency = entry.Currency, Native = entry.AccountId == wallet ? entry.Native : entry.AccountId == cost ? 14m : -4m,
+            Book = entry.AccountId == wallet ? entry.Book : entry.AccountId == cost ? 14m : -4m,
+            Economic = entry.AccountId == wallet ? -14m : entry.AccountId == cost ? 14m : 0m
+        }).ToArray();
+        db.LedgerRevisions.Add(Revision(repriced.Revision, "journal.revalued"));
+        db.JournalValuations.Add(repriced);
+        db.JournalEntries.AddRange(repricedEntries);
+        await db.SaveChangesAsync(Ct);
+        var latestComplete = await ReadAsync(await admin.GetAsync(route + "?date=" + Day, Ct));
+        Assert.Equal(old, latestComplete.GetProperty("sourceRevision").GetInt64());
+        Assert.Equal(old + 1, latestComplete.GetProperty("ledgerRevision").GetInt64());
+        await ReadAsync(await PostAsync(admin, route, new { date = Day }), HttpStatusCode.Created);
+        var repricedDay = await ReadAsync(await admin.GetAsync(route + "?date=" + Day, Ct));
+        Assert.Equal("14.00", repricedDay.GetProperty("items").EnumerateArray()
+            .Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("bookDebit").GetString());
+
+        var replacement = new JournalVersion
+        {
+            OrganisationId = id, JournalId = version.JournalId, Revision = old + 2,
+            EffectiveAt = new DateTimeOffset(2026, 10, 2, 4, 0, 0, TimeSpan.Zero),
+            Kind = version.Kind, Facts = version.Facts
+        };
+        var priced = new JournalValuation { OrganisationId = id, VersionId = replacement.Id, Revision = replacement.Revision };
+        db.LedgerRevisions.Add(Revision(replacement.Revision, "journal.corrected"));
+        db.JournalVersions.Add(replacement);
+        db.JournalValuations.Add(priced);
+        db.JournalEntries.AddRange(repricedEntries.Select(entry => new JournalEntry
+        {
+            OrganisationId = id, ValuationId = priced.Id, Ordinal = entry.Ordinal, AccountId = entry.AccountId,
+            Currency = entry.Currency, Native = entry.Native, Book = entry.Book, Economic = entry.Economic
+        }));
+        await db.SaveChangesAsync(Ct);
+
+        await ReadAsync(await PostAsync(admin, route, new { date = Day }), HttpStatusCode.Created);
+        await ReadAsync(await PostAsync(admin, route, new { date = "2026-10-02" }), HttpStatusCode.Created);
+        var rebuilt = await ReadAsync(await admin.GetAsync(route + "?date=" + Day, Ct));
+        Assert.Equal(old + 2, rebuilt.GetProperty("sourceRevision").GetInt64());
+        Assert.Empty(rebuilt.GetProperty("items").EnumerateArray());
+        var original = await ReadAsync(await admin.GetAsync(route + $"?date={Day}&revision={old}", Ct));
+        Assert.Equal(3, original.GetProperty("items").GetArrayLength());
+        var cutoff = Uri.EscapeDataString(historicalCutoff.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffffzzz", CultureInfo.InvariantCulture));
+        var asPublished = await ReadAsync(await admin.GetAsync(route + $"?date={Day}&recordedThrough={cutoff}", Ct));
+        Assert.Equal(old, asPublished.GetProperty("sourceRevision").GetInt64());
+        var movedDay = await ReadAsync(await admin.GetAsync(route + "?date=2026-10-02", Ct));
+        Assert.Equal("14.00", movedDay.GetProperty("items").EnumerateArray()
+            .Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("bookDebit").GetString());
+
+        LedgerRevision Revision(long number, string operation) => new()
+        {
+            OrganisationId = id, Number = number, RecordedAt = app.Clock.GetUtcNow(),
+            ActorId = "test", Operation = operation, ChangedIds = [version.JournalId]
+        };
+    }
+
+    private static async Task<Guid> WorkspaceAsync(HttpClient client) =>
+        (await ReadAsync(await client.PostAsJsonAsync("/v1/organisations/current",
+            new { baseCurrency = "XAF", timeZone = "America/New_York" }, Ct), HttpStatusCode.Created)).GetProperty("id").GetGuid();
+
+    private static async Task<Guid> CreateAccountAsync(HttpClient client, string path, string code, string kind,
+        string classification, string? currency = null) =>
+        (await ReadAsync(await PostAsync(client, path + "/accounts", new { code, name = code, kind, classification, currency }),
+            HttpStatusCode.Created)).GetProperty("id").GetGuid();
+
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path, object input, Guid? key = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(input) };
+        request.Headers.Add("Idempotency-Key", (key ?? Guid.NewGuid()).ToString());
+        return await client.SendAsync(request, Ct);
+    }
+
+    private static async Task<JsonElement> ReadAsync(HttpResponseMessage response, HttpStatusCode expected = HttpStatusCode.OK)
+    {
+        using (response)
+        {
+            Assert.Equal(expected, response.StatusCode);
+            return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        }
+    }
+}
