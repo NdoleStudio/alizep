@@ -15,10 +15,16 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
     public DbSet<LedgerRevision> LedgerRevisions => Set<LedgerRevision>();
     public DbSet<LedgerReceipt> LedgerReceipts => Set<LedgerReceipt>();
     public DbSet<RatePoint> RatePoints => Set<RatePoint>();
+    public DbSet<JournalGroup> JournalGroups => Set<JournalGroup>();
+    public DbSet<LedgerJournal> Journals => Set<LedgerJournal>();
+    public DbSet<JournalVersion> JournalVersions => Set<JournalVersion>();
+    public DbSet<JournalValuation> JournalValuations => Set<JournalValuation>();
+    public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
         LedgerModel.Configure(model);
+        JournalModel.Configure(model);
         model.Entity<Organisation>(entity =>
         {
             entity.ToTable("Organisations");

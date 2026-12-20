@@ -29,7 +29,7 @@ internal static class RateEndpoints
         Describe<RateResponse>(group.MapPost("/confirm", ConfirmAsync), "ConfirmRate", AuthConstants.ClerkAdmin);
     }
 
-    private static IQueryable<RatePoint> Versions(AlizepDbContext db, Guid orgId, long revision) =>
+    internal static IQueryable<RatePoint> Versions(AlizepDbContext db, Guid orgId, long revision) =>
         db.RatePoints.AsNoTracking().Where(x => x.OrganisationId == orgId && x.Revision <= revision
             && !db.RatePoints.Any(next => next.OrganisationId == orgId
                 && next.PreviousId == x.Id && next.Revision <= revision));
@@ -129,6 +129,20 @@ internal static class RateEndpoints
                 ?? throw new InvalidOperationException("Invalid persisted rate preview.");
             if (preview.Revision != cmd.Revision)
                 return Stale();
+            var used =
+                from entry in db.JournalEntries
+                join rate in db.RatePoints on new { entry.OrganisationId, Id = entry.RatePointId }
+                    equals new { rate.OrganisationId, Id = (Guid?)rate.Id }
+                join valuation in db.JournalValuations on new { entry.OrganisationId, Id = entry.ValuationId }
+                    equals new { valuation.OrganisationId, valuation.Id }
+                join version in db.JournalVersions on new { valuation.OrganisationId, Id = valuation.VersionId }
+                    equals new { version.OrganisationId, version.Id }
+                where entry.OrganisationId == organisationId && rate.Currency == preview.Currency
+                    && version.EffectiveAt >= preview.EffectiveFrom
+                    && (preview.EffectiveUntil == null || version.EffectiveAt < preview.EffectiveUntil)
+                select entry.Ordinal;
+            if (await used.AnyAsync(ct))
+                return Conflict("replay_required", "Changing a rate used in a posted journal requires historical replay.");
             // Include retired versions here: reinstating a removed point extends the same chain.
             var previous = await Versions(db, organisationId, cmd.Revision)
                 .SingleOrDefaultAsync(x => x.Currency == preview.Currency && x.EffectiveFrom == preview.EffectiveFrom, ct);
@@ -142,7 +156,7 @@ internal static class RateEndpoints
             return cmd.Accept(point.Id, Response(point), changedIds: [point.Id], effectiveFrom: point.EffectiveFrom);
         }, ct);
 
-    private static bool TryInstant(string? text, out DateTimeOffset instant) =>
+    internal static bool TryInstant(string? text, out DateTimeOffset instant) =>
         DateTimeOffset.TryParseExact(text,
             ["yyyy-MM-dd'T'HH:mm:ss.FFFFFFzzz", "yyyy-MM-dd'T'HH:mm:ss.FFFFFF'Z'"],
             CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out instant);

@@ -14,13 +14,16 @@ public sealed class LedgerAccount
     public bool Archived { get; set; }
     public decimal? Native { get; private set; }
     public decimal? Book { get; private set; }
+    public DateTimeOffset? LastEffectiveAt { get; private set; }
 
-    public void SetPosition(WalletPosition position)
+    public void SetPosition(WalletPosition position, DateTimeOffset? effectiveAt = null)
     {
         if (Kind != "wallet")
             throw new InvalidOperationException("Only a wallet has a monetary position.");
         Native = position.Native;
         Book = position.Book;
+        if (effectiveAt is not null)
+            LastEffectiveAt = effectiveAt;
     }
 }
 

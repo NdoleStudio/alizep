@@ -1,0 +1,237 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Text.Json;
+using Api.Data;
+using Api.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using static Api.Ledger.LedgerAdministration;
+
+namespace Api.Ledger;
+
+internal static class JournalEndpoints
+{
+    public static void MapJournalEndpoints(this IEndpointRouteBuilder routes)
+    {
+        var root = routes.MapGroup("/v1/organisations/{organisationId:guid}").WithTags("Journals");
+        Describe<JournalGroupReceipt>(root.MapPost("/groups", CreateAsync), "CreateJournalGroup", AuthConstants.FinancialWrite, 201);
+        Describe<JournalGroupPage>(root.MapGet("/groups", ListAsync), "ListJournalGroups", AuthConstants.FinancialRead);
+        Describe<JournalGroupResponse>(root.MapGet("/groups/{id:guid}", GetGroupAsync), "GetJournalGroup", AuthConstants.FinancialRead);
+        Describe<JournalPostingResponse>(root.MapGet("/journals/{id:guid}", GetJournalAsync), "GetJournal", AuthConstants.FinancialRead);
+    }
+
+    private static Task<IResult> ListAsync(Guid organisationId, ClaimsPrincipal user, LedgerAdministration ledger,
+        AlizepDbContext db, CancellationToken ct, Guid? after = null, long? revision = null, int limit = 50) =>
+        ledger.ReadAsync(organisationId, user, async (_, current) =>
+        {
+            if (limit is < 1 or > 100)
+                return Invalid("limit", "Use a page size from 1 to 100.");
+            if (after.HasValue && !revision.HasValue)
+                return Invalid("revision", "Supply the revision returned by the first page.");
+            var selected = revision ?? current;
+            if (selected < 0 || selected > current)
+                return Invalid("revision", "Select an existing ledger revision.");
+            var query = db.JournalGroups.AsNoTracking().Where(x => x.OrganisationId == organisationId && x.Revision <= selected);
+            if (after is { } cursor)
+            {
+                if (!await query.AnyAsync(x => x.Id == cursor, ct))
+                    return Invalid("after", "Use a cursor from the same journal groups and revision.");
+                query = query.Where(x => x.Id.CompareTo(cursor) > 0);
+            }
+            var rows = await query.OrderBy(x => x.Id).Take(limit + 1)
+                .Select(x => new JournalGroupItem(x.Id, x.Reference, x.Description)).ToArrayAsync(ct);
+            return Results.Ok(new JournalGroupPage(selected, rows.Take(limit).ToArray(),
+                rows.Length > limit ? rows[limit - 1].Id : null));
+        }, ct);
+
+    private static Task<IResult> GetGroupAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
+        LedgerAdministration ledger, AlizepDbContext db, CancellationToken ct) =>
+        ledger.ReadAsync(organisationId, user, async (_, _) =>
+        {
+            var group = await db.JournalGroups.FindAsync([organisationId, id], ct);
+            if (group is null)
+                return Results.NotFound();
+            var journals = await db.Journals.Where(x => x.OrganisationId == organisationId && x.GroupId == id)
+                .OrderBy(x => x.Sequence).Select(x => x.Id).ToArrayAsync(ct);
+            return Results.Ok(new JournalGroupResponse(id, group.Reference, group.Description,
+                group.Source, group.ExternalId, journals));
+        }, ct);
+
+    private static Task<IResult> GetJournalAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
+        LedgerAdministration ledger, AlizepDbContext db, CancellationToken ct, long? revision = null) =>
+        ledger.ReadAsync(organisationId, user, async (_, current) =>
+        {
+            var selected = revision ?? current;
+            if (selected < 0 || selected > current)
+                return Invalid("revision", "Select an existing ledger revision.");
+            var journal = await db.Journals.FindAsync([organisationId, id], ct);
+            var version = await db.JournalVersions.Where(x => x.OrganisationId == organisationId
+                    && x.JournalId == id && x.Revision <= selected)
+                .OrderByDescending(x => x.Revision).FirstOrDefaultAsync(ct);
+            if (journal is null || version is null)
+                return Results.NotFound();
+            var valuation = await db.JournalValuations.Where(x => x.OrganisationId == organisationId
+                    && x.VersionId == version.Id && x.Revision <= selected)
+                .OrderByDescending(x => x.Revision).FirstAsync(ct);
+            var entries = await db.JournalEntries.Where(x => x.OrganisationId == organisationId && x.ValuationId == valuation.Id)
+                .OrderBy(x => x.Ordinal).ToArrayAsync(ct);
+            return Results.Ok(new JournalPostingResponse(id, journal.GroupId, journal.Sequence, valuation.Revision,
+                version.EffectiveAt, version.Kind, entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,
+                    x.Currency, Money(x.Native), Money(x.Book), Money(x.Economic), x.RatePointId, x.StatementReference)).ToArray()));
+        }, ct);
+
+    private static async Task<IResult> CreateAsync(Guid organisationId, ClaimsPrincipal user, CreateJournalGroupRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
+        AlizepDbContext db, CancellationToken ct)
+    {
+        try
+        {
+            if (request.Journals is not { Length: >= 1 and <= 50 })
+                return Invalid("journals", "Supply 1 to 50 events.");
+            var reference = JournalInput.Text(request.Reference, 128, "reference")
+                ?? throw JournalProblem.Invalid("reference", "Supply a group reference.");
+            var description = JournalInput.Text(request.Description, 512, "description");
+            var source = JournalInput.Text(request.Source, 128, "source");
+            var externalId = JournalInput.Text(request.ExternalId, 128, "externalId");
+            var events = request.Journals.Select(x => x is null
+                ? throw JournalProblem.Invalid("journals", "Supply an event object.")
+                : JournalInput.Parse(x)).ToArray();
+            var eventIds = events.Where(x => x.ExternalId is not null).Select(x => x.ExternalId!).ToArray();
+            if (source is null && (externalId is not null || eventIds.Length != 0))
+                return Invalid("source", "Supply a source for external identifiers.");
+            if (eventIds.Distinct(StringComparer.Ordinal).Count() != eventIds.Length)
+                return Invalid("externalId", "Use each external event identifier only once.");
+            return await ledger.WriteAsync(organisationId, user, key, "journalGroup.created",
+                new { reference, description, source, externalId, events },
+                cmd => PublishAsync(db, cmd, reference, description, source, externalId, events, eventIds, ct), ct);
+        }
+        catch (JournalProblem problem)
+        {
+            return problem.Result;
+        }
+        catch (OverflowException)
+        {
+            return Invalid("amount", "The resulting money amount exceeds the supported range.");
+        }
+    }
+
+    private static async Task<IResult> PublishAsync(AlizepDbContext db, LedgerCommand cmd, string reference,
+        string? description, string? source, string? externalId, JournalInput[] events, string[] eventIds,
+        CancellationToken ct)
+    {
+        var orgId = cmd.Organisation.Id;
+        if ((externalId is not null && await db.JournalGroups.AnyAsync(
+                x => x.OrganisationId == orgId && x.Source == source && x.ExternalId == externalId, ct))
+            || (eventIds.Length != 0 && await db.Journals.AnyAsync(
+                x => x.OrganisationId == orgId && x.Source == source && x.ExternalId != null && eventIds.Contains(x.ExternalId), ct)))
+            return Conflict("external_id_exists", "This source already used one of the external identifiers.");
+
+        var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)
+            .Concat(x.CategoryId.HasValue ? [x.CategoryId.Value] : Array.Empty<Guid>())).Distinct().ToArray();
+        var accounts = await db.LedgerAccounts.Where(x => x.OrganisationId == orgId && ids.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, ct);
+        if (accounts.Count != ids.Length)
+            return Results.NotFound();
+        var system = await db.LedgerAccounts.Where(x => x.OrganisationId == orgId && x.Code.StartsWith("SYS-"))
+            .ToDictionaryAsync(x => x.Role!, x => x.Id, ct);
+        var group = new JournalGroup
+        {
+            OrganisationId = orgId, Revision = cmd.Revision + 1, Reference = reference,
+            Description = description, Source = source, ExternalId = externalId
+        };
+        db.JournalGroups.Add(group);
+        var sequence = await db.Journals.Where(x => x.OrganisationId == orgId).MaxAsync(x => (long?)x.Sequence, ct) ?? 0;
+        var journals = new List<Guid>(events.Length);
+        var changed = new HashSet<Guid> { group.Id };
+        foreach (var input in events)
+        {
+            var wallet = accounts[input.WalletId];
+            var baseCurrency = cmd.Organisation.BaseCurrency;
+            if (wallet.Kind != "wallet" || wallet.Currency is not { } currency)
+                throw JournalProblem.Invalid("walletId", "Use a wallet account.");
+            if (wallet.Archived)
+                throw JournalProblem.Conflict("account_archived", "Restore the wallet before posting.");
+            if (wallet.LastEffectiveAt > input.EffectiveAt)
+                throw JournalProblem.Conflict("replay_required", "Posting before existing wallet activity requires historical replay.");
+            if (input.CategoryId is { } category)
+                ValidateCategory(accounts[category], input.Kind == "collection" ? "income" : "expense");
+            foreach (var fee in input.Fees)
+                ValidateCategory(accounts[fee.CategoryId], "expense");
+
+            var (rate, ratePoint) = await ResolveQuoteAsync(db, cmd, input, wallet, currency, baseCurrency, ct);
+            var position = new WalletPosition(wallet.Native!.Value, wallet.Book!.Value);
+            var calc = new JournalCalculator(wallet.Id, currency, baseCurrency, position, system, rate, ratePoint);
+            calc.Post(input);
+            if (calc.Lines.Count == 0)
+                throw JournalProblem.Invalid("amount", "The event has no wallet movement or representable base amount.");
+            if (calc.Lines.Sum(x => x.Book) != 0 || calc.Lines.Sum(x => x.Economic) != 0)
+                throw new InvalidOperationException("The posting calculator returned an imbalanced journal.");
+            var journal = new LedgerJournal
+            {
+                OrganisationId = orgId, GroupId = group.Id, Sequence = ++sequence,
+                Source = source, ExternalId = input.ExternalId
+            };
+            var version = new JournalVersion
+            {
+                OrganisationId = orgId, JournalId = journal.Id, Revision = group.Revision,
+                EffectiveAt = input.EffectiveAt, Kind = input.Kind, Facts = JsonSerializer.Serialize(input, JsonSerializerOptions.Web)
+            };
+            var valuation = new JournalValuation { OrganisationId = orgId, VersionId = version.Id, Revision = group.Revision };
+            db.Journals.Add(journal);
+            db.JournalVersions.Add(version);
+            db.JournalValuations.Add(valuation);
+            db.JournalEntries.AddRange(calc.Lines.Select((x, i) => new JournalEntry
+            {
+                OrganisationId = orgId, ValuationId = valuation.Id, Ordinal = i + 1, AccountId = x.AccountId,
+                Currency = x.Currency, Native = x.Native, Book = x.Book, Economic = x.Economic,
+                RatePointId = x.RatePointId, StatementReference = x.StatementReference
+            }));
+            wallet.SetPosition(calc.Position, input.EffectiveAt);
+            journals.Add(journal.Id);
+            changed.Add(journal.Id);
+            changed.Add(wallet.Id);
+            changed.UnionWith(calc.Lines.Select(x => x.AccountId));
+        }
+        return cmd.Accept(group.Id, new JournalGroupReceipt(group.Id, group.Revision, journals.ToArray()), 201,
+            changed.ToArray(), events.Min(x => x.EffectiveAt), $"/v1/organisations/{orgId}/groups/{group.Id}");
+    }
+
+    private static void ValidateCategory(LedgerAccount account, string classification)
+    {
+        if (account.Kind != "category" || account.Classification != classification || account.Code.StartsWith("SYS-", StringComparison.Ordinal))
+            throw JournalProblem.Invalid("categoryId", $"Use a non-system {classification} category.");
+        if (account.Archived)
+            throw JournalProblem.Conflict("account_archived", "Restore the category before posting.");
+    }
+
+    private static async Task<(decimal Rate, Guid? Point)> ResolveQuoteAsync(AlizepDbContext db, LedgerCommand cmd, JournalInput input,
+        LedgerAccount wallet, string currency, string baseCurrency, CancellationToken ct)
+    {
+        if (input.Kind is "openingFunds" or "openingDebt")
+        {
+            if (wallet.LastEffectiveAt.HasValue)
+                throw JournalProblem.Conflict("opening_not_first", "Only the first wallet event can be an opening balance.");
+            if (currency != baseCurrency && input.BaseValue is null)
+                throw JournalProblem.Invalid("baseValue", "Supply the opening book value for a foreign wallet.");
+            if (currency == baseCurrency && input.BaseValue is { } value && value != input.Amount)
+                throw JournalProblem.Invalid("baseValue", "A base-currency opening must use the native amount.");
+            return (1m, null);
+        }
+        if (currency == baseCurrency)
+        {
+            if (input.Rate is { } rate && rate != 1m)
+                throw JournalProblem.Invalid("rate", "A base-currency event has a rate of one.");
+            return (1m, null);
+        }
+        if (input.Rate is { } dealRate)
+            return (dealRate, null);
+        var quote = await RateEndpoints.Versions(db, cmd.Organisation.Id, cmd.Revision)
+            .Where(x => x.Currency == currency && x.Rate != null && x.EffectiveFrom <= input.EffectiveAt)
+            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(ct);
+        if (quote?.Rate is not { } scheduled)
+            throw JournalProblem.Conflict("missing_rate", "No applicable exchange rate.");
+        return (scheduled, quote.Id);
+    }
+
+    private static string Money(decimal amount) => amount.ToString("F2", CultureInfo.InvariantCulture);
+}

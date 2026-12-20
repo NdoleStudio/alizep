@@ -1,0 +1,222 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Api.Ledger;
+using Api.Tests.Support;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Api.Tests.Ledger;
+
+[Collection("Postgres")]
+public sealed class JournalPostingTests(PostgresFixture database)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    private const string Start = "2026-10-01T00:00:00Z";
+    private const string Later = "2026-10-02T00:00:00Z";
+
+    [Fact]
+    public async Task Order_groups_two_balanced_journals_and_updates_both_wallets()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var collections = await Account(admin, path, "COLLECTIONS", "wallet", "asset", "XAF");
+        var provider = await Account(admin, path, "PROVIDER", "wallet", "asset", "XAF");
+        var sales = await Account(admin, path, "SALES", "category", "income", role: "sales");
+        var cost = await Account(admin, path, "COST", "category", "expense", role: "costOfGoods");
+        var processor = await Account(admin, path, "PROCESSOR", "category", "expense", role: "processorFee");
+        var fulfilment = await Account(admin, path, "FULFILMENT", "category", "expense", role: "fulfilmentFee");
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "sale-7210",
+            journals = new object[]
+            {
+                new { kind = "collection", effectiveAt = Start, walletId = collections, categoryId = sales,
+                    amount = "7210", fees = new[] { new { categoryId = processor, amount = "72" } } },
+                new { kind = "expense", effectiveAt = Later, walletId = provider, categoryId = cost,
+                    amount = "7000", fees = new[] { new { categoryId = fulfilment, amount = "70", statementReference = "fee" } } }
+            }
+        }), HttpStatusCode.Created);
+        var first = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[0].GetGuid(), Ct));
+        var second = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[1].GetGuid(), Ct));
+        AssertEntries(first, ["7138.00", "72.00", "-7210.00"]);
+        AssertEntries(second, ["-7000.00", "7000.00", "-70.00", "70.00"]);
+        Assert.Equal("7138.00", (await Read(await admin.GetAsync(path + "/accounts/" + collections, Ct))).GetProperty("native").GetString());
+        Assert.Equal("-7070.00", (await Read(await admin.GetAsync(path + "/accounts/" + provider, Ct))).GetProperty("book").GetString());
+        var detail = await Read(await admin.GetAsync(path + "/groups/" + group.GetProperty("id").GetGuid(), Ct));
+        Assert.Equal("sale-7210", detail.GetProperty("reference").GetString());
+        Assert.Equal(2, detail.GetProperty("journals").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Database_refuses_empty_or_unbalanced_valuations_at_commit()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "balance-guard",
+            journals = new[] { new { kind = "openingFunds", effectiveAt = Start, walletId = wallet, amount = "20" } }
+        }), HttpStatusCode.Created);
+        await using var db = database.CreateContext();
+        var saved = await db.JournalValuations.SingleAsync(x => x.OrganisationId == id, Ct);
+        await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
+        {
+            db.JournalValuations.Add(new JournalValuation
+            {
+                OrganisationId = id, VersionId = saved.VersionId, Revision = 1
+            });
+            await db.SaveChangesAsync(Ct);
+            var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync(Ct));
+            Assert.Equal("CK_JournalValuations_Balanced", error.ConstraintName);
+        }
+        await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
+        {
+            await db.JournalEntries.Where(x => x.OrganisationId == id && x.ValuationId == saved.Id && x.Ordinal == 1)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Book, x => x.Book + 1m), Ct);
+            var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync(Ct));
+            Assert.Equal("CK_JournalValuations_Balanced", error.ConstraintName);
+        }
+    }
+
+    [Fact]
+    public async Task Foreign_expense_posts_realised_fx_and_blocks_changes_requiring_replay()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var provider = await Account(admin, path, "PROVIDER", "wallet", "asset", "NGN");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        async Task<HttpResponseMessage> ConfirmRate(string rate)
+        {
+            var preview = await Read(await Post(admin, path + "/rates/preview",
+                new { currency = "NGN", effectiveFrom = Start, rate }));
+            return await Post(admin, path + "/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() });
+        }
+        var schedule = await Read(await ConfirmRate("0.6"));
+        var expense = new { kind = "expense", effectiveAt = Later, walletId = provider, categoryId = cost, amount = "150" };
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "crossing-zero",
+            journals = new object[]
+            {
+                new { kind = "openingFunds", effectiveAt = Start, walletId = provider, amount = "100", baseValue = "50" },
+                expense
+            }
+        }), HttpStatusCode.Created);
+        var detail = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[1].GetGuid(), Ct));
+        AssertEntries(detail, ["-50.00", "-30.00", "90.00", "-10.00"]);
+        Assert.Equal(schedule.GetProperty("id").GetGuid(), detail.GetProperty("entries")[0].GetProperty("ratePointId").GetGuid());
+        await AuthenticationTests.AssertProblem(await ConfirmRate("0.7"), HttpStatusCode.Conflict, "replay_required");
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups",
+            new { reference = "backdated", journals = new[] { expense with { effectiveAt = Start } } }),
+            HttpStatusCode.Conflict, "replay_required");
+        var wallet = await Read(await admin.GetAsync(path + "/accounts/" + provider, Ct));
+        Assert.Equal("-50.00", wallet.GetProperty("native").GetString());
+        Assert.Equal("-30.00", wallet.GetProperty("book").GetString());
+    }
+
+    [Fact]
+    public async Task Foreign_collection_requires_a_quote_and_rounds_only_the_economic_residual()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "NGN");
+        var sales = await Account(admin, path, "SALES", "category", "income");
+        var fees = await Account(admin, path, "FEES", "category", "expense");
+        var input = new
+        {
+            kind = "collection", effectiveAt = Start, walletId = wallet, categoryId = sales,
+            amount = "0.06", fees = new[] { new { categoryId = fees, amount = "0.05" } }, rate = (string?)null
+        };
+        var key = Guid.NewGuid();
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups",
+            new { reference = "rounding", journals = new[] { input } }, key),
+            HttpStatusCode.Conflict, "missing_rate");
+        var accepted = await Read(await Post(admin, path + "/groups",
+            new { reference = "rounding", journals = new[] { input with { rate = "0.5" } } }, key), HttpStatusCode.Created);
+        var retry = await Read(await Post(admin, path + "/groups",
+            new { reference = "rounding", journals = new[] { input with { rate = "0.5000" } } }, key), HttpStatusCode.Created);
+        Assert.Equal(accepted.GetRawText(), retry.GetRawText());
+        var route = path + "/journals/" + accepted.GetProperty("journals")[0].GetGuid();
+        var detail = await Read(await admin.GetAsync(route, Ct));
+        AssertEntries(detail, ["0.00", "0.02", "-0.03", "0.01"]);
+        Assert.Equal("0.01", detail.GetProperty("entries")[0].GetProperty("native").GetString());
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await admin.GetAsync(route + "?revision=" + (accepted.GetProperty("revision").GetInt64() - 1), Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_failed_second_event_leaves_no_group_or_balance_and_a_retry_survives_key_rotation()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        var opening = new { kind = "openingFunds", effectiveAt = Start, walletId = wallet, amount = "20" };
+        var key = Guid.NewGuid();
+        var initialKey = await ApiKeyTests.Create(admin, id, scopes: ["financial:write"]);
+        using var integration = ApiKeyTests.KeyClient(app, initialKey.Token);
+        await AuthenticationTests.AssertProblem(await Post(integration, path + "/groups", new
+        {
+            reference = "journal-rollback",
+            journals = new object[] { opening, new { kind = "expense", effectiveAt = Later, walletId = wallet, categoryId = Guid.NewGuid(), amount = "5" } }
+        }, key), HttpStatusCode.NotFound, "not_found");
+        var empty = await Read(await admin.GetAsync(path + "/groups", Ct));
+        Assert.Empty(empty.GetProperty("items").EnumerateArray());
+        Assert.Equal("0.00", (await Read(await admin.GetAsync(path + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
+        var request = new
+        {
+            reference = "journal-rollback",
+            journals = new object[] { opening, new { kind = "expense", effectiveAt = Later, walletId = wallet, categoryId = cost, amount = "5" } }
+        };
+        var posted = await Read(await Post(integration, path + "/groups", request, key), HttpStatusCode.Created);
+        using var replacement = ApiKeyTests.KeyClient(app,
+            (await ApiKeyTests.Create(admin, id, scopes: ["financial:write"])).Token);
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await admin.DeleteAsync(path + "/api-keys/" + initialKey.Key.Id, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Post(integration, path + "/groups", request, key)).StatusCode);
+        var retry = await Read(await Post(replacement, path + "/groups", request, key), HttpStatusCode.Created);
+        Assert.Equal(posted.GetRawText(), retry.GetRawText());
+        Assert.Equal(HttpStatusCode.Forbidden, (await replacement.GetAsync(path + "/groups", Ct)).StatusCode);
+        Assert.Equal("15.00", (await Read(await admin.GetAsync(path + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
+        await using var db = database.CreateContext();
+        var audit = await db.AuditEvents.SingleAsync(x => x.OrganisationId == id && x.Action == "journalGroup.created", Ct);
+        Assert.Equal($"api-key:{initialKey.Key.Id}", audit.ActorId);
+    }
+
+    private static void AssertEntries(JsonElement journal, string[] entries) =>
+        Assert.Equal(entries, journal.GetProperty("entries").EnumerateArray()
+            .Select(x => x.GetProperty("book").GetString()).ToArray());
+
+    private static async Task<Guid> Account(HttpClient client, string path, string code, string kind,
+        string classification, string? currency = null, string? role = null) =>
+        (await Read(await Post(client, path + "/accounts", new { code, name = code, kind, classification, currency, role }),
+            HttpStatusCode.Created)).GetProperty("id").GetGuid();
+
+    private static async Task<HttpResponseMessage> Post(HttpClient client, string path, object input, Guid? key = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(input) };
+        request.Headers.Add("Idempotency-Key", (key ?? Guid.NewGuid()).ToString());
+        return await client.SendAsync(request, Ct);
+    }
+
+    private static async Task<JsonElement> Read(HttpResponseMessage response, HttpStatusCode expected = HttpStatusCode.OK)
+    {
+        using (response)
+        {
+            Assert.Equal(expected, response.StatusCode);
+            return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        }
+    }
+}
