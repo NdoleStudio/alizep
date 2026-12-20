@@ -124,6 +124,18 @@ export interface JournalEntryResponse {
   statementReference: string | null;
 }
 
+export interface JournalFactsResponse {
+  /** @format uuid */
+  walletId: string;
+  amount: string;
+  /** @format uuid */
+  categoryId: string | null;
+  baseValue: string | null;
+  rate: string | null;
+  statementReference: string | null;
+  fees: JournalFeeRequest[];
+}
+
 export interface JournalFeeRequest {
   /** @format uuid */
   categoryId: string;
@@ -188,6 +200,9 @@ export interface JournalPostingResponse {
   /** @format date-time */
   effectiveAt: string;
   kind: string;
+  source: string | null;
+  externalId: string | null;
+  facts: JournalFactsResponse;
   entries: JournalEntryResponse[];
 }
 

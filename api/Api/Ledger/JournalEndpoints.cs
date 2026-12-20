@@ -82,8 +82,15 @@ internal static class JournalEndpoints
                 .OrderByDescending(x => x.Revision).FirstAsync(ct);
             var entries = await db.JournalEntries.Where(x => x.OrganisationId == organisationId && x.ValuationId == valuation.Id)
                 .OrderBy(x => x.Ordinal).ToArrayAsync(ct);
+            var input = JsonSerializer.Deserialize<JournalInput>(version.Facts, JsonSerializerOptions.Web)
+                ?? throw new InvalidOperationException("Invalid persisted journal facts.");
+            var facts = new JournalFactsResponse(input.WalletId, Money(input.Amount), input.CategoryId,
+                input.BaseValue is { } value ? Money(value) : null,
+                input.Rate?.ToString("0.############", CultureInfo.InvariantCulture), input.StatementReference,
+                input.Fees.Select(x => new JournalFeeRequest(x.CategoryId, Money(x.Amount), x.StatementReference)).ToArray());
             return Results.Ok(new JournalPostingResponse(id, journal.GroupId, journal.Sequence, valuation.Revision,
-                version.EffectiveAt, version.Kind, entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,
+                version.EffectiveAt, version.Kind, journal.Source, journal.ExternalId, facts,
+                entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,
                     x.Currency, Money(x.Native), Money(x.Book), Money(x.Economic), x.RatePointId, x.StatementReference)).ToArray()));
         }, ct);
 
@@ -100,14 +107,30 @@ internal static class JournalEndpoints
             var description = JournalInput.Text(request.Description, 512, "description");
             var source = JournalInput.Text(request.Source, 128, "source");
             var externalId = JournalInput.Text(request.ExternalId, 128, "externalId");
-            var events = request.Journals.Select(x => x is null
-                ? throw JournalProblem.Invalid("journals", "Supply an event object.")
-                : JournalInput.Parse(x, source)).ToArray();
-            var identities = events.Where(x => x.ExternalId is not null).Select(x => (x.Source, x.ExternalId)).ToHashSet();
-            if (source is null && externalId is not null || identities.Any(x => x.Source is null))
+            if (source is null && externalId is not null)
                 return Invalid("source", "Supply a source for external identifiers.");
-            if (identities.Count != events.Count(x => x.ExternalId is not null))
-                return Invalid("externalId", "Use each external event identifier only once per source.");
+            var identities = new HashSet<(string? Source, string? ExternalId)>();
+            var events = request.Journals.Select((x, i) =>
+            {
+                try
+                {
+                    if (x is null)
+                        throw JournalProblem.Invalid(null, "Supply an event object.");
+                    var input = JournalInput.Parse(x, source);
+                    if (input.ExternalId is not null)
+                    {
+                        if (input.Source is null)
+                            throw JournalProblem.Invalid("source", "Supply a source for external identifiers.");
+                        if (!identities.Add((input.Source, input.ExternalId)))
+                            throw JournalProblem.Invalid("externalId", "Use each external event identifier only once per source.");
+                    }
+                    return input;
+                }
+                catch (JournalProblem problem)
+                {
+                    throw problem.At(i);
+                }
+            }).ToArray();
             return await ledger.WriteAsync(organisationId, user, key, "journalGroup.created",
                 new { reference, description, source, externalId, events },
                 cmd => PublishAsync(db, cmd, reference, description, source, externalId, events, identities, ct), ct);
@@ -115,10 +138,6 @@ internal static class JournalEndpoints
         catch (JournalProblem problem)
         {
             return problem.Result;
-        }
-        catch (OverflowException)
-        {
-            return Invalid("amount", "The resulting money amount exceeds the supported range.");
         }
     }
 
@@ -128,8 +147,9 @@ internal static class JournalEndpoints
         CancellationToken ct)
     {
         var orgId = cmd.Organisation.Id;
-        if (events.Any(x => x.EffectiveAt > cmd.RecordedAt))
-            return Invalid("effectiveAt", "Do not post future-effective events.");
+        var future = Array.FindIndex(events, x => x.EffectiveAt > cmd.RecordedAt);
+        if (future >= 0)
+            throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.").At(future);
         if (externalId is not null && await db.JournalGroups.AnyAsync(
                 x => x.OrganisationId == orgId && x.Source == source && x.ExternalId == externalId, ct))
             return Conflict("external_id_exists", "This source already used one of the external identifiers.");
@@ -140,8 +160,11 @@ internal static class JournalEndpoints
             var candidates = await db.Journals.Where(x => x.OrganisationId == orgId
                     && sources.Contains(x.Source) && externalIds.Contains(x.ExternalId))
                 .Select(x => new { x.Source, x.ExternalId }).ToArrayAsync(ct);
-            if (candidates.Any(x => identities.Contains((x.Source, x.ExternalId))))
-                return Conflict("external_id_exists", "This source already used one of the external identifiers.");
+            var existing = candidates.Select(x => (x.Source, x.ExternalId)).ToHashSet();
+            var duplicate = Array.FindIndex(events, x => existing.Contains((x.Source, x.ExternalId)));
+            if (duplicate >= 0)
+                throw JournalProblem.Conflict("external_id_exists", "This source already used the external identifier.",
+                    "externalId").At(duplicate);
         }
 
         var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)
@@ -161,29 +184,11 @@ internal static class JournalEndpoints
         var sequence = await db.Journals.Where(x => x.OrganisationId == orgId).MaxAsync(x => (long?)x.Sequence, ct) ?? 0;
         var journals = new List<Guid>(events.Length);
         var changed = new HashSet<Guid> { group.Id };
-        foreach (var input in events)
+        for (var index = 0; index < events.Length; index++)
         {
+            var input = events[index];
             var wallet = accounts[input.WalletId];
-            var baseCurrency = cmd.Organisation.BaseCurrency;
-            if (wallet.Kind != "wallet" || wallet.Currency is not { } currency)
-                throw JournalProblem.Invalid("walletId", "Use a wallet account.");
-            if (wallet.Archived)
-                throw JournalProblem.Conflict("account_archived", "Restore the wallet before posting.");
-            if (wallet.LastEffectiveAt > input.EffectiveAt)
-                throw JournalProblem.Conflict("replay_required", "Posting before existing wallet activity requires historical replay.");
-            if (input.CategoryId is { } category)
-                ValidateCategory(accounts[category], input.Kind == "collection" ? "income" : "expense");
-            foreach (var fee in input.Fees)
-                ValidateCategory(accounts[fee.CategoryId], "expense");
-
-            var (rate, ratePoint) = await ResolveQuoteAsync(db, cmd, input, wallet, currency, baseCurrency, ct);
-            var position = new WalletPosition(wallet.Native!.Value, wallet.Book!.Value);
-            var calc = new JournalCalculator(wallet.Id, currency, baseCurrency, position, system, rate, ratePoint);
-            calc.Post(input);
-            if (calc.Lines.Count == 0)
-                throw JournalProblem.Invalid("amount", "The event has no wallet movement or representable base amount.");
-            if (calc.Lines.Sum(x => x.Book) != 0 || calc.Lines.Sum(x => x.Economic) != 0)
-                throw new InvalidOperationException("The posting calculator returned an imbalanced journal.");
+            var calc = await CalculateAsync(db, cmd, input, wallet, accounts, system, index, ct);
             var journal = new LedgerJournal
             {
                 OrganisationId = orgId, GroupId = group.Id, Sequence = ++sequence,
@@ -214,12 +219,48 @@ internal static class JournalEndpoints
             changed.ToArray(), events.Min(x => x.EffectiveAt), $"/v1/organisations/{orgId}/groups/{group.Id}");
     }
 
-    private static void ValidateCategory(LedgerAccount account, string classification)
+    private static async Task<JournalCalculator> CalculateAsync(AlizepDbContext db, LedgerCommand cmd, JournalInput input,
+        LedgerAccount wallet, Dictionary<Guid, LedgerAccount> accounts, Dictionary<string, Guid> system, int index, CancellationToken ct)
+    {
+        try
+        {
+            var baseCurrency = cmd.Organisation.BaseCurrency;
+            if (wallet.Kind != "wallet" || wallet.Currency is not { } currency)
+                throw JournalProblem.Invalid("walletId", "Use a wallet account.");
+            if (wallet.Archived)
+                throw JournalProblem.Conflict("account_archived", "Restore the wallet before posting.", "walletId");
+            if (wallet.LastEffectiveAt > input.EffectiveAt)
+                throw JournalProblem.Conflict("replay_required", "Posting before existing wallet activity requires historical replay.", "effectiveAt");
+            if (input.CategoryId is { } category)
+                ValidateCategory(accounts[category], input.Kind == "collection" ? "income" : "expense", "categoryId");
+            for (var i = 0; i < input.Fees.Length; i++)
+                ValidateCategory(accounts[input.Fees[i].CategoryId], "expense", $"fees[{i}].categoryId");
+            var (rate, ratePoint) = await ResolveQuoteAsync(db, cmd, input, wallet, currency, baseCurrency, ct);
+            var position = new WalletPosition(wallet.Native!.Value, wallet.Book!.Value);
+            var calc = new JournalCalculator(wallet.Id, currency, baseCurrency, position, system, rate, ratePoint);
+            calc.Post(input);
+            if (calc.Lines.Count == 0)
+                throw JournalProblem.Invalid("amount", "The event has no wallet movement or representable base amount.");
+            if (calc.Lines.Sum(x => x.Book) != 0 || calc.Lines.Sum(x => x.Economic) != 0)
+                throw new InvalidOperationException("The posting calculator returned an imbalanced journal.");
+            return calc;
+        }
+        catch (JournalProblem problem)
+        {
+            throw problem.At(index);
+        }
+        catch (OverflowException)
+        {
+            throw JournalProblem.Invalid("amount", "The resulting money amount exceeds the supported range.").At(index);
+        }
+    }
+
+    private static void ValidateCategory(LedgerAccount account, string classification, string field)
     {
         if (account.Kind != "category" || account.Classification != classification || account.Code.StartsWith("SYS-", StringComparison.Ordinal))
-            throw JournalProblem.Invalid("categoryId", $"Use a non-system {classification} category.");
+            throw JournalProblem.Invalid(field, $"Use a non-system {classification} category.");
         if (account.Archived)
-            throw JournalProblem.Conflict("account_archived", "Restore the category before posting.");
+            throw JournalProblem.Conflict("account_archived", "Restore the category before posting.", field);
     }
 
     private static async Task<(decimal Rate, Guid? Point)> ResolveQuoteAsync(AlizepDbContext db, LedgerCommand cmd, JournalInput input,

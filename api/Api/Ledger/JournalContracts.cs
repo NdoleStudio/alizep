@@ -21,7 +21,10 @@ public sealed record JournalGroupResponse(Guid Id, string Reference, string? Des
 public sealed record JournalGroupItem(Guid Id, string Reference, string? Description);
 public sealed record JournalGroupPage(long Revision, JournalGroupItem[] Items, Guid? Next);
 public sealed record JournalPostingResponse(Guid Id, Guid GroupId, long Sequence, long Revision,
-    DateTimeOffset EffectiveAt, string Kind, JournalEntryResponse[] Entries);
+    DateTimeOffset EffectiveAt, string Kind, string? Source, string? ExternalId, JournalFactsResponse Facts,
+    JournalEntryResponse[] Entries);
+public sealed record JournalFactsResponse(Guid WalletId, string Amount, Guid? CategoryId, string? BaseValue,
+    string? Rate, string? StatementReference, JournalFeeRequest[] Fees);
 public sealed record JournalEntryResponse(Guid AccountId, int Ordinal, string Currency, string Native,
     string Book, string Economic, Guid? RatePointId, string? StatementReference);
 
@@ -37,14 +40,24 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
             throw JournalProblem.Invalid("fees", "Use at most 16 fee lines.");
         if (request.Kind is not ("openingFunds" or "openingDebt" or "collection" or "expense"))
             throw JournalProblem.Invalid("kind", "Use a supported economic event kind.");
-        var fees = (request.Fees ?? []).Select(fee => fee is null
-            ? throw JournalProblem.Invalid("fees", "Supply a fee object.")
-            : new JournalFee(fee.CategoryId, PositiveMoney(fee.Amount, "fees"),
-                Text(fee.StatementReference, 128, "fees.statementReference"))).ToArray();
+        if (request.WalletId == Guid.Empty)
+            throw JournalProblem.Invalid("walletId", "Supply a nonempty wallet identifier.");
+        if (request.CategoryId == Guid.Empty)
+            throw JournalProblem.Invalid("categoryId", "Supply a nonempty category identifier.");
+        var fees = (request.Fees ?? []).Select((fee, i) =>
+        {
+            var path = $"fees[{i}]";
+            if (fee is null)
+                throw JournalProblem.Invalid(path, "Supply a fee object.");
+            if (fee.CategoryId == Guid.Empty)
+                throw JournalProblem.Invalid(path + ".categoryId", "Supply a nonempty category identifier.");
+            return new JournalFee(fee.CategoryId, PositiveMoney(fee.Amount, path + ".amount"),
+                Text(fee.StatementReference, 128, path + ".statementReference"));
+        }).ToArray();
         var opening = request.Kind is "openingFunds" or "openingDebt";
         if (opening == request.CategoryId.HasValue || (!opening && request.BaseValue is not null)
             || (opening && (fees.Length != 0 || request.Rate is not null)))
-            throw JournalProblem.Invalid("journals", "The fields do not match the selected event kind.");
+            throw JournalProblem.Invalid(null, "The fields do not match the selected event kind.");
 
         return new JournalInput(request.Kind, effectiveAt, request.WalletId, PositiveMoney(request.Amount, "amount"),
             request.CategoryId,
@@ -91,9 +104,16 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
 
 internal sealed record JournalFee(Guid CategoryId, decimal Amount, string? StatementReference);
 
-internal sealed class JournalProblem(IResult result) : Exception
+internal sealed class JournalProblem(string? path, string message, string? code) : Exception(message)
 {
-    public IResult Result => result;
-    public static JournalProblem Invalid(string field, string message) => new(LedgerAdministration.Invalid(field, message));
-    public static JournalProblem Conflict(string code, string message) => new(LedgerAdministration.Conflict(code, message));
+    public IResult Result => code is null
+        ? LedgerAdministration.Invalid(path ?? "journals", Message)
+        : Results.Problem(statusCode: 409, title: Message, detail: path is null ? null : $"Event field: {path}.",
+            extensions: new Dictionary<string, object?> { ["code"] = code });
+
+    public JournalProblem At(int eventIndex) =>
+        new(path is null ? $"journals[{eventIndex}]" : $"journals[{eventIndex}].{path}", Message, code);
+
+    public static JournalProblem Invalid(string? field, string message) => new(field, message, null);
+    public static JournalProblem Conflict(string code, string message, string? field = null) => new(field, message, code);
 }

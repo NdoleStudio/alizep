@@ -100,8 +100,10 @@ public sealed class JournalPostingTests(PostgresFixture database)
             HttpStatusCode.BadRequest, "validation_failed");
     }
 
-    [Fact]
-    public async Task Database_refuses_empty_or_unbalanced_valuations_at_commit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Database_refuses_empty_or_unbalanced_valuations_at_commit(bool changeIdentity)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
@@ -117,11 +119,15 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var saved = await db.JournalValuations.SingleAsync(x => x.OrganisationId == id, Ct);
         await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
         {
-            db.JournalValuations.Add(new JournalValuation
+            var empty = new JournalValuation
             {
                 OrganisationId = id, VersionId = saved.VersionId, Revision = 1
-            });
+            };
+            db.JournalValuations.Add(empty);
             await db.SaveChangesAsync(Ct);
+            if (changeIdentity)
+                await db.JournalValuations.Where(x => x.OrganisationId == id && x.Id == empty.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(x => x.Id, Guid.NewGuid()), Ct);
             var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync(Ct));
             Assert.Equal("CK_JournalValuations_Balanced", error.ConstraintName);
         }
@@ -135,8 +141,10 @@ public sealed class JournalPostingTests(PostgresFixture database)
         }
     }
 
-    [Fact]
-    public async Task Database_refuses_a_journal_version_without_its_initial_valuation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Database_refuses_a_journal_version_without_its_initial_valuation(bool changeIdentity)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
@@ -151,12 +159,16 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await using var db = database.CreateContext();
         await using var transaction = await db.Database.BeginTransactionAsync(Ct);
         var saved = await db.JournalVersions.SingleAsync(x => x.OrganisationId == id, Ct);
-        db.JournalVersions.Add(new JournalVersion
+        var incomplete = new JournalVersion
         {
             OrganisationId = id, JournalId = saved.JournalId, Revision = 1,
             EffectiveAt = saved.EffectiveAt, Kind = saved.Kind, Facts = saved.Facts
-        });
+        };
+        db.JournalVersions.Add(incomplete);
         await db.SaveChangesAsync(Ct);
+        if (changeIdentity)
+            await db.JournalVersions.Where(x => x.OrganisationId == id && x.Id == incomplete.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Id, Guid.NewGuid()), Ct);
         var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync(Ct));
         Assert.Equal("CK_JournalVersions_Valuation", error.ConstraintName);
     }
@@ -247,8 +259,8 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await AuthenticationTests.AssertProblem(await Post(integration, path + "/groups", new
         {
             reference = "journal-rollback",
-            journals = new object[] { opening, new { kind = "expense", effectiveAt = Later, walletId = wallet, categoryId = Guid.NewGuid(), amount = "5" } }
-        }, key), HttpStatusCode.NotFound, "not_found");
+            journals = new[] { opening, opening with { effectiveAt = Later } }
+        }, key), HttpStatusCode.Conflict, "opening_not_first");
         var empty = await Read(await admin.GetAsync(path + "/groups", Ct));
         Assert.Empty(empty.GetProperty("items").EnumerateArray());
         Assert.Equal("0.00", (await Read(await admin.GetAsync(path + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
@@ -270,6 +282,51 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await using var db = database.CreateContext();
         var audit = await db.AuditEvents.SingleAsync(x => x.OrganisationId == id && x.Action == "journalGroup.created", Ct);
         Assert.Equal($"api-key:{initialKey.Key.Id}", audit.ActorId);
+    }
+
+    [Fact]
+    public async Task Journal_errors_identify_the_event_and_fee_and_reads_include_zero_net_facts()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var sales = await Account(admin, path, "SALES", "category", "income");
+        var fees = await Account(admin, path, "FEES", "category", "expense");
+        var collection = new
+        {
+            kind = "collection", effectiveAt = Start, walletId = wallet, categoryId = sales, amount = "1",
+            fees = new[] { new { categoryId = fees, amount = "1" } }, source = "processor", externalId = "reference-1"
+        };
+        var missingWallet = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "invalid-wallet", journals = new[] { collection with { walletId = Guid.Empty } }
+        }), HttpStatusCode.BadRequest);
+        Assert.True(missingWallet.GetProperty("errors").TryGetProperty("journals[0].walletId", out _));
+        var missingFee = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "invalid-fee", journals = new[] { collection,
+                collection with { fees = [new { categoryId = Guid.Empty, amount = "1" }] } }
+        }), HttpStatusCode.BadRequest);
+        Assert.True(missingFee.GetProperty("errors").TryGetProperty("journals[1].fees[0].categoryId", out _));
+        var invalidCategory = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "invalid-classification", journals = new[] { collection with { fees = [new { categoryId = sales, amount = "1" }] } }
+        }), HttpStatusCode.BadRequest);
+        Assert.True(invalidCategory.GetProperty("errors").TryGetProperty("journals[0].fees[0].categoryId", out _));
+
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "net-zero", journals = new[] { collection }
+        }), HttpStatusCode.Created);
+        var journal = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[0].GetGuid(), Ct));
+        Assert.Equal("processor", journal.GetProperty("source").GetString());
+        Assert.Equal("reference-1", journal.GetProperty("externalId").GetString());
+        Assert.Equal(wallet, journal.GetProperty("facts").GetProperty("walletId").GetGuid());
+        Assert.Equal("1.00", journal.GetProperty("facts").GetProperty("amount").GetString());
+        Assert.DoesNotContain(journal.GetProperty("entries").EnumerateArray(),
+            entry => entry.GetProperty("accountId").GetGuid() == wallet);
     }
 
     private static void AssertEntries(JsonElement journal, string[] entries) =>

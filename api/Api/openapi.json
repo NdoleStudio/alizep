@@ -2434,6 +2434,50 @@
           }
         }
       },
+      "JournalFactsResponse": {
+        "required": [
+          "walletId",
+          "amount",
+          "categoryId",
+          "baseValue",
+          "rate",
+          "statementReference",
+          "fees"
+        ],
+        "type": "object",
+        "properties": {
+          "walletId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "baseValue": {
+            "type": "string",
+            "nullable": true
+          },
+          "rate": {
+            "type": "string",
+            "nullable": true
+          },
+          "statementReference": {
+            "type": "string",
+            "nullable": true
+          },
+          "fees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JournalFeeRequest"
+            }
+          }
+        }
+      },
       "JournalFeeRequest": {
         "required": [
           "categoryId",
@@ -2589,6 +2633,9 @@
           "revision",
           "effectiveAt",
           "kind",
+          "source",
+          "externalId",
+          "facts",
           "entries"
         ],
         "type": "object",
@@ -2631,6 +2678,17 @@
           },
           "kind": {
             "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "nullable": true
+          },
+          "externalId": {
+            "type": "string",
+            "nullable": true
+          },
+          "facts": {
+            "$ref": "#/components/schemas/JournalFactsResponse"
           },
           "entries": {
             "type": "array",
