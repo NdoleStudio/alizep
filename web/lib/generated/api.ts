@@ -203,6 +203,7 @@ export interface JournalRequest {
   rate?: string | null;
   fees?: JournalFeeRequest[] | null;
   statementReference?: string | null;
+  source?: string | null;
   externalId?: string | null;
 }
 
@@ -964,6 +965,7 @@ export class Api<
          * @pattern ^-?(?:0|[1-9]\d*)$
          */
         limit?: number | string;
+        reference?: string;
       },
       params: RequestParams = {},
     ) =>

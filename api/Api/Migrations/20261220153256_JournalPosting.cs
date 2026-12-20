@@ -274,6 +274,47 @@ namespace Api.Migrations
                 CREATE CONSTRAINT TRIGGER "CK_JournalEntries_Balanced"
                 AFTER INSERT OR UPDATE OR DELETE ON "JournalEntries" DEFERRABLE INITIALLY DEFERRED
                 FOR EACH ROW EXECUTE FUNCTION alizep_check_journal_entry();
+
+                CREATE FUNCTION alizep_check_journal_publication(org uuid, version_id uuid) RETURNS void
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM "JournalVersions" AS v
+                        WHERE v."OrganisationId" = org AND v."Id" = version_id
+                          AND NOT EXISTS (
+                            SELECT 1 FROM "JournalValuations" AS a
+                            WHERE a."OrganisationId" = org AND a."VersionId" = version_id AND a."Revision" = v."Revision"
+                          )
+                    ) THEN
+                        RAISE EXCEPTION 'Published journal version must have an initial valuation'
+                            USING ERRCODE = 'check_violation', CONSTRAINT = 'CK_JournalVersions_Valuation';
+                    END IF;
+                END;
+                $$;
+
+                CREATE FUNCTION alizep_check_new_journal_version() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    PERFORM alizep_check_journal_publication(NEW."OrganisationId", NEW."Id");
+                    RETURN NULL;
+                END;
+                $$;
+
+                CREATE FUNCTION alizep_check_removed_journal_valuation() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    PERFORM alizep_check_journal_publication(OLD."OrganisationId", OLD."VersionId");
+                    RETURN NULL;
+                END;
+                $$;
+
+                CREATE CONSTRAINT TRIGGER "CK_JournalVersions_Valuation"
+                AFTER INSERT OR UPDATE OF "Revision" ON "JournalVersions" DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW EXECUTE FUNCTION alizep_check_new_journal_version();
+
+                CREATE CONSTRAINT TRIGGER "CK_JournalValuations_Initial"
+                AFTER DELETE OR UPDATE OF "OrganisationId", "VersionId", "Revision" ON "JournalValuations"
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION alizep_check_removed_journal_valuation();
                 """);
         }
 
@@ -286,14 +327,17 @@ namespace Api.Migrations
             migrationBuilder.DropTable(
                 name: "JournalValuations");
 
+            migrationBuilder.DropTable(
+                name: "JournalVersions");
+
             migrationBuilder.Sql("""
+                DROP FUNCTION alizep_check_removed_journal_valuation();
+                DROP FUNCTION alizep_check_new_journal_version();
+                DROP FUNCTION alizep_check_journal_publication(uuid, uuid);
                 DROP FUNCTION alizep_check_journal_entry();
                 DROP FUNCTION alizep_check_journal_valuation();
                 DROP FUNCTION alizep_check_journal_balance(uuid, uuid);
                 """);
-
-            migrationBuilder.DropTable(
-                name: "JournalVersions");
 
             migrationBuilder.DropTable(
                 name: "Journals");

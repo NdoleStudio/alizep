@@ -10,7 +10,7 @@ public sealed record CreateJournalGroupRequest(string Reference, JournalRequest[
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record JournalRequest(string Kind, string EffectiveAt, Guid WalletId, string Amount,
     Guid? CategoryId = null, string? BaseValue = null, string? Rate = null,
-    JournalFeeRequest[]? Fees = null, string? StatementReference = null, string? ExternalId = null);
+    JournalFeeRequest[]? Fees = null, string? StatementReference = null, string? Source = null, string? ExternalId = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record JournalFeeRequest(Guid CategoryId, string Amount, string? StatementReference = null);
@@ -27,9 +27,9 @@ public sealed record JournalEntryResponse(Guid AccountId, int Ordinal, string Cu
 
 internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Guid WalletId, decimal Amount,
     Guid? CategoryId, decimal? BaseValue, decimal? Rate, JournalFee[] Fees,
-    string? StatementReference, string? ExternalId)
+    string? StatementReference, string? Source, string? ExternalId)
 {
-    public static JournalInput Parse(JournalRequest request)
+    public static JournalInput Parse(JournalRequest request, string? groupSource)
     {
         if (!RateEndpoints.TryInstant(request.EffectiveAt, out var effectiveAt))
             throw JournalProblem.Invalid("effectiveAt", "Use an ISO timestamp with an explicit offset and up to six fractional digits.");
@@ -51,6 +51,7 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
             request.BaseValue is null ? null : Money(request.BaseValue, "baseValue"),
             request.Rate is null ? null : ParseRate(request.Rate), fees,
             Text(request.StatementReference, 128, "statementReference"),
+            Text(request.Source, 128, "source") ?? groupSource,
             Text(request.ExternalId, 128, "externalId"));
     }
 

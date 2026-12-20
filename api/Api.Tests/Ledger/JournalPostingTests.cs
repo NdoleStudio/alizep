@@ -51,6 +51,56 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Future_events_do_not_publish_or_move_the_wallet()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var future = DateTimeOffset.UtcNow.AddDays(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups", new
+        {
+            reference = "tomorrow",
+            journals = new[] { new { kind = "openingFunds", effectiveAt = future, walletId = wallet, amount = "20" } }
+        }), HttpStatusCode.BadRequest, "validation_failed");
+        var groups = await Read(await admin.GetAsync(path + "/groups", Ct));
+        Assert.Empty(groups.GetProperty("items").EnumerateArray());
+        var account = await Read(await admin.GetAsync(path + "/accounts/" + wallet, Ct));
+        Assert.Equal("0.00", account.GetProperty("native").GetString());
+    }
+
+    [Fact]
+    public async Task Provider_identifiers_are_scoped_by_event_source_and_groups_are_searchable()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        var expense = new { kind = "expense", effectiveAt = Later, walletId = wallet, categoryId = cost,
+            amount = "1", source = "first-provider", externalId = "123" };
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "matching-order",
+            journals = new[] { expense, expense with { source = "second-provider" } }
+        }), HttpStatusCode.Created);
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups",
+            new { reference = "duplicate-order", journals = new[] { expense } }),
+            HttpStatusCode.Conflict, "external_id_exists");
+        await Read(await Post(admin, path + "/groups",
+            new { reference = "different-order", journals = new[] { expense with { externalId = "456" } } }),
+            HttpStatusCode.Created);
+        var matched = await Read(await admin.GetAsync(path + "/groups?reference=matching-order", Ct));
+        var item = Assert.Single(matched.GetProperty("items").EnumerateArray());
+        Assert.Equal(group.GetProperty("id").GetGuid(), item.GetProperty("id").GetGuid());
+        await AuthenticationTests.AssertProblem(await admin.GetAsync(
+            path + $"/groups?reference=different-order&after={item.GetProperty("id").GetGuid()}&revision={matched.GetProperty("revision").GetInt64()}", Ct),
+            HttpStatusCode.BadRequest, "validation_failed");
+    }
+
+    [Fact]
     public async Task Database_refuses_empty_or_unbalanced_valuations_at_commit()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
@@ -75,6 +125,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
             var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync(Ct));
             Assert.Equal("CK_JournalValuations_Balanced", error.ConstraintName);
         }
+
         await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
         {
             await db.JournalEntries.Where(x => x.OrganisationId == id && x.ValuationId == saved.Id && x.Ordinal == 1)
@@ -82,6 +133,32 @@ public sealed class JournalPostingTests(PostgresFixture database)
             var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync(Ct));
             Assert.Equal("CK_JournalValuations_Balanced", error.ConstraintName);
         }
+    }
+
+    [Fact]
+    public async Task Database_refuses_a_journal_version_without_its_initial_valuation()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "original",
+            journals = new[] { new { kind = "openingFunds", effectiveAt = Start, walletId = wallet, amount = "20" } }
+        }), HttpStatusCode.Created);
+        await using var db = database.CreateContext();
+        await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+        var saved = await db.JournalVersions.SingleAsync(x => x.OrganisationId == id, Ct);
+        db.JournalVersions.Add(new JournalVersion
+        {
+            OrganisationId = id, JournalId = saved.JournalId, Revision = 1,
+            EffectiveAt = saved.EffectiveAt, Kind = saved.Kind, Facts = saved.Facts
+        });
+        await db.SaveChangesAsync(Ct);
+        var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync(Ct));
+        Assert.Equal("CK_JournalVersions_Valuation", error.ConstraintName);
     }
 
     [Fact]

@@ -1732,6 +1732,13 @@
               "format": "int32",
               "default": 50
             }
+          },
+          {
+            "name": "reference",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2676,6 +2683,10 @@
             "nullable": true
           },
           "statementReference": {
+            "type": "string",
+            "nullable": true
+          },
+          "source": {
             "type": "string",
             "nullable": true
           },

@@ -69,7 +69,8 @@ order. A group and all its balanced journals publish in a single transaction.
 Clerk Admins and keys with `financial:write` can post. An integration can retry
 the same command with the same UUID after rotating to another write key in the
 same workspace. Optionally pair a `source` with an `externalId` on the group
-or on individual events to reject duplicate provider identities.
+or on individual events to reject duplicate provider identities. An event
+without its own `source` inherits the group's source.
 
 - `openingFunds` and `openingDebt` require `walletId`, `effectiveAt` with an
   explicit offset, and a positive decimal-string `amount`. A foreign opening
@@ -82,10 +83,11 @@ or on individual events to reject duplicate provider identities.
   An explicit `rate` overrides the effective schedule for a foreign event.
 - `GET /groups`, `GET /groups/{id}` and `GET /journals/{id}` require financial
   read permission. The list and journal reads can select a published `revision`.
+  Filter the group list by its exact `reference`.
   Entry `book` amounts are signed base-currency values (debit positive), and
   `native` and `economic` values are preserved separately.
 
-Posting before existing activity in the same wallet returns
+Future-effective events are rejected. Posting before existing activity in the same wallet returns
 `409 replay_required`. Transfers, refunds, corrections and historical replay
 are not available in this slice.
 

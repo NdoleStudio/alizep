@@ -105,6 +105,7 @@ internal sealed class LedgerCommand(AlizepDbContext db, Organisation organisatio
     public string Actor => actor;
     public Guid Key => key;
     public long Revision => revision;
+    public DateTimeOffset RecordedAt => now;
     public bool Accepted { get; private set; }
 
     public IResult Accept(Guid target, object response, int status = 200, Guid[]? changedIds = null,

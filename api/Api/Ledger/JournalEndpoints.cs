@@ -21,7 +21,8 @@ internal static class JournalEndpoints
     }
 
     private static Task<IResult> ListAsync(Guid organisationId, ClaimsPrincipal user, LedgerAdministration ledger,
-        AlizepDbContext db, CancellationToken ct, Guid? after = null, long? revision = null, int limit = 50) =>
+        AlizepDbContext db, CancellationToken ct, Guid? after = null, long? revision = null, int limit = 50,
+        string? reference = null) =>
         ledger.ReadAsync(organisationId, user, async (_, current) =>
         {
             if (limit is < 1 or > 100)
@@ -32,6 +33,12 @@ internal static class JournalEndpoints
             if (selected < 0 || selected > current)
                 return Invalid("revision", "Select an existing ledger revision.");
             var query = db.JournalGroups.AsNoTracking().Where(x => x.OrganisationId == organisationId && x.Revision <= selected);
+            if (reference is not null)
+            {
+                try { reference = JournalInput.Text(reference, 128, "reference"); }
+                catch (JournalProblem problem) { return problem.Result; }
+                query = query.Where(x => x.Reference == reference);
+            }
             if (after is { } cursor)
             {
                 if (!await query.AnyAsync(x => x.Id == cursor, ct))
@@ -95,15 +102,15 @@ internal static class JournalEndpoints
             var externalId = JournalInput.Text(request.ExternalId, 128, "externalId");
             var events = request.Journals.Select(x => x is null
                 ? throw JournalProblem.Invalid("journals", "Supply an event object.")
-                : JournalInput.Parse(x)).ToArray();
-            var eventIds = events.Where(x => x.ExternalId is not null).Select(x => x.ExternalId!).ToArray();
-            if (source is null && (externalId is not null || eventIds.Length != 0))
+                : JournalInput.Parse(x, source)).ToArray();
+            var identities = events.Where(x => x.ExternalId is not null).Select(x => (x.Source, x.ExternalId)).ToHashSet();
+            if (source is null && externalId is not null || identities.Any(x => x.Source is null))
                 return Invalid("source", "Supply a source for external identifiers.");
-            if (eventIds.Distinct(StringComparer.Ordinal).Count() != eventIds.Length)
-                return Invalid("externalId", "Use each external event identifier only once.");
+            if (identities.Count != events.Count(x => x.ExternalId is not null))
+                return Invalid("externalId", "Use each external event identifier only once per source.");
             return await ledger.WriteAsync(organisationId, user, key, "journalGroup.created",
                 new { reference, description, source, externalId, events },
-                cmd => PublishAsync(db, cmd, reference, description, source, externalId, events, eventIds, ct), ct);
+                cmd => PublishAsync(db, cmd, reference, description, source, externalId, events, identities, ct), ct);
         }
         catch (JournalProblem problem)
         {
@@ -116,15 +123,26 @@ internal static class JournalEndpoints
     }
 
     private static async Task<IResult> PublishAsync(AlizepDbContext db, LedgerCommand cmd, string reference,
-        string? description, string? source, string? externalId, JournalInput[] events, string[] eventIds,
+        string? description, string? source, string? externalId, JournalInput[] events,
+        HashSet<(string? Source, string? ExternalId)> identities,
         CancellationToken ct)
     {
         var orgId = cmd.Organisation.Id;
-        if ((externalId is not null && await db.JournalGroups.AnyAsync(
+        if (events.Any(x => x.EffectiveAt > cmd.RecordedAt))
+            return Invalid("effectiveAt", "Do not post future-effective events.");
+        if (externalId is not null && await db.JournalGroups.AnyAsync(
                 x => x.OrganisationId == orgId && x.Source == source && x.ExternalId == externalId, ct))
-            || (eventIds.Length != 0 && await db.Journals.AnyAsync(
-                x => x.OrganisationId == orgId && x.Source == source && x.ExternalId != null && eventIds.Contains(x.ExternalId), ct)))
             return Conflict("external_id_exists", "This source already used one of the external identifiers.");
+        if (identities.Count != 0)
+        {
+            var sources = identities.Select(x => x.Source).Distinct().ToArray();
+            var externalIds = identities.Select(x => x.ExternalId).Distinct().ToArray();
+            var candidates = await db.Journals.Where(x => x.OrganisationId == orgId
+                    && sources.Contains(x.Source) && externalIds.Contains(x.ExternalId))
+                .Select(x => new { x.Source, x.ExternalId }).ToArrayAsync(ct);
+            if (candidates.Any(x => identities.Contains((x.Source, x.ExternalId))))
+                return Conflict("external_id_exists", "This source already used one of the external identifiers.");
+        }
 
         var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)
             .Concat(x.CategoryId.HasValue ? [x.CategoryId.Value] : Array.Empty<Guid>())).Distinct().ToArray();
@@ -169,7 +187,7 @@ internal static class JournalEndpoints
             var journal = new LedgerJournal
             {
                 OrganisationId = orgId, GroupId = group.Id, Sequence = ++sequence,
-                Source = source, ExternalId = input.ExternalId
+                Source = input.Source, ExternalId = input.ExternalId
             };
             var version = new JournalVersion
             {
