@@ -17,7 +17,7 @@ public sealed class OpenApiTests
         var root = document.RootElement;
         Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
         var paths = root.GetProperty("paths");
-        Assert.Equal(5, paths.EnumerateObject().Count());
+        Assert.Equal(12, paths.EnumerateObject().Count());
         Assert.False(paths.TryGetProperty("/internal/clerk/webhook", out _));
         Assert.All(paths.EnumerateObject(), path => Assert.StartsWith("/v1/", path.Name));
         var names = new HashSet<string>();
@@ -28,18 +28,28 @@ public sealed class OpenApiTests
             var name = operation.GetProperty("operationId").GetString()!;
             Assert.True(names.Add(name));
             var security = operation.GetProperty("security");
-            Assert.Equal(name == "GetOrganisation" ? 2 : 1, security.GetArrayLength());
+            var acceptsApiKey = name is "GetOrganisation" or "GetAccount" or "ListAccounts" or "ListRates";
+            Assert.Equal(acceptsApiKey ? 2 : 1, security.GetArrayLength());
             Assert.Single(security[0].EnumerateObject());
             Assert.True(security[0].TryGetProperty("ClerkBearer", out _));
-            if (name == "GetOrganisation")
+            if (acceptsApiKey)
             {
                 Assert.Single(security[1].EnumerateObject());
                 Assert.True(security[1].TryGetProperty("ApiKey", out _));
             }
             Assert.True(operation.GetProperty("responses").TryGetProperty("401", out _));
+            if (name is "CreateAccount" or "ArchiveAccount" or "RestoreAccount" or "PreviewRate" or "ConfirmRate")
+            {
+                var header = Assert.Single(operation.GetProperty("parameters").EnumerateArray(),
+                    parameter => parameter.GetProperty("in").GetString() == "header");
+                Assert.Equal("Idempotency-Key", header.GetProperty("name").GetString());
+                Assert.True(header.GetProperty("required").GetBoolean());
+            }
         }
-        Assert.Equal(new[] { "CreateApiKey", "CreateCurrentOrganisation", "GetCurrentOrganisation", "GetMe",
-            "GetOrganisation", "ListApiKeys", "RevokeApiKey" }, names.Order().ToArray());
+        Assert.Equal(new[] { "ArchiveAccount", "ConfirmRate", "CreateAccount", "CreateApiKey",
+            "CreateCurrentOrganisation", "GetAccount", "GetCurrentOrganisation", "GetMe", "GetOrganisation",
+            "ListAccounts", "ListApiKeys", "ListRates", "PreviewRate", "RestoreAccount", "RevokeApiKey" },
+            names.Order(StringComparer.Ordinal).ToArray());
         var components = root.GetProperty("components");
         var bearer = components.GetProperty("securitySchemes").GetProperty("ClerkBearer");
         Assert.Equal("http", bearer.GetProperty("type").GetString());
@@ -57,6 +67,9 @@ public sealed class OpenApiTests
             ("CreateApiKeyRequest", ["name", "scopes"]),
             ("ApiKeySummary", ["id", "name", "scopes", "createdAt", "revokedAt"]),
             ("CreatedApiKeyResponse", ["key", "token"]),
+            ("AccountResponse", ["id", "kind", "currency", "archived", "native", "book", "revision"]),
+            ("RatePreviewResponse", ["previewId", "revision", "effectiveFrom", "effectiveUntil", "before", "after"]),
+            ("RateResponse", ["id", "currency", "effectiveFrom", "rate", "revision"]),
             ("ProblemDetails", ["type", "title", "status", "detail", "instance", "code", "traceId"]),
             ("HttpValidationProblemDetails", ["code", "traceId", "errors"])
         })

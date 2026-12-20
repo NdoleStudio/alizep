@@ -165,6 +165,196 @@ namespace Api.Migrations
                     b.ToTable("WebhookReceipts", (string)null);
                 });
 
+            modelBuilder.Entity("Api.Ledger.LedgerAccount", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Archived")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal?>("Book")
+                        .HasPrecision(22, 2)
+                        .HasColumnType("numeric(22,2)");
+
+                    b.Property<string>("Classification")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<decimal?>("Native")
+                        .HasPrecision(22, 2)
+                        .HasColumnType("numeric(22,2)");
+
+                    b.Property<Guid?>("ParentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Role")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("OrganisationId", "Code")
+                        .IsUnique();
+
+                    b.HasIndex("OrganisationId", "ParentId");
+
+                    b.ToTable("LedgerAccounts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_LedgerAccounts_Classification", "\"Classification\" IN ('asset', 'liability', 'equity', 'income', 'expense')");
+
+                            t.HasCheckConstraint("CK_LedgerAccounts_Currency", "\"Currency\" IS NULL OR \"Currency\" IN ('XAF', 'NGN', 'USD', 'EUR')");
+
+                            t.HasCheckConstraint("CK_LedgerAccounts_Parent", "\"ParentId\" IS NULL OR \"ParentId\" <> \"Id\"");
+
+                            t.HasCheckConstraint("CK_LedgerAccounts_Position", "(\"Kind\" = 'wallet' AND \"Classification\" = 'asset' AND \"Currency\" IS NOT NULL\n    AND \"Native\" IS NOT NULL AND \"Book\" IS NOT NULL\n    AND \"Native\" <> 'NaN'::numeric AND \"Book\" <> 'NaN'::numeric\n    AND (\"Book\" = 0 OR sign(\"Book\") = sign(\"Native\"))\n    AND (NOT \"Archived\" OR (\"Native\" = 0 AND \"Book\" = 0)))\nOR (\"Kind\" IN ('group', 'category') AND \"Native\" IS NULL AND \"Book\" IS NULL\n    AND (\"Kind\" = 'group') = (\"Currency\" IS NULL))");
+                        });
+                });
+
+            modelBuilder.Entity("Api.Ledger.LedgerReceipt", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Caller")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<Guid>("Key")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Fingerprint")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Response")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.HasKey("OrganisationId", "Caller", "Key");
+
+                    b.ToTable("LedgerReceipts", (string)null);
+                });
+
+            modelBuilder.Entity("Api.Ledger.LedgerRevision", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Number")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.PrimitiveCollection<Guid[]>("ChangedIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<DateTimeOffset?>("EffectiveFrom")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OrganisationId", "Number");
+
+                    b.ToTable("LedgerRevisions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_LedgerRevisions_Number", "\"Number\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Api.Ledger.RatePoint", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<DateTimeOffset>("EffectiveFrom")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("PreviousId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("Rate")
+                        .HasPrecision(24, 12)
+                        .HasColumnType("numeric(24,12)");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("OrganisationId", "PreviousId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganisationId", "Revision");
+
+                    b.HasIndex("OrganisationId", "Currency", "EffectiveFrom")
+                        .IsUnique()
+                        .HasFilter("\"PreviousId\" IS NULL");
+
+                    b.HasIndex("OrganisationId", "Currency", "EffectiveFrom", "PreviousId");
+
+                    b.HasIndex("OrganisationId", "Currency", "EffectiveFrom", "Revision")
+                        .IsUnique();
+
+                    b.ToTable("RatePoints", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RatePoints_Currency", "\"Currency\" IN ('XAF', 'NGN', 'USD', 'EUR')");
+
+                            t.HasCheckConstraint("CK_RatePoints_Previous", "\"PreviousId\" IS NULL OR \"PreviousId\" <> \"Id\"");
+
+                            t.HasCheckConstraint("CK_RatePoints_Rate", "(\"Rate\" IS NULL AND \"PreviousId\" IS NOT NULL)\nOR (\"Rate\" IS NOT NULL AND \"Rate\" > 0 AND \"Rate\" <> 'NaN'::numeric)");
+                        });
+                });
+
             modelBuilder.Entity("Api.Data.ApiKey", b =>
                 {
                     b.HasOne("Api.Data.Organisation", null)
@@ -181,6 +371,53 @@ namespace Api.Migrations
                         .HasForeignKey("OrganisationId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Ledger.LedgerAccount", b =>
+                {
+                    b.HasOne("Api.Data.Organisation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Ledger.LedgerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "ParentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Api.Ledger.LedgerReceipt", b =>
+                {
+                    b.HasOne("Api.Data.Organisation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Ledger.LedgerRevision", b =>
+                {
+                    b.HasOne("Api.Data.Organisation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Ledger.RatePoint", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Ledger.RatePoint", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "Currency", "EffectiveFrom", "PreviousId")
+                        .HasPrincipalKey("OrganisationId", "Currency", "EffectiveFrom", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 #pragma warning restore 612, 618
         }

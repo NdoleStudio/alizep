@@ -178,6 +178,10 @@ const { data } = await api.identity.getMe({ signal: abortController.signal });
 ```
 
 Generated calls return a typed `HttpResponse` with `.data`, not an unwrapped DTO.
+Pass the required `Idempotency-Key` for ledger administration POSTs through
+the generated client's request parameters, for example
+`{ headers: { "Idempotency-Key": commandId } }`. Generate a UUID for each
+command and reuse that UUID if you retry the same command.
 `createApi` fetches a fresh token for each call, sends nothing if it is absent,
 and injects the bearer header. It preserves caller abort signals and network
 errors, validates error JSON/ProblemDetails and string-array field errors, and

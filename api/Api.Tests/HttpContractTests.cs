@@ -67,7 +67,6 @@ public sealed class HttpContractTests
         using var client = factory.CreateClient();
         var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json", TestContext.Current.CancellationToken);
         var paths = document.GetProperty("paths");
-        Assert.Equal(5, paths.EnumerateObject().Count());
         var operation = paths.GetProperty("/v1/me").GetProperty("get");
         Assert.Equal("GetMe", operation.GetProperty("operationId").GetString());
         Assert.Equal("Identity", operation.GetProperty("tags")[0].GetString());

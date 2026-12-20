@@ -1,3 +1,4 @@
+using Api.Ledger;
 using Microsoft.EntityFrameworkCore;
 
 namespace Api.Data;
@@ -10,9 +11,14 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<ClerkDeletion> ClerkDeletions => Set<ClerkDeletion>();
     public DbSet<WebhookReceipt> WebhookReceipts => Set<WebhookReceipt>();
+    public DbSet<LedgerAccount> LedgerAccounts => Set<LedgerAccount>();
+    public DbSet<LedgerRevision> LedgerRevisions => Set<LedgerRevision>();
+    public DbSet<LedgerReceipt> LedgerReceipts => Set<LedgerReceipt>();
+    public DbSet<RatePoint> RatePoints => Set<RatePoint>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        LedgerModel.Configure(model);
         model.Entity<Organisation>(entity =>
         {
             entity.ToTable("Organisations");

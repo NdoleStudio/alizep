@@ -5,8 +5,62 @@ probes, Clerk session validation, database-free `GET /v1/me`, financial-workspac
 provisioning/reads, Clerk existence checks, verified deletion webhooks, and
 organisation-scoped API-key creation, metadata listing, authentication and
 revocation. The sibling `web` is the static Next.js/Clerk React foundation.
-Ledger, balances, reporting, migration of legacy financial data, and jobs are
-not implemented. This is not a production-ready deployment.
+The API also exposes the ledger's account chart and versioned rate schedule.
+Journal posting, historical recalculation, reporting, migration of legacy
+financial data, and jobs are not implemented. This is not a production-ready
+deployment.
+
+## Accounts and exchange rates
+
+These routes are scoped to `/v1/organisations/{organisationId}`. Clerk Admins
+can change the chart or rate schedule. Admins, Members and integration keys
+with `financial:read` can read them. Access to another organisation returns 404.
+
+- `POST /accounts` creates a `group`, `wallet` or `category`. Use a unique
+  account code and the explicit classification. A wallet requires a supported
+  currency (`XAF`, `NGN`, `USD` or `EUR`) and starts at zero; a category uses the
+  organisation's base currency. The first account creation also installs the
+  opening equity, realised FX and rounding accounts.
+- `POST /accounts/{id}/archive` and `/restore` preserve account identity.
+  System accounts, nonempty wallets and groups with active children cannot
+  be archived. Restore an archived parent before restoring a child.
+- `GET /accounts` returns `items`, `revision` and an opaque `next` ID. For
+  the next page, send that ID as `after` along with the same revision. If the
+  chart changed, restart on `409 stale_revision`. `GET /accounts/{id}` reads
+  one account. Wallet amounts are decimal strings.
+- `POST /rates/preview` takes a supported foreign `currency`, `effectiveFrom`
+  with an explicit ISO 8601 offset, and a positive decimal-string `rate`.
+  The rate is base units per foreign unit. An explicit `rate: null` previews
+  retirement of an existing point at that exact instant. The response shows
+  the interval and rates before and after the change; no schedule is changed.
+- `POST /rates/confirm` takes the returned `previewId`. Only the previewing
+  administrator can confirm it. If the ledger revision changed, preview again.
+  `GET /rates` reads a published revision and uses the same pagination fields.
+  To select the effective rate, pass both `currency` and `at`, for example
+  `?currency=NGN&at=2026-10-01T00:00:00Z`. Earlier revisions remain readable
+  after a rate is replaced or retired.
+
+Send a nonempty UUID in `Idempotency-Key` for every POST, including preview.
+Use a new UUID for confirmation and for any changed command. Retry an identical
+command with the same key to obtain the original response. Within this phase,
+confirming a rate only changes the schedule; no journals exist to revalue.
+
+For example, send this body to `POST /accounts` to create an NGN wallet:
+
+```json
+{
+  "code": "PROVIDER",
+  "name": "Provider wallet",
+  "kind": "wallet",
+  "classification": "asset",
+  "currency": "NGN"
+}
+```
+
+In an XAF workspace, send `{"currency":"NGN","effectiveFrom":"2026-10-01T00:00:00Z","rate":"0.5"}`
+to `POST /rates/preview` to propose half an XAF per NGN. Confirm with
+`{"previewId":"<previewId from the response>"}`. The confirmation returns the
+published point's `id`, `currency`, `effectiveFrom`, `rate` and `revision`.
 
 ## Toolchain
 

@@ -12,8 +12,9 @@ production deployment. The previous applications live in `NdoleStudio/alizep-leg
 | `web`           | Next.js 16.4 static export, React 19.3, TypeScript 7, MUI 9, public Clerk React SDK, TanStack Query |
 
 Phase 1 implements identity, workspace onboarding/reads, lifecycle tombstones,
-scoped integration-key management, generated contracts and checks. Ledger,
-balances, FIFO, reporting, financial-data migration and jobs are not implemented.
+scoped integration-key management, generated contracts and checks. Phase 2B adds
+the account chart and versioned rate administration. Journal posting, historical
+replay, reporting, financial-data migration and jobs are not implemented.
 Production provisioning, final CI/CD and cutover remain phase 5.
 
 ## Rewrite conventions

@@ -2,6 +2,7 @@ using Api.ApiKeys;
 using Api.Data;
 using Api.Http;
 using Api.Identity;
+using Api.Ledger;
 using Api.Organisations;
 using System.Net.Http.Headers;
 using Microsoft.AspNetCore.Authentication;
@@ -29,6 +30,7 @@ builder.Services.AddScoped<ApiKeyService>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ClerkDirectoryCache>();
 builder.Services.AddScoped<OrganisationAccess>();
+builder.Services.AddScoped<LedgerAdministration>();
 builder.Services.AddHttpClient<ClerkDirectory>("ClerkDirectory", (services, client) =>
 {
     var options = services.GetRequiredService<IOptions<ClerkOptions>>().Value;
@@ -67,6 +69,8 @@ app.UseAuthorization();
 app.MapIdentityEndpoints();
 app.MapOrganisationEndpoints();
 app.MapApiKeyEndpoints();
+app.MapAccountEndpoints();
+app.MapRateEndpoints();
 app.MapClerkWebhookEndpoint();
 app.MapGet("/health/live", () => Results.Ok(new { status = "ok" }))
     .AllowAnonymous().ExcludeFromDescription();
