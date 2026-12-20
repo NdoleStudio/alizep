@@ -17,7 +17,7 @@ public sealed class OpenApiTests
         var root = document.RootElement;
         Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
         var paths = root.GetProperty("paths");
-        Assert.Equal(15, paths.EnumerateObject().Count());
+        Assert.Equal(16, paths.EnumerateObject().Count());
         Assert.False(paths.TryGetProperty("/internal/clerk/webhook", out _));
         Assert.All(paths.EnumerateObject(), path => Assert.StartsWith("/v1/", path.Name));
         var names = new HashSet<string>();
@@ -29,7 +29,7 @@ public sealed class OpenApiTests
             Assert.True(names.Add(name));
             var security = operation.GetProperty("security");
             var acceptsApiKey = name is "GetOrganisation" or "GetAccount" or "ListAccounts" or "ListRates"
-                or "CreateJournalGroup" or "GetJournal" or "GetJournalGroup" or "ListJournalGroups";
+                or "CreateJournalGroup" or "GetJournal" or "GetJournalGroup" or "ListJournalGroups" or "GetDailyMovements";
             Assert.Equal(acceptsApiKey ? 2 : 1, security.GetArrayLength());
             Assert.Single(security[0].EnumerateObject());
             Assert.True(security[0].TryGetProperty("ClerkBearer", out _));
@@ -39,7 +39,8 @@ public sealed class OpenApiTests
                 Assert.True(security[1].TryGetProperty("ApiKey", out _));
             }
             Assert.True(operation.GetProperty("responses").TryGetProperty("401", out _));
-            if (name is "CreateAccount" or "ArchiveAccount" or "RestoreAccount" or "PreviewRate" or "ConfirmRate" or "CreateJournalGroup")
+            if (name is "CreateAccount" or "ArchiveAccount" or "RestoreAccount" or "PreviewRate" or "ConfirmRate"
+                or "CreateJournalGroup" or "PublishDailyMovements")
             {
                 var header = Assert.Single(operation.GetProperty("parameters").EnumerateArray(),
                     parameter => parameter.GetProperty("in").GetString() == "header");
@@ -48,9 +49,9 @@ public sealed class OpenApiTests
             }
         }
         Assert.Equal(new[] { "ArchiveAccount", "ConfirmRate", "CreateAccount", "CreateApiKey",
-            "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetCurrentOrganisation", "GetJournal",
+            "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
             "GetJournalGroup", "GetMe", "GetOrganisation", "ListAccounts", "ListApiKeys", "ListJournalGroups",
-            "ListRates", "PreviewRate", "RestoreAccount", "RevokeApiKey" },
+            "ListRates", "PreviewRate", "PublishDailyMovements", "RestoreAccount", "RevokeApiKey" },
             names.Order(StringComparer.Ordinal).ToArray());
         var components = root.GetProperty("components");
         var bearer = components.GetProperty("securitySchemes").GetProperty("ClerkBearer");
@@ -72,6 +73,9 @@ public sealed class OpenApiTests
             ("AccountResponse", ["id", "kind", "currency", "archived", "native", "book", "revision"]),
             ("RatePreviewResponse", ["previewId", "revision", "effectiveFrom", "effectiveUntil", "before", "after"]),
             ("RateResponse", ["id", "currency", "effectiveFrom", "rate", "revision"]),
+            ("DailyMovementPage", ["date", "timeZone", "baseCurrency", "sourceRevision", "sourceRecordedAt", "publicationRecordedAt",
+                "ledgerRevision", "items", "next"]),
+            ("DailyMovementItem", ["accountId", "currency", "nativeDebit", "nativeCredit", "nativeNet", "bookDebit", "bookCredit", "bookNet"]),
             ("ProblemDetails", ["type", "title", "status", "detail", "instance", "code", "traceId"]),
             ("HttpValidationProblemDetails", ["code", "traceId", "errors"])
         })

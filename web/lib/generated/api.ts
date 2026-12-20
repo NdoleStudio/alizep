@@ -92,6 +92,60 @@ export interface CreateOrganisationRequest {
   timeZone: string;
 }
 
+export interface DailyMovementItem {
+  /** @format uuid */
+  accountId: string;
+  currency: string;
+  nativeDebit: string;
+  nativeCredit: string;
+  nativeNet: string;
+  bookDebit: string;
+  bookCredit: string;
+  bookNet: string;
+}
+
+export interface DailyMovementPage {
+  /** @format uuid */
+  id: string;
+  /** @format date */
+  date: string;
+  timeZone: string;
+  baseCurrency: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  /** @format date-time */
+  sourceRecordedAt: string | null;
+  /** @format date-time */
+  publicationRecordedAt: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  ledgerRevision: number | string;
+  items: DailyMovementItem[];
+  /** @format uuid */
+  next: string | null;
+}
+
+export interface DailyMovementPublication {
+  /** @format uuid */
+  id: string;
+  /** @format date */
+  date: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  /** @format date-time */
+  sourceRecordedAt: string | null;
+  /** @format date-time */
+  publicationRecordedAt: string;
+}
+
 export interface HttpValidationProblemDetails {
   type?: string | null;
   title?: string | null;
@@ -248,6 +302,10 @@ export interface ProblemDetails {
   instance?: string | null;
   code: string;
   traceId: string;
+}
+
+export interface PublishDailyMovementsRequest {
+  date: string;
 }
 
 export interface RateChangeRequest {
@@ -1048,6 +1106,75 @@ export class Api<
         method: "GET",
         query: query,
         secure: true,
+        format: "json",
+        ...params,
+      }),
+  };
+  reports = {
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetDailyMovements
+     * @request GET:/v1/organisations/{organisationId}/reports/daily-movements
+     * @secure
+     */
+    getDailyMovements: (
+      organisationId: string,
+      query: {
+        date: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+        /** @format uuid */
+        after?: string;
+        /**
+         * @format int32
+         * @default 50
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        limit?: number | string;
+        /** @format uuid */
+        publicationId?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        DailyMovementPage,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/daily-movements`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name PublishDailyMovements
+     * @request POST:/v1/organisations/{organisationId}/reports/daily-movements
+     * @secure
+     */
+    publishDailyMovements: (
+      organisationId: string,
+      data: PublishDailyMovementsRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        DailyMovementPublication,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/daily-movements`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),
