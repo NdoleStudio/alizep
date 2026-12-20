@@ -13,8 +13,9 @@ production deployment. The previous applications live in `NdoleStudio/alizep-leg
 
 Phase 1 implements identity, workspace onboarding/reads, lifecycle tombstones,
 scoped integration-key management, generated contracts and checks. Phase 2B adds
-the account chart and versioned rate administration. Journal posting, historical
-replay, reporting, financial-data migration and jobs are not implemented.
+the account chart and versioned rate administration. Forward journal posting
+supports opening balances, collections and expenses. Historical replay,
+reporting, financial-data migration and jobs are not implemented.
 Production provisioning, final CI/CD and cutover remain phase 5.
 
 ## Rewrite conventions

@@ -79,6 +79,14 @@ export interface CreatedApiKeyResponse {
   token: string;
 }
 
+export interface CreateJournalGroupRequest {
+  reference: string;
+  journals: JournalRequest[];
+  description?: string | null;
+  source?: string | null;
+  externalId?: string | null;
+}
+
 export interface CreateOrganisationRequest {
   baseCurrency: string;
   timeZone: string;
@@ -97,6 +105,121 @@ export interface HttpValidationProblemDetails {
   errors?: Record<string, string[]>;
   code: string;
   traceId: string;
+}
+
+export interface JournalEntryResponse {
+  /** @format uuid */
+  accountId: string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  ordinal: number | string;
+  currency: string;
+  native: string;
+  book: string;
+  economic: string;
+  /** @format uuid */
+  ratePointId: string | null;
+  statementReference: string | null;
+}
+
+export interface JournalFactsResponse {
+  /** @format uuid */
+  walletId: string;
+  amount: string;
+  /** @format uuid */
+  categoryId: string | null;
+  baseValue: string | null;
+  rate: string | null;
+  statementReference: string | null;
+  fees: JournalFeeRequest[];
+}
+
+export interface JournalFeeRequest {
+  /** @format uuid */
+  categoryId: string;
+  amount: string;
+  statementReference?: string | null;
+}
+
+export interface JournalGroupItem {
+  /** @format uuid */
+  id: string;
+  reference: string;
+  description: string | null;
+}
+
+export interface JournalGroupPage {
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  items: JournalGroupItem[];
+  /** @format uuid */
+  next: string | null;
+}
+
+export interface JournalGroupReceipt {
+  /** @format uuid */
+  id: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  journals: string[];
+}
+
+export interface JournalGroupResponse {
+  /** @format uuid */
+  id: string;
+  reference: string;
+  description: string | null;
+  source: string | null;
+  externalId: string | null;
+  journals: string[];
+}
+
+export interface JournalPostingResponse {
+  /** @format uuid */
+  id: string;
+  /** @format uuid */
+  groupId: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sequence: number | string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  /** @format date-time */
+  effectiveAt: string;
+  kind: string;
+  source: string | null;
+  externalId: string | null;
+  facts: JournalFactsResponse;
+  entries: JournalEntryResponse[];
+}
+
+export interface JournalRequest {
+  kind: string;
+  effectiveAt: string;
+  /** @format uuid */
+  walletId: string;
+  amount: string;
+  /** @format uuid */
+  categoryId?: string | null;
+  baseValue?: string | null;
+  rate?: string | null;
+  fees?: JournalFeeRequest[] | null;
+  statementReference?: string | null;
+  source?: string | null;
+  externalId?: string | null;
 }
 
 export interface MeResponse {
@@ -805,5 +928,128 @@ export class Api<
           ...params,
         },
       ),
+  };
+  journals = {
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name CreateJournalGroup
+     * @request POST:/v1/organisations/{organisationId}/groups
+     * @secure
+     */
+    createJournalGroup: (
+      organisationId: string,
+      data: CreateJournalGroupRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalGroupReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/groups`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name ListJournalGroups
+     * @request GET:/v1/organisations/{organisationId}/groups
+     * @secure
+     */
+    listJournalGroups: (
+      organisationId: string,
+      query?: {
+        /** @format uuid */
+        after?: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+        /**
+         * @format int32
+         * @default 50
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        limit?: number | string;
+        reference?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalGroupPage,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/groups`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name GetJournalGroup
+     * @request GET:/v1/organisations/{organisationId}/groups/{id}
+     * @secure
+     */
+    getJournalGroup: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalGroupResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/groups/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name GetJournal
+     * @request GET:/v1/organisations/{organisationId}/journals/{id}
+     * @secure
+     */
+    getJournal: (
+      organisationId: string,
+      id: string,
+      query?: {
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalPostingResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/journals/${id}`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
   };
 }

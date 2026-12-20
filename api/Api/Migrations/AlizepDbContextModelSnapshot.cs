@@ -165,6 +165,161 @@ namespace Api.Migrations
                     b.ToTable("WebhookReceipts", (string)null);
                 });
 
+            modelBuilder.Entity("Api.Ledger.JournalEntry", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ValuationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Book")
+                        .HasPrecision(22, 2)
+                        .HasColumnType("numeric(22,2)");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<decimal>("Economic")
+                        .HasPrecision(22, 2)
+                        .HasColumnType("numeric(22,2)");
+
+                    b.Property<decimal>("Native")
+                        .HasPrecision(22, 2)
+                        .HasColumnType("numeric(22,2)");
+
+                    b.Property<Guid?>("RatePointId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("StatementReference")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("OrganisationId", "ValuationId", "Ordinal");
+
+                    b.HasIndex("OrganisationId", "RatePointId");
+
+                    b.HasIndex("OrganisationId", "AccountId", "ValuationId");
+
+                    b.ToTable("JournalEntries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_JournalEntries_Amounts", "\"Ordinal\" > 0 AND \"Native\" <> 'NaN'::numeric AND \"Book\" <> 'NaN'::numeric AND \"Economic\" <> 'NaN'::numeric\nAND (\"Native\" <> 0 OR \"Book\" <> 0 OR \"Economic\" <> 0)");
+                        });
+                });
+
+            modelBuilder.Entity("Api.Ledger.JournalGroup", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("ExternalId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("OrganisationId", "Revision");
+
+                    b.HasIndex("OrganisationId", "Reference", "Id");
+
+                    b.HasIndex("OrganisationId", "Source", "ExternalId")
+                        .IsUnique();
+
+                    b.ToTable("JournalGroups", (string)null);
+                });
+
+            modelBuilder.Entity("Api.Ledger.JournalValuation", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PolicyVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("OrganisationId", "Revision");
+
+                    b.HasIndex("OrganisationId", "VersionId", "Revision")
+                        .IsUnique();
+
+                    b.ToTable("JournalValuations", (string)null);
+                });
+
+            modelBuilder.Entity("Api.Ledger.JournalVersion", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("EffectiveAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Facts")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("JournalId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("OrganisationId", "Revision");
+
+                    b.HasIndex("OrganisationId", "EffectiveAt", "JournalId");
+
+                    b.HasIndex("OrganisationId", "JournalId", "Revision")
+                        .IsUnique();
+
+                    b.ToTable("JournalVersions", (string)null);
+                });
+
             modelBuilder.Entity("Api.Ledger.LedgerAccount", b =>
                 {
                     b.Property<Guid>("OrganisationId")
@@ -199,6 +354,9 @@ namespace Api.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
+                    b.Property<DateTimeOffset?>("LastEffectiveAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -232,6 +390,41 @@ namespace Api.Migrations
 
                             t.HasCheckConstraint("CK_LedgerAccounts_Position", "(\"Kind\" = 'wallet' AND \"Classification\" = 'asset' AND \"Currency\" IS NOT NULL\n    AND \"Native\" IS NOT NULL AND \"Book\" IS NOT NULL\n    AND \"Native\" <> 'NaN'::numeric AND \"Book\" <> 'NaN'::numeric\n    AND (\"Book\" = 0 OR sign(\"Book\") = sign(\"Native\"))\n    AND (NOT \"Archived\" OR (\"Native\" = 0 AND \"Book\" = 0)))\nOR (\"Kind\" IN ('group', 'category') AND \"Native\" IS NULL AND \"Book\" IS NULL\n    AND (\"Kind\" = 'group') = (\"Currency\" IS NULL))");
                         });
+                });
+
+            modelBuilder.Entity("Api.Ledger.LedgerJournal", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ExternalId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("OrganisationId", "GroupId");
+
+                    b.HasIndex("OrganisationId", "Sequence")
+                        .IsUnique();
+
+                    b.HasIndex("OrganisationId", "Source", "ExternalId")
+                        .IsUnique();
+
+                    b.ToTable("Journals", (string)null);
                 });
 
             modelBuilder.Entity("Api.Ledger.LedgerReceipt", b =>
@@ -376,6 +569,65 @@ namespace Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Api.Ledger.JournalEntry", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Ledger.RatePoint", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "RatePointId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Api.Ledger.JournalValuation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "ValuationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Ledger.JournalGroup", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Ledger.JournalValuation", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Ledger.JournalVersion", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "VersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Ledger.JournalVersion", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerJournal", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "JournalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Ledger.LedgerRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Api.Ledger.LedgerAccount", b =>
                 {
                     b.HasOne("Api.Data.Organisation", null)
@@ -388,6 +640,15 @@ namespace Api.Migrations
                         .WithMany()
                         .HasForeignKey("OrganisationId", "ParentId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Api.Ledger.LedgerJournal", b =>
+                {
+                    b.HasOne("Api.Ledger.JournalGroup", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "GroupId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Api.Ledger.LedgerReceipt", b =>

@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Api.Data;
+using Api.Identity;
 using Api.Organisations;
 using Microsoft.EntityFrameworkCore;
 
@@ -34,7 +35,17 @@ internal sealed class LedgerAdministration(AlizepDbContext db, OrganisationAcces
         if (!Guid.TryParseExact(key, "D", out var commandId) || commandId == Guid.Empty)
             return Invalid("Idempotency-Key", "Supply one nonempty UUID.");
 
-        var actor = "clerk:" + user.FindFirstValue("sub");
+        var integration = user.Identities.FirstOrDefault(identity =>
+            identity.IsAuthenticated && identity.AuthenticationType == AuthConstants.ApiKeyScheme);
+        Guid? keyId = null;
+        if (integration is not null)
+        {
+            if (!Guid.TryParse(integration.FindFirst(AuthConstants.KeyIdClaim)?.Value, out var boundKey))
+                return Results.Unauthorized();
+            keyId = boundKey;
+        }
+        var actor = keyId is { } integrationId ? $"api-key:{integrationId}" : "clerk:" + user.FindFirstValue("sub");
+        var caller = keyId.HasValue ? "integration" : actor;
         var fingerprint = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { operation, input }));
         var sourceRevision = prepare is null ? (long?)null : await RevisionAsync(id, ct);
         var proposal = prepare is null ? default! : await prepare(organisation, sourceRevision!.Value, commandId);
@@ -45,8 +56,12 @@ internal sealed class LedgerAdministration(AlizepDbContext db, OrganisationAcces
         if (await db.ClerkDeletions.AnyAsync(x => x.ClerkOrganisationId == organisation.ClerkOrganisationId, ct)
             || !await db.Organisations.AnyAsync(x => x.Id == id && x.DisabledAt == null, ct))
             return Results.NotFound();
+        if (keyId.HasValue && !await db.ApiKeys.AnyAsync(x =>
+            x.Id == keyId && x.OrganisationId == id && x.RevokedAt == null
+            && x.Scopes.Contains("financial:write"), ct))
+            return Results.Unauthorized();
 
-        var prior = await db.LedgerReceipts.FindAsync([id, actor, commandId], ct);
+        var prior = await db.LedgerReceipts.FindAsync([id, caller, commandId], ct);
         if (prior is not null)
             return prior.Fingerprint.SequenceEqual(fingerprint)
                 ? LedgerCommand.Respond(prior)
@@ -55,7 +70,7 @@ internal sealed class LedgerAdministration(AlizepDbContext db, OrganisationAcces
         var current = await RevisionAsync(id, ct);
         if (sourceRevision.HasValue && sourceRevision != current)
             return Stale();
-        var command = new LedgerCommand(db, organisation, actor, operation, commandId, fingerprint, current, clock.GetUtcNow());
+        var command = new LedgerCommand(db, organisation, actor, caller, operation, commandId, fingerprint, current, clock.GetUtcNow());
         var result = await execute(command, proposal);
         if (command.Accepted)
         {
@@ -83,13 +98,14 @@ internal sealed class LedgerAdministration(AlizepDbContext db, OrganisationAcces
             .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404).ProducesProblem(409).ProducesProblem(503);
 }
 
-internal sealed class LedgerCommand(AlizepDbContext db, Organisation organisation, string actor, string operation,
+internal sealed class LedgerCommand(AlizepDbContext db, Organisation organisation, string actor, string caller, string operation,
     Guid key, byte[] fingerprint, long revision, DateTimeOffset now)
 {
     public Organisation Organisation => organisation;
     public string Actor => actor;
     public Guid Key => key;
     public long Revision => revision;
+    public DateTimeOffset RecordedAt => now;
     public bool Accepted { get; private set; }
 
     public IResult Accept(Guid target, object response, int status = 200, Guid[]? changedIds = null,
@@ -105,7 +121,7 @@ internal sealed class LedgerCommand(AlizepDbContext db, Organisation organisatio
         var json = JsonSerializer.Serialize(response, JsonSerializerOptions.Web);
         var receipt = new LedgerReceipt
         {
-            OrganisationId = organisation.Id, Caller = actor, Key = key, Operation = operation,
+            OrganisationId = organisation.Id, Caller = caller, Key = key, Operation = operation,
             Fingerprint = fingerprint, Status = status, Response = json, Location = location
         };
         db.LedgerReceipts.Add(receipt);

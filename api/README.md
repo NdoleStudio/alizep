@@ -5,10 +5,10 @@ probes, Clerk session validation, database-free `GET /v1/me`, financial-workspac
 provisioning/reads, Clerk existence checks, verified deletion webhooks, and
 organisation-scoped API-key creation, metadata listing, authentication and
 revocation. The sibling `web` is the static Next.js/Clerk React foundation.
-The API also exposes the ledger's account chart and versioned rate schedule.
-Journal posting, historical recalculation, reporting, migration of legacy
-financial data, and jobs are not implemented. This is not a production-ready
-deployment.
+The API also exposes the ledger's account chart, versioned rate schedule, and
+forward journal posting for opening balances, collections and expenses.
+Historical recalculation, reporting, migration of legacy financial data, and
+jobs are not implemented. This is not a production-ready deployment.
 
 ## Accounts and exchange rates
 
@@ -42,8 +42,8 @@ with `financial:read` can read them. Access to another organisation returns 404.
 
 Send a nonempty UUID in `Idempotency-Key` for every POST, including preview.
 Use a new UUID for confirmation and for any changed command. Retry an identical
-command with the same key to obtain the original response. Within this phase,
-confirming a rate only changes the schedule; no journals exist to revalue.
+command with the same key to obtain the original response. A scheduled rate
+change that would affect a posted journal returns `409 replay_required`.
 
 For example, send this body to `POST /accounts` to create an NGN wallet:
 
@@ -61,6 +61,35 @@ In an XAF workspace, send `{"currency":"NGN","effectiveFrom":"2026-10-01T00:00:0
 to `POST /rates/preview` to propose half an XAF per NGN. Confirm with
 `{"previewId":"<previewId from the response>"}`. The confirmation returns the
 published point's `id`, `currency`, `effectiveFrom`, `rate` and `revision`.
+
+## Forward journal posting
+
+`POST /groups` accepts a `reference` and 1 to 50 `journals`, applied in array
+order. A group and all its balanced journals publish in a single transaction.
+Clerk Admins and keys with `financial:write` can post. An integration can retry
+the same command with the same UUID after rotating to another write key in the
+same workspace. Optionally pair a `source` with an `externalId` on the group
+or on individual events to reject duplicate provider identities. An event
+without its own `source` inherits the group's source.
+
+- `openingFunds` and `openingDebt` require `walletId`, `effectiveAt` with an
+  explicit offset, and a positive decimal-string `amount`. A foreign opening
+  needs an explicit base-currency `baseValue`. Opening must be the first event
+  for the wallet; it does not count as income or expense.
+- `collection` credits gross `amount` to an income `categoryId` and debits the
+  wallet for the net deposit in its native currency. `expense` deducts the
+  principal from the wallet and debits an expense `categoryId`. Both can specify
+  up to 16 fees with expense `categoryId`, `amount` and `statementReference`.
+  An explicit `rate` overrides the effective schedule for a foreign event.
+- `GET /groups`, `GET /groups/{id}` and `GET /journals/{id}` require financial
+  read permission. The list and journal reads can select a published `revision`.
+  Filter the group list by its exact `reference`.
+  Entry `book` amounts are signed base-currency values (debit positive), and
+  `native` and `economic` values are preserved separately.
+
+Future-effective events are rejected. Posting before existing activity in the same wallet returns
+`409 replay_required`. Transfers, refunds, corrections and historical replay
+are not available in this slice.
 
 ## Toolchain
 
