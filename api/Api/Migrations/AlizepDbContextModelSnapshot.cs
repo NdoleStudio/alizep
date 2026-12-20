@@ -250,6 +250,9 @@ namespace Api.Migrations
                         .IsRequired()
                         .HasColumnType("bytea");
 
+                    b.Property<string>("Location")
+                        .HasColumnType("text");
+
                     b.Property<string>("Operation")
                         .IsRequired()
                         .HasMaxLength(100)

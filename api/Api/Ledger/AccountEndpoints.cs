@@ -56,7 +56,11 @@ internal static class AccountEndpoints
                 return Stale();
             var query = db.LedgerAccounts.AsNoTracking().Where(x => x.OrganisationId == organisationId);
             if (after is { } cursor)
+            {
+                if (!await query.AnyAsync(x => x.Id == cursor, ct))
+                    return Invalid("after", "Use a cursor from this account list.");
                 query = query.Where(x => x.Id.CompareTo(cursor) > 0);
+            }
             var rows = await query.OrderBy(x => x.Id).Take(limit + 1).ToListAsync(ct);
             return Results.Ok(new AccountPage(current, rows.Take(limit).Select(x => Response(x, current)).ToArray(),
                 rows.Count > limit ? rows[limit - 1].Id : null));
@@ -132,7 +136,7 @@ internal static class AccountEndpoints
             }));
         db.LedgerAccounts.AddRange(created);
         return cmd.Accept(account.Id, Response(account, cmd.Revision + 1), 201,
-            created.Select(x => x.Id).ToArray());
+            created.Select(x => x.Id).ToArray(), location: $"/v1/organisations/{org.Id}/accounts/{account.Id}");
     }
 
     private static async Task<IResult> SetArchivedAsync(AlizepDbContext db, LedgerCommand cmd,

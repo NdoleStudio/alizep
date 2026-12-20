@@ -44,6 +44,7 @@ public sealed class LedgerReceipt
     public required byte[] Fingerprint { get; init; }
     public required int Status { get; init; }
     public required string Response { get; init; }
+    public string? Location { get; init; }
 }
 
 // Versions form a chain at one effective instant. A null quote retires the previous version.

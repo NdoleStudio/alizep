@@ -49,7 +49,7 @@ internal sealed class LedgerAdministration(AlizepDbContext db, OrganisationAcces
         var prior = await db.LedgerReceipts.FindAsync([id, actor, commandId], ct);
         if (prior is not null)
             return prior.Fingerprint.SequenceEqual(fingerprint)
-                ? Results.Content(prior.Response, "application/json", statusCode: prior.Status)
+                ? LedgerCommand.Respond(prior)
                 : Conflict("idempotency_conflict", "That idempotency key was used for another command.");
 
         var current = await RevisionAsync(id, ct);
@@ -93,7 +93,7 @@ internal sealed class LedgerCommand(AlizepDbContext db, Organisation organisatio
     public bool Accepted { get; private set; }
 
     public IResult Accept(Guid target, object response, int status = 200, Guid[]? changedIds = null,
-        DateTimeOffset? effectiveFrom = null)
+        DateTimeOffset? effectiveFrom = null, string? location = null)
     {
         // A preview gets a replayable receipt and audit, but does not publish a ledger revision.
         if (changedIds is not null)
@@ -103,17 +103,30 @@ internal sealed class LedgerCommand(AlizepDbContext db, Organisation organisatio
                 RecordedAt = now, ChangedIds = changedIds, EffectiveFrom = effectiveFrom
             });
         var json = JsonSerializer.Serialize(response, JsonSerializerOptions.Web);
-        db.LedgerReceipts.Add(new LedgerReceipt
+        var receipt = new LedgerReceipt
         {
             OrganisationId = organisation.Id, Caller = actor, Key = key, Operation = operation,
-            Fingerprint = fingerprint, Status = status, Response = json
-        });
+            Fingerprint = fingerprint, Status = status, Response = json, Location = location
+        };
+        db.LedgerReceipts.Add(receipt);
         db.AuditEvents.Add(new AuditEvent
         {
             OrganisationId = organisation.Id, ActorId = actor, Action = operation, TargetId = target.ToString(),
             RecordedAt = now
         });
         Accepted = true;
-        return Results.Content(json, "application/json", statusCode: status);
+        return Respond(receipt);
+    }
+
+    internal static IResult Respond(LedgerReceipt receipt) => new ReceiptResult(receipt);
+
+    private sealed class ReceiptResult(LedgerReceipt receipt) : IResult
+    {
+        public Task ExecuteAsync(HttpContext context)
+        {
+            if (receipt.Location is { } location)
+                context.Response.Headers.Location = location;
+            return Results.Content(receipt.Response, "application/json", statusCode: receipt.Status).ExecuteAsync(context);
+        }
     }
 }

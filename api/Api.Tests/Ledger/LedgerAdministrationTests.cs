@@ -52,8 +52,12 @@ public sealed class LedgerAdministrationTests(PostgresFixture database)
         var key = Guid.NewGuid();
         var results = await Task.WhenAll(Post(admin, id, "accounts", Wallet("provider"), key),
             Post(other, id, "accounts", Wallet("provider"), key));
+        var location = results[0].Headers.Location;
+        Assert.NotNull(location);
+        Assert.Equal(location, results[1].Headers.Location);
         var created = await Read(results[0], HttpStatusCode.Created);
         var replay = await Read(results[1], HttpStatusCode.Created);
+        Assert.Equal(PathFor(id, $"accounts/{created.GetProperty("id").GetGuid()}"), location.OriginalString);
         Assert.Equal(created.GetRawText(), replay.GetRawText());
         Assert.Equal(1L, created.GetProperty("revision").GetInt64());
         Assert.Equal("0.00", created.GetProperty("native").GetString());
@@ -95,7 +99,10 @@ public sealed class LedgerAdministrationTests(PostgresFixture database)
             (await stranger.GetAsync(PathFor(otherId, $"accounts/{account}"), Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
             (await Post(stranger, otherId, "accounts", Wallet("bad", account))).StatusCode);
-        await Create(stranger, otherId, Wallet("provider"));
+        var otherAccount = await Create(stranger, otherId, Wallet("provider"));
+        await AuthenticationTests.AssertProblem(await stranger.GetAsync(
+            PathFor(otherId, $"accounts?after={account}&revision={otherAccount.GetProperty("revision").GetInt64()}"), Ct),
+            HttpStatusCode.BadRequest, "validation_failed");
     }
 
     [Fact]
