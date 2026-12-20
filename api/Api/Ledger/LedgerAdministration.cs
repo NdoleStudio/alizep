@@ -47,8 +47,16 @@ internal sealed class LedgerAdministration(AlizepDbContext db, OrganisationAcces
         var actor = keyId is { } integrationId ? $"api-key:{integrationId}" : "clerk:" + user.FindFirstValue("sub");
         var caller = keyId.HasValue ? "integration" : actor;
         var fingerprint = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { operation, input }));
-        var sourceRevision = prepare is null ? (long?)null : await RevisionAsync(id, ct);
-        var proposal = prepare is null ? default! : await prepare(organisation, sourceRevision!.Value, commandId);
+        long? sourceRevision = null;
+        T proposal = default!;
+        // A receipt found here only skips preparation; access and the receipt itself are still checked under the lock.
+        if (prepare is not null && !await db.LedgerReceipts.AnyAsync(x =>
+                x.OrganisationId == id && x.Caller == caller && x.Key == commandId, ct))
+        {
+            var revision = await RevisionAsync(id, ct);
+            sourceRevision = revision;
+            proposal = await prepare(organisation, revision, commandId);
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var lockKey = "organisation:" + organisation.ClerkOrganisationId;
         await db.Database.ExecuteSqlInterpolatedAsync(
@@ -68,7 +76,7 @@ internal sealed class LedgerAdministration(AlizepDbContext db, OrganisationAcces
                 : Conflict("idempotency_conflict", "That idempotency key was used for another command.");
 
         var current = await RevisionAsync(id, ct);
-        if (sourceRevision.HasValue && sourceRevision != current)
+        if (prepare is not null && sourceRevision != current)
             return Stale();
         var command = new LedgerCommand(db, organisation, actor, caller, operation, commandId, fingerprint, current, clock.GetUtcNow());
         var result = await execute(command, proposal);

@@ -97,7 +97,9 @@ are not available in this slice.
 - A Clerk Admin sends `POST /reports/daily-movements` with `{"date":"2026-10-01"}`
   and an `Idempotency-Key` to publish a completed day in the workspace time zone.
   The snapshot uses one ledger revision and publishes all account totals
-  together. It does not create a ledger revision or change any wallet.
+  together. It does not create a ledger revision or change any wallet. If the
+  host lacks the workspace's time-zone data, publication returns `503` rather
+  than substituting a zone with potentially different historical rules.
 - `GET /reports/daily-movements?date=2026-10-01` returns the latest complete
   snapshot for that day, or `404` if no snapshot is available. The response
   includes the snapshot's `sourceRevision`, `sourceRecordedAt` and

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using Api.Data;
+using Api.Http;
 using Api.Identity;
 using Api.Ledger;
 using Microsoft.AspNetCore.Mvc;
@@ -101,7 +102,8 @@ internal static class DailyMovementEndpoints
     private static async Task<PreparedDay?> PrepareAsync(AlizepDbContext db, Organisation org, DateOnly date,
         long revision, DateTimeOffset now, CancellationToken ct)
     {
-        var timeZone = TimeZoneInfo.FindSystemTimeZoneById(org.TimeZone);
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(org.TimeZone, out var timeZone))
+            throw new DependencyUnavailableException("Workspace time-zone data is unavailable.");
         var local = TimeZoneInfo.ConvertTime(now, timeZone);
         if (date >= DateOnly.FromDateTime(local.DateTime))
             return null;

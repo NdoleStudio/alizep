@@ -1,10 +1,15 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Api.Data;
 using Api.Ledger;
 using Api.Tests.Support;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Api.Tests.Reporting;
 
@@ -23,6 +28,11 @@ public sealed class DailyMovementTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
         using var member = app.ClerkClient(clerk, "member");
+        var commands = new ReportCommands();
+        await using var observed = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AlizepDbContext>((_, options) => options.AddInterceptors(commands))));
+        using var publisher = observed.CreateClient();
+        publisher.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + app.IssueToken(clerk));
         var id = await WorkspaceAsync(admin, "US/Eastern");
         var root = $"/v1/organisations/{id}";
         var route = root + "/reports/daily-movements";
@@ -43,8 +53,14 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(member, route, new { date = Day })).StatusCode);
 
         var key = Guid.NewGuid();
-        var published = await ReadAsync(await PostAsync(admin, route, new { date = Day }, key), HttpStatusCode.Created);
-        var replay = await ReadAsync(await PostAsync(admin, route, new { date = Day }, key), HttpStatusCode.Created);
+        var published = await ReadAsync(await PostAsync(publisher, route, new { date = Day }, key), HttpStatusCode.Created);
+        Assert.True(commands.CandidateReads > 0);
+        var candidateReads = commands.CandidateReads;
+        var replay = await ReadAsync(await PostAsync(publisher, route, new { date = Day }, key), HttpStatusCode.Created);
+        Assert.Equal(candidateReads, commands.CandidateReads);
+        await AuthenticationTests.AssertProblem(await PostAsync(publisher, route, new { date = "2026-10-02" }, key),
+            HttpStatusCode.Conflict, "idempotency_conflict");
+        Assert.Equal(candidateReads, commands.CandidateReads);
         Assert.Equal(published.GetRawText(), replay.GetRawText());
         Assert.Equal(selected, published.GetProperty("sourceRevision").GetInt64());
 
@@ -69,6 +85,51 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal("XAF", firstPage.GetProperty("baseCurrency").GetString());
         using var outsider = app.ClerkClient($"org_{Guid.NewGuid():N}");
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(route + "?date=" + Day, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Publication_bounds_candidate_batches_and_counts_equal_instants_once()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        var id = await WorkspaceAsync(admin);
+        var root = $"/v1/organisations/{id}";
+        var route = root + "/reports/daily-movements";
+        var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "XAF");
+        var cost = await CreateAccountAsync(admin, root, "COST", "category", "expense");
+        var expense = new { kind = "expense", effectiveAt = FirstInstant, walletId = wallet, categoryId = cost, amount = "1" };
+        for (var batch = 0; batch < 11; batch++)
+            await ReadAsync(await PostAsync(admin, root + "/groups", new
+            {
+                reference = $"batch-{batch}", journals = Enumerable.Repeat(expense, 50).ToArray()
+            }), HttpStatusCode.Created);
+        var commands = new ReportCommands();
+        await using var observed = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AlizepDbContext>((_, options) => options.AddInterceptors(commands))));
+        using var publisher = observed.CreateClient();
+        publisher.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + app.IssueToken(clerk));
+        await ReadAsync(await PostAsync(publisher, route, new { date = Day }), HttpStatusCode.Created);
+        Assert.True(commands.CandidateReads >= 2);
+        Assert.InRange(commands.LargestValuationBatch, 1, 512);
+        var page = await ReadAsync(await admin.GetAsync(route + "?date=" + Day, Ct));
+        Assert.Equal("550.00", page.GetProperty("items").EnumerateArray()
+            .Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("bookDebit").GetString());
+    }
+
+    [Fact]
+    public async Task Unavailable_workspace_time_zone_prevents_publication_with_a_dependency_error()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await WorkspaceAsync(admin);
+        await using var db = database.CreateContext();
+        await db.Organisations.Where(x => x.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.TimeZone, "Test/MissingTimeZone"), Ct);
+        var route = $"/v1/organisations/{id}/reports/daily-movements";
+        await AuthenticationTests.AssertProblem(await PostAsync(admin, route, new { date = Day }),
+            HttpStatusCode.ServiceUnavailable, "dependency_unavailable");
+        Assert.False(await db.DailyMovementReports.AnyAsync(x => x.OrganisationId == id, Ct));
     }
 
     [Fact]
@@ -210,6 +271,23 @@ public sealed class DailyMovementTests(PostgresFixture database)
         {
             Assert.Equal(expected, response.StatusCode);
             return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        }
+    }
+
+    private sealed class ReportCommands : DbCommandInterceptor
+    {
+        public int CandidateReads { get; private set; }
+        public int LargestValuationBatch { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("""FROM "JournalVersions" AS newer""", StringComparison.Ordinal))
+                CandidateReads++;
+            if (command.CommandText.Contains("JOIN LATERAL", StringComparison.Ordinal))
+                LargestValuationBatch = Math.Max(LargestValuationBatch,
+                    command.Parameters.Cast<DbParameter>().Select(x => (x.Value as Guid[])?.Length ?? 0).Max());
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
     }
 }
