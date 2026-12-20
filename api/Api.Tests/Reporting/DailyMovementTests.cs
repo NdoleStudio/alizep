@@ -23,7 +23,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
         using var member = app.ClerkClient(clerk, "member");
-        var id = await WorkspaceAsync(admin);
+        var id = await WorkspaceAsync(admin, "US/Eastern");
         var root = $"/v1/organisations/{id}";
         var route = root + "/reports/daily-movements";
         var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "NGN");
@@ -53,7 +53,8 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal(selected, firstPage.GetProperty("ledgerRevision").GetInt64());
         var next = firstPage.GetProperty("next").GetGuid();
         using var readKey = ApiKeyTests.KeyClient(app, (await ApiKeyTests.Create(admin, id)).Token);
-        var secondPage = await ReadAsync(await readKey.GetAsync(route + $"?date={Day}&revision={selected}&after={next}", Ct));
+        var publicationId = firstPage.GetProperty("id").GetGuid();
+        var secondPage = await ReadAsync(await readKey.GetAsync(route + $"?date={Day}&publicationId={publicationId}&after={next}", Ct));
         var items = firstPage.GetProperty("items").EnumerateArray().Concat(secondPage.GetProperty("items").EnumerateArray()).ToArray();
         Assert.Equal(3, items.Length);
         var movement = items.Single(x => x.GetProperty("accountId").GetGuid() == wallet);
@@ -64,7 +65,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal("10.00", movement.GetProperty("bookCredit").GetString());
         Assert.Equal("-10.00", movement.GetProperty("bookNet").GetString());
         Assert.Equal("12.00", items.Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("bookDebit").GetString());
-        Assert.Equal("America/New_York", firstPage.GetProperty("timeZone").GetString());
+        Assert.Equal("US/Eastern", firstPage.GetProperty("timeZone").GetString());
         Assert.Equal("XAF", firstPage.GetProperty("baseCurrency").GetString());
         using var outsider = app.ClerkClient($"org_{Guid.NewGuid():N}");
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(route + "?date=" + Day, Ct)).StatusCode);
@@ -119,8 +120,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
             }
         }), HttpStatusCode.Created);
         var old = group.GetProperty("revision").GetInt64();
-        await ReadAsync(await PostAsync(admin, route, new { date = Day }), HttpStatusCode.Created);
-        var historicalCutoff = app.Clock.GetUtcNow().AddSeconds(1);
+        var initial = await ReadAsync(await PostAsync(admin, route, new { date = Day }), HttpStatusCode.Created);
         app.Clock.Advance(TimeSpan.FromSeconds(2));
 
         // Model the outputs of rate replay and an effective-date correction.
@@ -172,9 +172,11 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Empty(rebuilt.GetProperty("items").EnumerateArray());
         var original = await ReadAsync(await admin.GetAsync(route + $"?date={Day}&revision={old}", Ct));
         Assert.Equal(3, original.GetProperty("items").GetArrayLength());
-        var cutoff = Uri.EscapeDataString(historicalCutoff.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffffzzz", CultureInfo.InvariantCulture));
-        var asPublished = await ReadAsync(await admin.GetAsync(route + $"?date={Day}&recordedThrough={cutoff}", Ct));
+        var token = initial.GetProperty("id").GetGuid();
+        var asPublished = await ReadAsync(await admin.GetAsync(route + $"?date={Day}&publicationId={token}", Ct));
         Assert.Equal(old, asPublished.GetProperty("sourceRevision").GetInt64());
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await admin.GetAsync(route + $"?date=2026-10-02&publicationId={token}", Ct)).StatusCode);
         var movedDay = await ReadAsync(await admin.GetAsync(route + "?date=2026-10-02", Ct));
         Assert.Equal("14.00", movedDay.GetProperty("items").EnumerateArray()
             .Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("bookDebit").GetString());
@@ -186,9 +188,9 @@ public sealed class DailyMovementTests(PostgresFixture database)
         };
     }
 
-    private static async Task<Guid> WorkspaceAsync(HttpClient client) =>
+    private static async Task<Guid> WorkspaceAsync(HttpClient client, string timeZone = "America/New_York") =>
         (await ReadAsync(await client.PostAsJsonAsync("/v1/organisations/current",
-            new { baseCurrency = "XAF", timeZone = "America/New_York" }, Ct), HttpStatusCode.Created)).GetProperty("id").GetGuid();
+            new { baseCurrency = "XAF", timeZone }, Ct), HttpStatusCode.Created)).GetProperty("id").GetGuid();
 
     private static async Task<Guid> CreateAccountAsync(HttpClient client, string path, string code, string kind,
         string classification, string? currency = null) =>

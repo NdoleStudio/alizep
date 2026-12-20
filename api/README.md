@@ -101,12 +101,13 @@ are not available in this slice.
 - `GET /reports/daily-movements?date=2026-10-01` returns the latest complete
   snapshot for that day, or `404` if no snapshot is available. The response
   includes the snapshot's `sourceRevision`, `sourceRecordedAt` and
-  `publishedAt`, plus the current `ledgerRevision` so clients can see when
-  the ledger is ahead. Use `revision` to cap the source revision read or
-  `recordedThrough` (an offset timestamp) to exclude reports and source
-  revisions that were not yet published by that cutoff.
-- For the next page, send `after` from `next` and `revision` from
-  `sourceRevision`. Each row reports positive debit and credit totals, and
+  `publicationRecordedAt`, plus the current `ledgerRevision` so clients can
+  see when the ledger is ahead. Use `revision` to cap the source revision or
+  `publicationId` to reproduce exactly a previously observed snapshot. The
+  publication timestamp is recorded inside the transaction, not a commit
+  timestamp; the identifier pins visibility instead of a wall-clock lookup.
+- For the next page, send `after` from `next` and `publicationId` from `id`.
+  Each row reports positive debit and credit totals, and
   signed net amounts, in the account's currency and in the workspace's base
   currency. A published day with no movements returns an empty page.
 

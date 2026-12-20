@@ -73,7 +73,7 @@ public sealed class OpenApiTests
             ("AccountResponse", ["id", "kind", "currency", "archived", "native", "book", "revision"]),
             ("RatePreviewResponse", ["previewId", "revision", "effectiveFrom", "effectiveUntil", "before", "after"]),
             ("RateResponse", ["id", "currency", "effectiveFrom", "rate", "revision"]),
-            ("DailyMovementPage", ["date", "timeZone", "baseCurrency", "sourceRevision", "sourceRecordedAt", "publishedAt",
+            ("DailyMovementPage", ["date", "timeZone", "baseCurrency", "sourceRevision", "sourceRecordedAt", "publicationRecordedAt",
                 "ledgerRevision", "items", "next"]),
             ("DailyMovementItem", ["accountId", "currency", "nativeDebit", "nativeCredit", "nativeNet", "bookDebit", "bookCredit", "bookNet"]),
             ("ProblemDetails", ["type", "title", "status", "detail", "instance", "code", "traceId"]),

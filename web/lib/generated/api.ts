@@ -119,7 +119,7 @@ export interface DailyMovementPage {
   /** @format date-time */
   sourceRecordedAt: string | null;
   /** @format date-time */
-  publishedAt: string;
+  publicationRecordedAt: string;
   /**
    * @format int64
    * @pattern ^-?(?:0|[1-9]\d*)$
@@ -143,7 +143,7 @@ export interface DailyMovementPublication {
   /** @format date-time */
   sourceRecordedAt: string | null;
   /** @format date-time */
-  publishedAt: string;
+  publicationRecordedAt: string;
 }
 
 export interface HttpValidationProblemDetails {
@@ -1136,7 +1136,8 @@ export class Api<
          * @pattern ^-?(?:0|[1-9]\d*)$
          */
         limit?: number | string;
-        recordedThrough?: string;
+        /** @format uuid */
+        publicationId?: string;
       },
       params: RequestParams = {},
     ) =>
