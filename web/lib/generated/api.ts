@@ -10,6 +10,38 @@
  * ---------------------------------------------------------------
  */
 
+export interface AccountPage {
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  items: AccountResponse[];
+  /** @format uuid */
+  next: string | null;
+}
+
+export interface AccountResponse {
+  /** @format uuid */
+  id: string;
+  code: string;
+  name: string;
+  kind: string;
+  classification: string;
+  /** @format uuid */
+  parentId: string | null;
+  currency: string | null;
+  role: string | null;
+  archived: boolean;
+  native: string | null;
+  book: string | null;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+}
+
 export interface ApiKeySummary {
   /** @format uuid */
   id: string;
@@ -19,6 +51,22 @@ export interface ApiKeySummary {
   createdAt: string;
   /** @format date-time */
   revokedAt: string | null;
+}
+
+export interface ConfirmRateRequest {
+  /** @format uuid */
+  previewId: string;
+}
+
+export interface CreateAccountRequest {
+  code: string;
+  name: string;
+  kind: string;
+  classification: string;
+  /** @format uuid */
+  parentId?: string | null;
+  currency?: string | null;
+  role?: string | null;
 }
 
 export interface CreateApiKeyRequest {
@@ -77,6 +125,55 @@ export interface ProblemDetails {
   instance?: string | null;
   code: string;
   traceId: string;
+}
+
+export interface RateChangeRequest {
+  currency: string;
+  effectiveFrom: string;
+  rate: string | null;
+}
+
+export interface RatePage {
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  items: RateResponse[];
+  /** @format uuid */
+  next: string | null;
+}
+
+export interface RatePreviewResponse {
+  /** @format uuid */
+  previewId: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  currency: string;
+  /** @format date-time */
+  effectiveFrom: string;
+  /** @format date-time */
+  effectiveUntil: string | null;
+  before: string | null;
+  after: string | null;
+  rate: string | null;
+}
+
+export interface RateResponse {
+  /** @format uuid */
+  id: string;
+  currency: string;
+  /** @format date-time */
+  effectiveFrom: string;
+  rate: string | null;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
 }
 
 export type QueryParamsType = Record<string | number, any>;
@@ -483,5 +580,230 @@ export class Api<
         secure: true,
         ...params,
       }),
+  };
+  accounts = {
+    /**
+     * No description
+     *
+     * @tags Accounts
+     * @name ListAccounts
+     * @request GET:/v1/organisations/{organisationId}/accounts
+     * @secure
+     */
+    listAccounts: (
+      organisationId: string,
+      query?: {
+        /** @format uuid */
+        after?: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+        /**
+         * @format int32
+         * @default 50
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        limit?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<AccountPage, HttpValidationProblemDetails | ProblemDetails>({
+        path: `/v1/organisations/${organisationId}/accounts`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Accounts
+     * @name CreateAccount
+     * @request POST:/v1/organisations/{organisationId}/accounts
+     * @secure
+     */
+    createAccount: (
+      organisationId: string,
+      data: CreateAccountRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        AccountResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/accounts`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Accounts
+     * @name GetAccount
+     * @request GET:/v1/organisations/{organisationId}/accounts/{id}
+     * @secure
+     */
+    getAccount: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        AccountResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/accounts/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Accounts
+     * @name ArchiveAccount
+     * @request POST:/v1/organisations/{organisationId}/accounts/{id}/archive
+     * @secure
+     */
+    archiveAccount: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        AccountResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/accounts/${id}/archive`,
+        method: "POST",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Accounts
+     * @name RestoreAccount
+     * @request POST:/v1/organisations/{organisationId}/accounts/{id}/restore
+     * @secure
+     */
+    restoreAccount: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        AccountResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/accounts/${id}/restore`,
+        method: "POST",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+  };
+  rates = {
+    /**
+     * No description
+     *
+     * @tags Rates
+     * @name ListRates
+     * @request GET:/v1/organisations/{organisationId}/rates
+     * @secure
+     */
+    listRates: (
+      organisationId: string,
+      query?: {
+        currency?: string;
+        at?: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+        /** @format uuid */
+        after?: string;
+        /**
+         * @format int32
+         * @default 50
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        limit?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<RatePage, HttpValidationProblemDetails | ProblemDetails>({
+        path: `/v1/organisations/${organisationId}/rates`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Rates
+     * @name PreviewRate
+     * @request POST:/v1/organisations/{organisationId}/rates/preview
+     * @secure
+     */
+    previewRate: (
+      organisationId: string,
+      data: RateChangeRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        RatePreviewResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/rates/preview`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Rates
+     * @name ConfirmRate
+     * @request POST:/v1/organisations/{organisationId}/rates/confirm
+     * @secure
+     */
+    confirmRate: (
+      organisationId: string,
+      data: ConfirmRateRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<RateResponse, HttpValidationProblemDetails | ProblemDetails>(
+        {
+          path: `/v1/organisations/${organisationId}/rates/confirm`,
+          method: "POST",
+          body: data,
+          secure: true,
+          type: ContentType.Json,
+          format: "json",
+          ...params,
+        },
+      ),
   };
 }

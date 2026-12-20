@@ -4,8 +4,9 @@
 
 Alizep is a multi-currency financial management application. This repository
 starts with the Phase 1 foundation: organisation workspaces, Clerk authentication
-and roles, integration API keys, and a generated API client. The ledger and
-currency engine are the next phase.
+and roles, integration API keys, and a generated API client. The backend now
+includes the ledger's account chart and versioned exchange-rate schedule.
+Journal posting and historical recalculation are not yet available.
 
 | Component                      | Purpose                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------ |
