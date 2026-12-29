@@ -173,6 +173,108 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("expense refunds and selected fee recoveries retain the original journal", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const group = { id: "order", reference: "Purchase", journals: ["expense"] };
+    const posted: unknown[] = [];
+    await page.route("https://api.alizep.test/**/groups**", (route) => {
+      const req = route.request();
+      if (req.method() === "GET")
+        return route.fulfill({
+          json: req.url().endsWith("/groups/order")
+            ? group
+            : { items: [group], next: null, revision: 3 },
+        });
+      posted.push(req.postDataJSON());
+      return route.fulfill({
+        status: 201,
+        json: {
+          id: "order",
+          revision: 3 + posted.length,
+          journals: [`returned-${posted.length}`],
+        },
+      });
+    });
+    await page.route("https://api.alizep.test/**/journals/expense", (route) =>
+      route.fulfill({
+        json: {
+          id: "expense",
+          groupId: "order",
+          effectiveAt: "2026-10-01T00:00:00Z",
+          kind: "expense",
+          version: 3,
+          revision: 3,
+          facts: {
+            amount: "30.00",
+            walletId: "cash",
+            categoryId: "cost",
+            fees: [
+              { categoryId: "one", amount: "1.00" },
+              { categoryId: "two", amount: "2.00" },
+            ],
+          },
+          entries: [
+            {
+              accountId: "cash",
+              native: "-30.00",
+              book: "-30.00",
+              currency: "XAF",
+              ordinal: 1,
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/accounts/cash", (route) =>
+      route.fulfill({
+        json: {
+          id: "cash",
+          name: "Cash",
+          currency: "XAF",
+          code: "BANK",
+          kind: "wallet",
+          archived: false,
+        },
+      }),
+    );
+    const dialog = page.getByRole("dialog");
+    await page.goto(
+      "/tests/browser/index.html?page=transactions&scenario=member",
+    );
+    await page.getByRole("button", { name: "Purchase" }).click();
+    await expect(dialog.getByText("cash", { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Refund|Recover fee|Void journal/ }),
+    ).toHaveCount(0);
+    await page.goto("/tests/browser/index.html?page=transactions");
+    for (const [choice, label, amount] of [
+      [/^Refund$/, "refund", "5.00"],
+      [/Recover fee 2/, "fee recovery", "1.50"],
+    ] as const) {
+      await page.getByRole("button", { name: "Purchase" }).click();
+      await dialog.getByRole("button", { name: choice }).click();
+      await dialog.getByLabel("Refund amount", { exact: false }).fill(amount);
+      await dialog.getByRole("button", { name: `Review ${label}` }).click();
+      await dialog.getByRole("button", { name: `Confirm ${label}` }).click();
+      await expect(dialog).toHaveCount(0);
+    }
+    expect(posted[0]).toMatchObject({
+      kind: "providerRefund",
+      walletId: "cash",
+      refundOf: "expense",
+      amount: "5.00",
+    });
+    expect(posted[0]).not.toHaveProperty("feeIndex");
+    expect(posted[1]).toMatchObject({
+      kind: "feeRecovery",
+      walletId: "cash",
+      refundOf: "expense",
+      feeIndex: 1,
+      amount: "1.50",
+    });
+  });
   test("journal actions link refunds to their source and void the selected version only after review", async ({
     page,
   }) => {
