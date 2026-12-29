@@ -188,16 +188,17 @@ function Snapshot({
           command.uncertain = true;
         else if (!command.uncertain) commands.delete(date);
       }
-      if (
-        error instanceof ApiError &&
-        error.code === "report_already_published"
-      )
+      if (!(error instanceof ApiError) || error.status !== 409) return;
+      if (error.code === "report_already_published") {
+        commands.delete(date);
         await client.resetQueries({ queryKey: key, exact: true });
-      if (
-        error instanceof ApiError &&
-        (error.code === "report_job_exists" || error.code === "job_not_failed")
-      )
+      } else if (
+        error.code === "report_job_exists" ||
+        error.code === "job_not_failed"
+      ) {
+        commands.delete(date);
         await status.refetch();
+      }
     },
   });
   const missing =

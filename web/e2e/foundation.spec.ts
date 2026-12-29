@@ -436,56 +436,63 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     }
     expect(new Set(requests).size).toBe(3);
   });
-  test("daily reports retry an uncertain start before resuming the discovered job", async ({
-    page,
-  }) => {
-    await fixture(page);
-    const date = "2026-10-01";
-    const receipt = { id: "job", date, sourceRevision: 2 };
-    const keys: string[] = [];
-    await page.route(
-      "https://api.alizep.test/**/reports/daily-movements**",
-      (route) => route.fulfill({ status: 404, json: { title: "Not found" } }),
-    );
-    await page.route("https://api.alizep.test/**/reports/jobs**", (route) => {
-      const req = route.request();
-      if (req.method() === "POST") {
-        keys.push(req.headers()["idempotency-key"]);
-        if (keys.length === 1)
-          return route.fulfill({ status: 504, json: { title: "Timed out" } });
-        if (keys.length === 2) {
-          expect(req.url()).toMatch(/\/jobs$/);
-          expect(req.postDataJSON()).toEqual({ date });
-        } else expect(req.url()).toMatch(/\/jobs\/job\/resume$/);
-        return route.fulfill({ status: 202, json: receipt });
-      }
-      return route.fulfill({
-        json: {
-          enabled: true,
-          ledgerRevision: 2,
-          job: keys.length
-            ? {
-                ...receipt,
-                state: keys.length === 3 ? "queued" : "failed",
-                completedChunks: 0,
-              }
-            : null,
-        },
+  for (const outcome of ["replayed", "conflict"]) {
+    test(`daily reports retry an uncertain start before resuming the discovered job (${outcome})`, async ({
+      page,
+    }) => {
+      await fixture(page);
+      const date = "2026-10-01";
+      const receipt = { id: "job", date, sourceRevision: 2 };
+      const keys: string[] = [];
+      await page.route(
+        "https://api.alizep.test/**/reports/daily-movements**",
+        (route) => route.fulfill({ status: 404, json: { title: "Not found" } }),
+      );
+      await page.route("https://api.alizep.test/**/reports/jobs**", (route) => {
+        const req = route.request();
+        if (req.method() === "POST") {
+          keys.push(req.headers()["idempotency-key"]);
+          if (keys.length === 1)
+            return route.fulfill({ status: 504, json: { title: "Timed out" } });
+          if (keys.length === 2) {
+            expect(req.url()).toMatch(/\/jobs$/);
+            expect(req.postDataJSON()).toEqual({ date });
+            if (outcome === "conflict")
+              return route.fulfill({
+                status: 409,
+                json: { code: "report_job_exists", title: "Already queued" },
+              });
+          } else expect(req.url()).toMatch(/\/jobs\/job\/resume$/);
+          return route.fulfill({ status: 202, json: receipt });
+        }
+        return route.fulfill({
+          json: {
+            enabled: true,
+            ledgerRevision: 2,
+            job: keys.length
+              ? {
+                  ...receipt,
+                  state: keys.length === 3 ? "queued" : "failed",
+                  completedChunks: 0,
+                }
+              : null,
+          },
+        });
       });
+      await page.goto("/tests/browser/index.html?page=reports&scenario=admin");
+      await page.getByLabel("Report date").fill(date);
+      await page.getByRole("button", { name: "View day" }).click();
+      await page.getByRole("button", { name: "Queue report" }).click();
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect(page.getByText(/Report job failed/)).toBeVisible();
+      await page.getByRole("button", { name: "Retry queue request" }).click();
+      await page.getByRole("button", { name: "Resume report" }).click();
+      await expect(page.getByText(/Report queued/)).toBeVisible();
+      expect(keys[0]).toBeTruthy();
+      expect(keys[1]).toBe(keys[0]);
+      expect(keys[2]).not.toBe(keys[0]);
     });
-    await page.goto("/tests/browser/index.html?page=reports&scenario=admin");
-    await page.getByLabel("Report date").fill(date);
-    await page.getByRole("button", { name: "View day" }).click();
-    await page.getByRole("button", { name: "Queue report" }).click();
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(page.getByText(/Report job failed/)).toBeVisible();
-    await page.getByRole("button", { name: "Retry queue request" }).click();
-    await page.getByRole("button", { name: "Resume report" }).click();
-    await expect(page.getByText(/Report queued/)).toBeVisible();
-    expect(keys[0]).toBeTruthy();
-    expect(keys[1]).toBe(keys[0]);
-    expect(keys[2]).not.toBe(keys[0]);
-  });
+  }
   test("daily reports recover a failed job and refresh the completed publication", async ({
     page,
   }) => {
