@@ -172,6 +172,105 @@
         ]
       }
     },
+    "/v1/organisations/{organisationId}/reports/wallet-overview": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "operationId": "GetWalletOverview",
+        "parameters": [
+          {
+            "name": "organisationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": [ ]
+          },
+          {
+            "ApiKey": [ ]
+          }
+        ]
+      }
+    },
     "/v1/organisations/{organisationId}/accounts/{id}/statement": {
       "get": {
         "tags": [
@@ -3858,6 +3957,48 @@
           }
         }
       },
+      "CurrencyPosition": {
+        "required": [
+          "currency",
+          "wallets",
+          "native",
+          "book",
+          "marketValue",
+          "unrealisedFx"
+        ],
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "wallets": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int32"
+          },
+          "native": {
+            "type": "string"
+          },
+          "book": {
+            "type": "string"
+          },
+          "marketValue": {
+            "type": "string",
+            "nullable": true
+          },
+          "unrealisedFx": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "DailyMovementItem": {
         "required": [
           "accountId",
@@ -5144,6 +5285,56 @@
           },
           "runningBook": {
             "type": "string"
+          }
+        }
+      },
+      "WalletOverview": {
+        "required": [
+          "at",
+          "revision",
+          "baseCurrency",
+          "book",
+          "marketValue",
+          "unrealisedFx",
+          "currencies"
+        ],
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int64"
+          },
+          "baseCurrency": {
+            "type": "string"
+          },
+          "book": {
+            "type": "string"
+          },
+          "marketValue": {
+            "type": "string",
+            "nullable": true
+          },
+          "unrealisedFx": {
+            "type": "string",
+            "nullable": true
+          },
+          "currencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyPosition"
+            }
           }
         }
       },

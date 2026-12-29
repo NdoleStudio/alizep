@@ -5,6 +5,14 @@ namespace Api.Data;
 
 internal sealed class PostgresAccountRepository(AlizepDbContext db) : IAccountRepository
 {
+    public Task<CurrentWallet[]> WalletsAsync(Guid org, Guid? after, int take, CancellationToken ct)
+    {
+        var wallets = db.LedgerAccounts.Where(x => x.OrganisationId == org && x.Kind == "wallet" && !x.Archived);
+        if (after is { } cursor) wallets = wallets.Where(x => x.Id.CompareTo(cursor) > 0);
+        return wallets.OrderBy(x => x.Id).Take(take)
+            .Select(x => new CurrentWallet(x.Id, x.Currency!, x.Native!.Value, x.Book!.Value)).ToArrayAsync(ct);
+    }
+
     public async Task<LedgerAccount[]?> PageAsync(Guid org, Guid? after, int take, CancellationToken ct)
     {
         var query = db.LedgerAccounts.AsNoTracking().Where(x => x.OrganisationId == org);

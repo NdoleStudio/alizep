@@ -147,6 +147,19 @@ export interface CreateOrganisationRequest {
   timeZone: string;
 }
 
+export interface CurrencyPosition {
+  currency: string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  wallets: number | string;
+  native: string;
+  book: string;
+  marketValue: string | null;
+  unrealisedFx: string | null;
+}
+
 export interface DailyMovementItem {
   /** @format uuid */
   accountId: string;
@@ -549,6 +562,21 @@ export interface StatementItem {
   book: string;
   runningNative: string;
   runningBook: string;
+}
+
+export interface WalletOverview {
+  /** @format date-time */
+  at: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  baseCurrency: string;
+  book: string;
+  marketValue: string | null;
+  unrealisedFx: string | null;
+  currencies: CurrencyPosition[];
 }
 
 export interface WalletValuation {
@@ -1032,6 +1060,26 @@ export class Api<
       }),
   };
   reports = {
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetWalletOverview
+     * @request GET:/v1/organisations/{organisationId}/reports/wallet-overview
+     * @secure
+     */
+    getWalletOverview: (organisationId: string, params: RequestParams = {}) =>
+      this.request<
+        WalletOverview,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/wallet-overview`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
     /**
      * No description
      *

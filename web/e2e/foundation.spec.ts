@@ -1479,6 +1479,54 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await dialog.getByRole("button", { name: "Revoke key" }).click();
     await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
   });
+  test("wallet overview never displays an incomplete market total", async ({
+    page,
+  }) => {
+    await fixture(page);
+    let quoted = false;
+    await page.route(
+      "https://api.alizep.test/**/reports/wallet-overview",
+      (route) =>
+        route.fulfill({
+          json: {
+            at: "2026-10-03T00:00:00Z",
+            revision: quoted ? 4 : 3,
+            baseCurrency: "XAF",
+            book: "328.00",
+            marketValue: quoted ? "373.60" : null,
+            unrealisedFx: quoted ? "45.60" : null,
+            currencies: [
+              {
+                currency: "NGN",
+                wallets: 1,
+                native: "456.00",
+                book: "228.00",
+                marketValue: quoted ? "273.60" : null,
+                unrealisedFx: quoted ? "45.60" : null,
+              },
+              {
+                currency: "XAF",
+                wallets: 1,
+                native: "100.00",
+                book: "100.00",
+                marketValue: "100.00",
+                unrealisedFx: "0.00",
+              },
+            ],
+          },
+        }),
+    );
+    await page.goto("/tests/browser/index.html?page=dashboard&scenario=member");
+    await expect(page.getByText(/Missing reporting rate: NGN/)).toBeVisible();
+    await expect(page.getByText("456.00 NGN")).toBeVisible();
+    await expect(page.getByText("328.00 XAF")).toBeVisible();
+    quoted = true;
+    await page.getByRole("button", { name: "Refresh balances" }).click();
+    await expect(page.getByText("373.60 XAF")).toBeVisible();
+    await expect(page.getByText("273.60 XAF")).toBeVisible();
+    await expect(page.getByText(/Missing reporting rate/)).toHaveCount(0);
+    await noOverflow(page);
+  });
   test("scope switching and logout clear a revealed key", async ({ page }) => {
     const backend = await fixture(page);
     await openSettings(page);

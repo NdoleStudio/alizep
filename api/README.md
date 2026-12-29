@@ -137,6 +137,13 @@ ledger unchanged. Read the old revision to inspect a voided posting.
 
 ## Account statements
 
+`GET /reports/wallet-overview` reads current active wallets at one workspace
+revision. It values each signed position using the reporting quote at the API
+clock instant and rounds each wallet before summing. A missing quote for a
+nonzero balance leaves the affected currency and overall `marketValue` and
+`unrealisedFx` null. Native and book amounts remain available. This is a
+read-only snapshot; no FX posting is created.
+
 `GET /accounts/{id}/statement?from=2026-10-01T00:00:00Z&until=2026-11-01T00:00:00Z`
 requires financial read access. Supply offset timestamps for the exact range
 `[from, until)`. Use the workspace time zone when selecting local boundaries.

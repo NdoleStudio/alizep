@@ -19,6 +19,8 @@ internal static class StatementEndpoints
 {
     public static void MapStatementEndpoints(this IEndpointRouteBuilder routes)
     {
+        Describe<WalletOverview>(routes.MapGet("/v1/organisations/{organisationId:guid}/reports/wallet-overview",
+            WalletOverviewEndpoint.GetAsync).WithTags("Reports"), "GetWalletOverview", AuthConstants.FinancialRead);
         Describe<AccountStatement>(routes.MapGet("/v1/organisations/{organisationId:guid}/accounts/{id:guid}/statement",
             GetAsync).WithTags("Reports"), "GetAccountStatement", AuthConstants.FinancialRead);
         Describe<WalletValuation>(routes.MapGet("/v1/organisations/{organisationId:guid}/accounts/{id:guid}/valuation",
