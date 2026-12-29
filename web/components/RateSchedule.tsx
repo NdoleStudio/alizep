@@ -53,6 +53,7 @@ export function RateSchedule() {
       page.next ? { revision: page.revision, after: page.next } : undefined,
   });
   const [editing, setEditing] = useState(false);
+  const [replacement, setReplacement] = useState<RateResponse | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [published, setPublished] = useState<RateResponse | null>(null);
   const preview = useMutation({
@@ -75,6 +76,7 @@ export function RateSchedule() {
       ).data,
     onSuccess: async (data) => {
       setPublished(data);
+      setReplacement(null);
       setEditing(false);
       setReview(null);
       await client.invalidateQueries({ queryKey: key });
@@ -83,6 +85,7 @@ export function RateSchedule() {
   const pending = preview.isPending || confirm.isPending;
   const close = () => {
     if (!pending) {
+      setReplacement(null);
       setEditing(false);
       setReview(null);
       preview.reset();
@@ -177,6 +180,21 @@ export function RateSchedule() {
           {admin && (
             <Button
               disabled={pending}
+              aria-label={`Replace ${point.currency} from ${point.effectiveFrom}`}
+              onClick={() => {
+                preview.reset();
+                confirm.reset();
+                setPublished(null);
+                setReplacement(point);
+                setEditing(true);
+              }}
+            >
+              Replace
+            </Button>
+          )}
+          {admin && (
+            <Button
+              disabled={pending}
               aria-label={`Retire ${point.currency} from ${point.effectiveFrom}`}
               onClick={() => {
                 setPublished(null);
@@ -210,7 +228,11 @@ export function RateSchedule() {
           maxWidth="xs"
         >
           <DialogTitle id="rate-title">
-            {change ? "Review rate change" : "New exchange rate"}
+            {change
+              ? "Review rate change"
+              : replacement
+                ? "Replace exchange rate"
+                : "New exchange rate"}
           </DialogTitle>
           {change && review ? (
             <>
@@ -273,46 +295,59 @@ export function RateSchedule() {
             </>
           ) : (
             <form
+              key={replacement?.id ?? "new"}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (pending) return;
                 const form = new FormData(event.currentTarget);
                 const date = String(form.get("date"));
                 preview.mutate({
-                  currency: String(form.get("currency")),
-                  effectiveFrom: `${date.length === 16 ? date + ":00" : date}Z`,
+                  currency:
+                    replacement?.currency ?? String(form.get("currency")),
+                  effectiveFrom:
+                    replacement?.effectiveFrom ??
+                    `${date.length === 16 ? date + ":00" : date}Z`,
                   rate: String(form.get("rate")).trim(),
                 });
               }}
             >
               <DialogContent>
                 <Stack spacing={2} sx={{ pt: 1 }}>
-                  <TextField
-                    select
-                    name="currency"
-                    label="Currency"
-                    defaultValue={currencies[0]}
-                    disabled={pending}
-                  >
-                    {currencies.map((currency) => (
-                      <MenuItem key={currency} value={currency}>
-                        {currency}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <TextField
-                    label="Effective from (UTC)"
-                    name="date"
-                    type="datetime-local"
-                    required
-                    disabled={pending}
-                    slotProps={{
-                      inputLabel: { shrink: true },
-                      htmlInput: { step: 1 },
-                    }}
-                  />
+                  {replacement ? (
+                    <Typography sx={{ overflowWrap: "anywhere" }}>
+                      {replacement.currency} · {replacement.effectiveFrom}
+                    </Typography>
+                  ) : (
+                    <>
+                      <TextField
+                        select
+                        name="currency"
+                        label="Currency"
+                        defaultValue={currencies[0]}
+                        disabled={pending}
+                      >
+                        {currencies.map((currency) => (
+                          <MenuItem key={currency} value={currency}>
+                            {currency}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+                      <TextField
+                        label="Effective from (UTC)"
+                        name="date"
+                        type="datetime-local"
+                        required
+                        disabled={pending}
+                        slotProps={{
+                          inputLabel: { shrink: true },
+                          htmlInput: { step: 1 },
+                        }}
+                      />
+                    </>
+                  )}
                   <TextField
                     label={`Rate in ${baseCurrency}`}
+                    defaultValue={replacement?.rate ?? ""}
                     name="rate"
                     required
                     disabled={pending}

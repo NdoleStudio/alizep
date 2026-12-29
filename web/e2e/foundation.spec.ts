@@ -171,6 +171,48 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("replacement preserves a microsecond effective instant", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const point = {
+      currency: "EUR",
+      effectiveFrom: "2026-10-01T00:00:00.500001Z",
+      rate: "655.9",
+      id: "rate",
+      revision: 3,
+    };
+    await page.route("https://api.alizep.test/**/rates**", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({
+          json: { items: [point], revision: 3, next: null },
+        });
+      expect(route.request().postDataJSON()).toEqual({
+        currency: point.currency,
+        effectiveFrom: point.effectiveFrom,
+        rate: "656",
+      });
+      return route.fulfill({
+        json: {
+          ...point,
+          rate: "656",
+          before: point.rate,
+          after: "656",
+          previewId: "replace",
+          effectiveUntil: null,
+        },
+      });
+    });
+    await page.goto("/tests/browser/index.html?page=rates");
+    await page
+      .getByRole("button", { name: /Replace EUR/ })
+      .click({ timeout: 5000 });
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Rate in XAF", { exact: false }).fill("656");
+    await dialog.getByRole("button", { name: "Preview rate" }).click();
+    await expect(dialog.getByText("After: 656 XAF")).toBeVisible();
+    await expect(dialog.getByText(/500001Z/)).toBeVisible();
+  });
   test("an admin reviews the exact new rate again after a stale confirmation", async ({
     page,
   }) => {
