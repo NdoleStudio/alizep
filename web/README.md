@@ -121,8 +121,9 @@ checks rather than rewriting; use `pnpm run format` to apply formatting.
 
 `.github\workflows\foundation.yml` runs this verification on pull requests and
 pushes to `main`, with `contents: read`, synthetic public build values, no secrets,
-deployment, or artifact uploads. Phase 5 must implement and review production deployment;
-passing these foundation checks is not deployment approval.
+deployment, or artifact uploads. The separate [manual Pages workflow](../docs/cutover.md#manual-pages-release)
+requires explicit opt-in and protected release configuration. Passing the
+foundation checks is not deployment approval.
 
 ### Verified version baseline
 

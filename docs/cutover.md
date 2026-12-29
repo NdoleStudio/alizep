@@ -37,6 +37,9 @@ any writer cannot be stopped and verified, postpone the freeze.
    [replay and performance requirements](superpowers/specs/2026-12-19-phase-2-ledger-and-currency-design.md#5-write-boundary-corrections-and-replay)
    at representative scale. **The synchronous replay ceiling is not a
    launch-ready fallback.** Report publication jobs are not journal replay.
+   The optional correction worker handles replacements and voids, not
+   over-limit historical insertions or exchange-rate schedule changes.
+   Resolve these limits before cutover.
 
 Set the maintenance window from measured freeze, backup, import,
 reconciliation, smoke-test and rollback times. Record a latest abort time.
@@ -60,6 +63,15 @@ refund, a historical correction and a multi-chunk report. Interrupt dispatch,
 observe recovery and verify no partial report becomes visible. Test application
 rollback with the upgraded schema before the maintenance window. Do not
 perform synthetic writes in a customer ledger.
+
+Before enabling `ReportJobs__CorrectionsEnabled`, verify every running API
+revision reads `PublishedValuations`, including the version intended for
+rollback. In an isolated rehearsal, queue a correction over 1,000 events.
+Keep reading the pinned original revision while the worker stages chunks.
+Confirm a competing ledger write makes the job stale without publishing any
+part of it. Review and submit a new command against the updated ledger, then
+verify its published revision, balances, statements, audit trail and prior
+revision. An accepted receipt alone is not evidence of publication.
 
 ## Manual Pages release
 

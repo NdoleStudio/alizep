@@ -18,8 +18,11 @@ supports opening balances, collections, expenses, transfers, exchanges,
 funding and liability repayments. Phase 3A publishes daily
 movement snapshots. Statements, wallet valuations and bounded journal correction
 replay are implemented. Daily reporting has opt-in Cloud Tasks delivery and
-recovery. Financial-data migration and background journal replay are not implemented.
-Production provisioning, final CI/CD and cutover remain phase 5.
+recovery. Correction jobs for replacements and voids require the additional
+`ReportJobs__CorrectionsEnabled` setting. Read valuation history through
+`PublishedValuations`, never the private staging rows. Historical insertions
+and rate changes still have bounded replay. Offline migration evidence tools
+and the gated Pages workflow do not constitute live migration or deployment.
 
 ## Rewrite conventions
 
