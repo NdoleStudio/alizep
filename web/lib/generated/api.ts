@@ -521,6 +521,24 @@ export interface RateImpact {
   wallets: RateWalletChange[];
 }
 
+export interface RateJobStatus {
+  /** @format uuid */
+  id: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  state: string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  evaluated: number | string;
+  failure: string | null;
+  preview: null | RatePreviewResponse;
+}
+
 export interface RatePage {
   /**
    * @format int64
@@ -1970,6 +1988,79 @@ export class Api<
       }),
   };
   rates = {
+    /**
+     * No description
+     *
+     * @tags Rates
+     * @name QueueRatePreview
+     * @request POST:/v1/organisations/{organisationId}/rates/preview-jobs
+     * @secure
+     */
+    queueRatePreview: (
+      organisationId: string,
+      data: RateChangeRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        CorrectionJobReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/rates/preview-jobs`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Rates
+     * @name GetRatePreviewJob
+     * @request GET:/v1/organisations/{organisationId}/rates/preview-jobs/{id}
+     * @secure
+     */
+    getRatePreviewJob: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        RateJobStatus,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/rates/preview-jobs/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Rates
+     * @name ConfirmRatePreviewJob
+     * @request POST:/v1/organisations/{organisationId}/rates/preview-jobs/{id}/confirm
+     * @secure
+     */
+    confirmRatePreviewJob: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<RateResponse, HttpValidationProblemDetails | ProblemDetails>(
+        {
+          path: `/v1/organisations/${organisationId}/rates/preview-jobs/${id}/confirm`,
+          method: "POST",
+          secure: true,
+          format: "json",
+          ...params,
+        },
+      ),
+
     /**
      * No description
      *

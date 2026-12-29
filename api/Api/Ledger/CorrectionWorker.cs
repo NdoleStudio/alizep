@@ -125,7 +125,7 @@ internal sealed class CorrectionWorker(ICorrectionJobRepository jobs, IOrganisat
                     throw JournalProblem.Conflict("account_archived", "Archived account.");
             }
             var calc = await JournalEndpoints.CalculateAsync(posting, org.Id, job.SourceRevision, org.BaseCurrency,
-                input, wallet, accounts, system, null, ct);
+                input, wallet, accounts, system, null, ct, state.Schedule);
             wallet.SetPosition(calc.Position, input.EffectiveAt);
             if (input.DestinationWalletId is { } destination)
                 accounts[destination].SetPosition(calc.DestinationPosition!.Value, input.EffectiveAt);
@@ -139,12 +139,18 @@ internal sealed class CorrectionWorker(ICorrectionJobRepository jobs, IOrganisat
             {
                 OrganisationId = org.Id, ValuationId = valuation.Id, Ordinal = i + 1, AccountId = line.AccountId,
                 Currency = line.Currency, Native = line.Native, Book = line.Book, Economic = line.Economic,
-                RatePointId = line.RatePointId, StatementReference = line.StatementReference
+                RatePointId = line.RatePointId == job.Id ? null : line.RatePointId,
+                ProposedRateId = line.RatePointId == job.Id ? job.Id : null, StatementReference = line.StatementReference
             }).ToArray();
             if (initial) state.Initial.Add(new ReplayPrice(valuation, entries));
             else if (!prior[item.VersionId].SequenceEqual(entries.Select(x => new ReplayLine(item.VersionId,
-                valuation.PolicyVersion, x.Ordinal, x.AccountId, x.Currency, x.Native, x.Book, x.Economic, x.RatePointId, x.StatementReference))))
+                valuation.PolicyVersion, x.Ordinal, x.AccountId, x.Currency, x.Native, x.Book, x.Economic, x.RatePointId ?? x.ProposedRateId, x.StatementReference))))
                 staged.Add(new ReplayPrice(valuation, entries));
+            if (state.Schedule is not null)
+            {
+                foreach (var line in prior[item.VersionId]) Impact(line.AccountId, line.Book);
+                foreach (var line in entries) Impact(line.AccountId, -line.Book);
+            }
             state.Changed.UnionWith(entries.Select(x => x.AccountId));
             state.Changed.UnionWith(prior[item.VersionId].Select(x => x.AccountId));
             state.Last = item.EffectiveAt;
@@ -158,6 +164,22 @@ internal sealed class CorrectionWorker(ICorrectionJobRepository jobs, IOrganisat
                 throw JournalProblem.Conflict("account_archived", "Archived wallet balance.");
             state.Balances[id] = new ReplayBalance(wallet.Native!.Value, wallet.Book!.Value, wallet.LastEffectiveAt);
         }
+        if (complete && state.Preview is { } preview)
+        {
+            static string Format(decimal value) => value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+            var changes = state.Balances.OrderBy(x => x.Key).Select(pair => new RateWalletChange(pair.Key,
+                chart[pair.Key].Currency!, Format(pair.Value.Native - chart[pair.Key].Native!.Value),
+                Format(pair.Value.Book - chart[pair.Key].Book!.Value))).ToArray();
+            state.Preview = preview with { Impact = new RateImpact(job.Evaluated + selected.Count, Format(state.ProfitDelta),
+                Format(state.FxDelta), changes) };
+        }
         return new ReplayChunk(state, staged, selected.Count, complete);
+
+        void Impact(Guid account, decimal delta)
+        {
+            if (account == system["realisedFxGain"] || account == system["realisedFxLoss"]) state.FxDelta += delta;
+            else if (account == system["rounding"] || chart.TryGetValue(account, out var item) && item.Classification is "income" or "expense")
+                state.ProfitDelta += delta;
+        }
     }
 }

@@ -32,7 +32,7 @@ public sealed class ValuationPublicationTests(PostgresFixture database)
             await migrator.MigrateAsync(publication, Ct);
             await migrator.MigrateAsync(previous, Ct);
             Assert.Equal(previous, (await db.Database.GetAppliedMigrationsAsync(Ct)).Last());
-            await migrator.MigrateAsync(publication, Ct);
+            await db.Database.MigrateAsync(Ct);
 
             var org = new Organisation { ClerkOrganisationId = $"org_{Guid.NewGuid():N}", BaseCurrency = "XAF",
                 TimeZone = "UTC", CreatedAt = DateTimeOffset.UtcNow };
@@ -80,6 +80,7 @@ public sealed class ValuationPublicationTests(PostgresFixture database)
             }
             var sealedBatch = await Assert.ThrowsAsync<PostgresException>(Stage);
             Assert.Contains("private batch", sealedBatch.MessageText);
+            await migrator.MigrateAsync(publication, Ct);
             var downgrade = await Assert.ThrowsAsync<PostgresException>(() => migrator.MigrateAsync(previous, Ct));
             Assert.Contains("Cannot downgrade", downgrade.MessageText);
             Assert.Equal(publication, (await db.Database.GetAppliedMigrationsAsync(Ct)).Last());

@@ -104,7 +104,7 @@ internal static class CorrectionEndpoints
         ledger.ReadAsync(organisationId, user, async (_, _) =>
         {
             var job = await jobs.FindAsync(organisationId, id, ct);
-            return job is null ? Results.NotFound() : Results.Ok(new CorrectionJobStatus(job.Id, job.SourceRevision,
+            return job is null || job.RatePreview ? Results.NotFound() : Results.Ok(new CorrectionJobStatus(job.Id, job.SourceRevision,
                 job.CreatedAt, job.State, job.Evaluated, job.Chunk, job.Failure,
                 job.State == "completed" ? job.SourceRevision + 1 : null));
         }, ct);
@@ -118,7 +118,7 @@ internal static class CorrectionEndpoints
         {
             if (!worker.Enabled) return Unavailable();
             var job = await jobs.FindAsync(organisationId, id, ct);
-            if (job is null) return Results.NotFound();
+            if (job is null || job.RatePreview && job.Actor != cmd.Actor) return Results.NotFound();
             if (cmd.Revision != job.SourceRevision) return Stale();
             resumed = await jobs.ResumeAsync(organisationId, id, cmd.RecordedAt, ct);
             return resumed ? Accepted(cmd, job) : Conflict("job_not_resumable", "Only exhausted deliveries can be resumed.");
@@ -129,7 +129,9 @@ internal static class CorrectionEndpoints
 
     private static IResult Accepted(LedgerCommand cmd, CorrectionJob job) =>
         cmd.Accept(job.Id, new CorrectionJobReceipt(job.Id, job.SourceRevision), 202,
-            location: $"/v1/organisations/{job.OrganisationId}/correction-jobs/{job.Id}");
+            location: job.RatePreview
+                ? $"/v1/organisations/{job.OrganisationId}/rates/preview-jobs/{job.Id}"
+                : $"/v1/organisations/{job.OrganisationId}/correction-jobs/{job.Id}");
 
     internal static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Correction jobs are not configured.",
         extensions: new Dictionary<string, object?> { ["code"] = "jobs_unavailable" });

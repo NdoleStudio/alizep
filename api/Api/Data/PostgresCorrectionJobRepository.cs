@@ -32,12 +32,12 @@ internal sealed class PostgresCorrectionJobRepository(AlizepDbContext db, ILedge
             WITH stale AS (
                 SELECT j."OrganisationId", j."Id", o."DisabledAt" IS NOT NULL AS disabled
                 FROM "CorrectionJobs" j JOIN "Organisations" o ON o."Id" = j."OrganisationId"
-                WHERE j."State" = 'failed' AND j."Failure" = 'delivery_exhausted'
+                WHERE ((j."State" = 'failed' AND j."Failure" = 'delivery_exhausted') OR j."State" = 'preview')
                   AND (o."DisabledAt" IS NOT NULL OR EXISTS (SELECT 1 FROM "LedgerRevisions" r
                     WHERE r."OrganisationId" = j."OrganisationId" AND r."Number" > j."SourceRevision"))
                 ORDER BY j."Id" LIMIT 10 FOR UPDATE OF j SKIP LOCKED
             )
-            UPDATE "CorrectionJobs" j SET "Failure" = CASE WHEN stale.disabled THEN 'workspace_disabled' ELSE 'stale_revision' END,
+            UPDATE "CorrectionJobs" j SET "State" = 'failed', "Failure" = CASE WHEN stale.disabled THEN 'workspace_disabled' ELSE 'stale_revision' END,
                 "Progress" = jsonb_build_object('cleanup', true)
             FROM stale WHERE j."OrganisationId" = stale."OrganisationId" AND j."Id" = stale."Id"
             """, ct);
@@ -152,12 +152,28 @@ internal sealed class PostgresCorrectionJobRepository(AlizepDbContext db, ILedge
             job.Evaluated += chunk.Count;
             job.Attempts = 0;
             job.DueAt = now;
-            job.State = chunk.Complete ? "completed" : "queued";
-            job.Progress = chunk.Complete ? "{}" : JsonSerializer.Serialize(chunk.Progress, JsonSerializerOptions.Web);
-            if (chunk.Complete) await PublishAsync(job, chunk.Progress, now, ct);
+            job.State = !chunk.Complete ? "queued" : chunk.Progress.Schedule is null ? "completed" : "preview";
+            job.Progress = job.State == "completed" ? "{}" : JsonSerializer.Serialize(chunk.Progress, JsonSerializerOptions.Web);
+            if (job.State == "completed") await PublishAsync(job, chunk.Progress, now, ct);
         }
         await tx.CommitAsync(ct);
         return job.State == "queued";
+    }
+
+    public async Task<RatePoint?> ConfirmRateAsync(Guid org, Guid id, string actor, long revision, DateTimeOffset now, CancellationToken ct)
+    {
+        var job = await db.CorrectionJobs.SingleOrDefaultAsync(x => x.OrganisationId == org && x.Id == id &&
+            x.RatePreview && x.Actor == actor && x.SourceRevision == revision && x.State == "preview", ct);
+        if (job is null) return null;
+        var progress = JsonSerializer.Deserialize<ReplayProgress>(job.Progress, JsonSerializerOptions.Web)!;
+        var point = progress.Schedule!.Point;
+        if (point.Id != job.Id || point.OrganisationId != org || point.Revision != revision + 1 ||
+            progress.Preview?.Revision != revision) throw new InvalidOperationException("Invalid rate preview.");
+        db.RatePoints.Add(point);
+        job.State = "completed";
+        job.Progress = "{}";
+        await PublishAsync(job, progress, now, ct);
+        return point;
     }
 
     private async Task PublishAsync(CorrectionJob job, ReplayProgress progress, DateTimeOffset now, CancellationToken ct)
@@ -190,7 +206,7 @@ internal sealed class PostgresCorrectionJobRepository(AlizepDbContext db, ILedge
         }, new AuditEvent
         {
             OrganisationId = org, TargetId = job.Id.ToString(), RecordedAt = now,
-            ActorId = job.Actor, Action = "correctionJob.completed"
+            ActorId = job.Actor, Action = job.RatePreview ? "ratePreview.published" : "correctionJob.completed"
         });
         // Persist the final private chunk before sealing the batch in the same transaction.
         await db.SaveChangesAsync(ct);

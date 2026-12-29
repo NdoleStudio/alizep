@@ -184,8 +184,27 @@ These share the worker, status and resume routes. The returned group and
 journal IDs are reserved in private progress, not published until completion.
 A competing ledger change invalidates the job, including its proposed IDs.
 External IDs are checked against published data, not reserved across queued
-requests. Only one job at a source revision can publish. Rate changes and
-synchronous linked-refund validation remain bounded.
+requests. Only one job at a source revision can publish. Synchronous
+linked-refund validation remains bounded.
+
+### Asynchronous rate previews
+
+For a large rate change, the initiating Clerk Admin can send the same
+rate proposal to `POST /rates/preview-jobs` with a fresh idempotency key.
+The correction worker must be enabled. Use `GET /rates/preview-jobs/{id}`
+to inspect progress and the resulting `preview`. A ready preview is not
+a publication. It processes the currency's wallets from the effective
+instant, follows connected transfers, preserves explicit deal terms and
+reports the count of evaluated journals, including unchanged results.
+After `delivery_exhausted`, only the initiating Admin can use the shared
+`POST /correction-jobs/{id}/resume` route. Its `Location` points back to
+the private rate preview, not the general correction status route.
+
+Only the initiating Admin can publish with `POST /rates/preview-jobs/{id}/confirm`
+and a separate idempotency key. A later ledger revision invalidates the
+proposal. The quote, balances and private valuations are published together;
+the prior revision remains readable. Reuse the confirmation key if the
+response is lost. Recovery removes superseded private proposals.
 
 ### Staged valuation visibility
 
