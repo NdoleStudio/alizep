@@ -89,6 +89,43 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Failed_event_after_transfer_rolls_back_both_positions_and_all_publication_records()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var source = await Account(admin, path, "SOURCE", "wallet", "asset", "XAF");
+        var destination = await Account(admin, path, "DEST", "wallet", "asset", "XAF");
+        var transfer = new { kind = "transfer", effectiveAt = Start, walletId = source, destinationWalletId = destination, amount = "10" };
+        var key = Guid.NewGuid();
+        await using var db = database.CreateContext();
+        var before = await db.LedgerRevisions.CountAsync(x => x.OrganisationId == id, Ct);
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups", new
+        {
+            reference = "transaction",
+            journals = new object[] { transfer, new { kind = "openingFunds", effectiveAt = Later, walletId = destination, amount = "3" } }
+        }, key), HttpStatusCode.Conflict, "opening_not_first");
+        var wallets = await db.LedgerAccounts.AsNoTracking().Where(x => x.OrganisationId == id && x.Kind == "wallet").ToArrayAsync(Ct);
+        Assert.Equal(2, wallets.Length);
+        Assert.All(wallets, x =>
+        {
+            Assert.Equal(0m, x.Native);
+            Assert.Equal(0m, x.Book);
+            Assert.Null(x.LastEffectiveAt);
+        });
+        Assert.False(await db.JournalGroups.AnyAsync(x => x.OrganisationId == id, Ct));
+        Assert.False(await db.Journals.AnyAsync(x => x.OrganisationId == id, Ct));
+        Assert.False(await db.JournalEntries.AnyAsync(x => x.OrganisationId == id, Ct));
+        Assert.Equal(before, await db.LedgerRevisions.CountAsync(x => x.OrganisationId == id, Ct));
+        Assert.False(await db.LedgerReceipts.AnyAsync(x => x.OrganisationId == id && x.Key == key, Ct));
+        await Read(await Post(admin, path + "/groups", new { reference = "transaction", journals = new[] { transfer } }, key),
+            HttpStatusCode.Created);
+        Assert.Equal(-10m, (await db.LedgerAccounts.SingleAsync(x => x.OrganisationId == id && x.Id == source, Ct)).Native);
+        Assert.Equal(10m, (await db.LedgerAccounts.SingleAsync(x => x.OrganisationId == id && x.Id == destination, Ct)).Native);
+    }
+
+    [Fact]
     public async Task Fully_owned_transfer_needs_no_quote_and_settles_destination_debt_at_book_cost()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
