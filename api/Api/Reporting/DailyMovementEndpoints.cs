@@ -14,8 +14,10 @@ public sealed record DailyMovementPublication(Guid Id, DateOnly Date, long Sourc
     DateTimeOffset PublicationRecordedAt);
 public sealed record DailyMovementItem(Guid AccountId, string Currency, string NativeDebit, string NativeCredit, string NativeNet,
     string BookDebit, string BookCredit, string BookNet);
+public sealed record OperatingTotals(string Income, string Expenses, string Profit, string RealisedFx);
 public sealed record DailyMovementPage(Guid Id, DateOnly Date, string TimeZone, string BaseCurrency, long SourceRevision,
-    DateTimeOffset? SourceRecordedAt, DateTimeOffset PublicationRecordedAt, long LedgerRevision, DailyMovementItem[] Items, Guid? Next);
+    DateTimeOffset? SourceRecordedAt, DateTimeOffset PublicationRecordedAt, long LedgerRevision, DailyMovementItem[] Items,
+    Guid? Next, OperatingTotals? Operating);
 
 internal static class DailyMovementEndpoints
 {
@@ -50,7 +52,8 @@ internal static class DailyMovementEndpoints
                 return Invalid("after", "Use a cursor and publicationId or sourceRevision from this report.");
             return Results.Ok(new DailyMovementPage(report.Id, report.Date, report.TimeZone, report.BaseCurrency,
                 report.SourceRevision, report.SourceRecordedAt, report.PublishedAt, current,
-                rows.Take(limit).Select(Item).ToArray(), rows.Length > limit ? rows[limit - 1].AccountId : null));
+                rows.Take(limit).Select(Item).ToArray(), rows.Length > limit ? rows[limit - 1].AccountId : null,
+                after.HasValue ? null : Totals(await db.ClassifyAsync(organisationId, report.Id, ct))));
         }, ct);
 
     private static Task<IResult> PublishAsync(Guid organisationId, PublishDailyMovementsRequest request, ClaimsPrincipal user,
@@ -104,6 +107,14 @@ internal static class DailyMovementEndpoints
     private static DailyMovementItem Item(DailyMovementRow x) => new(x.AccountId, x.Currency,
         Money(x.NativeDebit), Money(x.NativeCredit), Money(x.NativeDebit - x.NativeCredit),
         Money(x.BookDebit), Money(x.BookCredit), Money(x.BookDebit - x.BookCredit));
+
+    private static OperatingTotals Totals(MovementClassification[] buckets)
+    {
+        var income = -buckets.Where(x => !x.IsFx && x.Classification == "income").Sum(x => x.BookNet);
+        var expenses = buckets.Where(x => !x.IsFx && x.Classification == "expense").Sum(x => x.BookNet);
+        var fx = -buckets.Where(x => x.IsFx).Sum(x => x.BookNet);
+        return new(Money(income), Money(expenses), Money(income - expenses), Money(fx));
+    }
 
     private static string Money(decimal amount) => amount.ToString("F2", CultureInfo.InvariantCulture);
 

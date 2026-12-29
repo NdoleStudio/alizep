@@ -66,6 +66,11 @@ public sealed class DailyMovementTests(PostgresFixture database)
 
         var firstPage = await ReadAsync(await member.GetAsync(route + $"?date={Day}&limit=1", Ct));
         Assert.Single(firstPage.GetProperty("items").EnumerateArray());
+        var totals = firstPage.GetProperty("operating");
+        Assert.Equal("0.00", totals.GetProperty("income").GetString());
+        Assert.Equal("12.00", totals.GetProperty("expenses").GetString());
+        Assert.Equal("-12.00", totals.GetProperty("profit").GetString());
+        Assert.Equal("2.00", totals.GetProperty("realisedFx").GetString());
         Assert.Equal(selected, firstPage.GetProperty("ledgerRevision").GetInt64());
         var next = firstPage.GetProperty("next").GetGuid();
         using var readKey = ApiKeyTests.KeyClient(app, (await ApiKeyTests.Create(admin, id)).Token);

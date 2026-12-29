@@ -167,6 +167,7 @@ export interface DailyMovementPage {
   items: DailyMovementItem[];
   /** @format uuid */
   next: string | null;
+  operating: null | OperatingTotals;
 }
 
 export interface DailyMovementPublication {
@@ -357,6 +358,13 @@ export interface MeResponse {
   clerkUserId: string;
   activeClerkOrganisationId: string | null;
   role: string | null;
+}
+
+export interface OperatingTotals {
+  income: string;
+  expenses: string;
+  profit: string;
+  realisedFx: string;
 }
 
 export interface OrganisationResponse {

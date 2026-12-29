@@ -190,6 +190,12 @@ These are movements, not running balances or market valuations.
 
 ## Optional asynchronous daily publication
 
+The first daily movement page includes `operating` totals in the workspace
+base currency across the entire selected publication. Income is credit less
+debit, expenses are debit less credit, and profit excludes realised FX, which
+is shown separately. Wallet transfers and equity are not operating income.
+Continuation pages omit the calculation; retain the first page's totals.
+
 `POST /reports/jobs` accepts the same day as synchronous publication and an
 `Idempotency-Key`. A Clerk Admin receives a `202` job receipt only when
 dispatch is enabled. `GET /reports/jobs/{id}` uses financial read access.

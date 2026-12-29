@@ -662,6 +662,14 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
             baseCurrency: "XAF",
             sourceRevision: 2,
             ledgerRevision: second ? 3 : 2,
+            operating: second
+              ? null
+              : {
+                  income: "7138.00",
+                  expenses: "7070.00",
+                  profit: "68.00",
+                  realisedFx: "-2.00",
+                },
             timeZone: "Africa/Douala",
             publicationRecordedAt: "2026-10-02T08:00:00Z",
             sourceRecordedAt: "2026-10-02T07:00:00Z",
@@ -707,6 +715,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await page.getByRole("button", { name: "Load more movements" }).click();
     await expect(page.getByText("Fees", { exact: true })).toBeVisible();
     await expect(page.getByText(/Ledger revision 3/)).toBeVisible();
+    await expect(page.getByText("68.00 XAF", { exact: true })).toBeVisible();
+    await expect(page.getByText("-2.00 XAF", { exact: true })).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Publish day" }),
     ).toBeVisible();
