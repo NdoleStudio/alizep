@@ -121,8 +121,9 @@ checks rather than rewriting; use `pnpm run format` to apply formatting.
 
 `.github\workflows\foundation.yml` runs this verification on pull requests and
 pushes to `main`, with `contents: read`, synthetic public build values, no secrets,
-deployment, or artifact uploads. Phase 5 must implement and review production deployment;
-passing these foundation checks is not deployment approval.
+deployment, or artifact uploads. The separate [manual Pages workflow](../docs/cutover.md#manual-pages-release)
+requires explicit opt-in and protected release configuration. Passing the
+foundation checks is not deployment approval.
 
 ### Verified version baseline
 
@@ -310,6 +311,12 @@ and idempotency key cover the entire correction, up to 50 journals.
 Refunds and fee recoveries accept an optional UTC time. Leaving it blank
 uses the instant you open review. If the wallet has later activity, choose
 **Post and recalculate** to confirm historical replay explicitly.
+If a correction exceeds the immediate replay limit, **Queue correction**
+submits it separately on installations with correction workers enabled.
+Acceptance does not update balances. Track the job in Transactions or use
+**Find a background correction** with its ID. Admins can also find IDs in
+Settings audit history and resume exhausted deliveries. A stale revision
+requires a new review against the latest journal versions.
 Reports shows
 the last published daily movements for a workspace-local day, with the
 source and ledger revisions displayed separately. Admins can publish a

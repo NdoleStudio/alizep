@@ -976,105 +976,317 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       timeout: 10000,
     });
   });
-  test("correct amount preserves the original journal facts and retries the reviewed replacement", async ({
+  test("a stale resume rejection overrides an exhausted status until recovery catches up", async ({
     page,
   }) => {
     await fixture(page);
-    const group = { id: "order", reference: "Order 32", journals: ["sale"] };
-    const facts = {
-      amount: "7210.00",
-      walletId: "cash",
-      categoryId: "sales",
-      rate: "0.6",
-      statementReference: "bank-1",
-      fees: [
-        { categoryId: "fee", amount: "72.00", statementReference: "fee-1" },
-      ],
-    };
-    const identity = {
-      kind: "collection",
-      effectiveAt: "2026-10-01T04:00:00.123456Z",
-      source: "pos",
-      externalId: "32",
-    };
+    const id = "11111111-1111-4111-8111-111111111113";
     await page.route("https://api.alizep.test/**/groups**", (route) =>
-      route.fulfill({
-        json: route.request().url().endsWith("/groups/order")
-          ? group
-          : { items: [group], next: null, revision: 10 },
-      }),
+      route.fulfill({ json: { items: [], revision: 8, next: null } }),
     );
-    await page.route("https://api.alizep.test/**/journals/sale", (route) =>
+    const url = `https://api.alizep.test/**/correction-jobs/${id}`;
+    await page.route(url, (route) =>
       route.fulfill({
         json: {
-          ...identity,
-          id: "sale",
-          groupId: "order",
-          version: 3,
-          revision: 10,
-          facts,
-          entries: [],
+          id,
+          sourceRevision: 7,
+          state: "failed",
+          failure: "delivery_exhausted",
         },
       }),
     );
-    await page.route("https://api.alizep.test/**/accounts/cash", (route) =>
+    await page.route(`${url}/resume`, (route) =>
       route.fulfill({
-        json: {
-          id: "cash",
-          code: "BANK",
-          name: "Cash",
-          currency: "NGN",
-          archived: false,
-        },
+        status: 409,
+        json: { code: "stale_revision", title: "Revision changed" },
       }),
     );
-    const keys: string[] = [];
-    await page.route("https://api.alizep.test/**/corrections", (route) => {
-      const req = route.request();
-      keys.push(req.headers()["idempotency-key"]);
-      expect(req.postDataJSON()).toEqual({
-        reason: "Invoice correction",
-        changes: [
-          {
-            journalId: "sale",
-            expectedVersion: 3,
-            replacement: { ...identity, ...facts, amount: "7120.50" },
+    await page.goto(
+      "/tests/browser/index.html?page=transactions&scenario=admin",
+    );
+    await page.getByText("Find a background correction").click();
+    await page.getByLabel("Correction job ID", { exact: false }).fill(id);
+    await page.getByRole("button", { name: "Check status" }).click();
+    const resume = page.getByRole("button", { name: "Resume correction" });
+    await resume.click();
+    await expect(page.getByText(/The ledger changed/)).toBeVisible();
+    await expect(resume).toHaveCount(0);
+    await expect(page.getByText(/Resume not confirmed/)).toHaveCount(0);
+  });
+  test("a member can reopen a stale correction without a resume action", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const id = "11111111-1111-4111-8111-111111111112";
+    await page.route("https://api.alizep.test/**/groups**", (route) =>
+      route.fulfill({ json: { items: [], revision: 8, next: null } }),
+    );
+    await page.route(
+      `https://api.alizep.test/**/correction-jobs/${id}`,
+      (route) =>
+        route.fulfill({
+          json: {
+            id,
+            sourceRevision: 7,
+            state: "failed",
+            failure: "stale_revision",
+            publishedRevision: null,
           },
-        ],
-      });
-      if (keys.length === 1) return route.abort();
-      return route.fulfill({ json: { revision: 11, journals: ["sale"] } });
-    });
-    const dialog = page.getByRole("dialog");
-    for (const scenario of ["member", "admin"]) {
-      await page.goto(
-        `/tests/browser/index.html?page=transactions&scenario=${scenario}`,
-      );
-      await page.getByRole("button", { name: group.reference }).click();
-      await expect(dialog.getByText(/collection ·/)).toBeVisible();
-      const edit = dialog.getByRole("button", { name: "Correct amount" });
-      if (scenario === "member") await expect(edit).toHaveCount(0);
-      else await edit.click();
-    }
-    const amount = dialog.getByLabel("Corrected amount", { exact: false });
-    await expect(amount).toHaveValue("7210.00");
-    await amount.fill("7120.50");
-    const review = dialog.getByRole("button", { name: "Review correction" });
-    await expect(review).toBeDisabled();
-    await dialog
-      .getByLabel("Reason", { exact: false })
-      .fill("Invoice correction");
-    await review.click();
-    await expect(dialog.getByText("7210.00 NGN to 7120.50 NGN")).toBeVisible();
-    expect(keys).toHaveLength(0);
-    await dialog.getByRole("button", { name: "Confirm correction" }).click();
-    await dialog.getByRole("button", { name: "Retry" }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(keys).toHaveLength(2);
-    expect(keys[0]).toBeTruthy();
-    expect(keys[1]).toBe(keys[0]);
+        }),
+    );
+    await page.goto(
+      "/tests/browser/index.html?page=transactions&scenario=member",
+    );
+    await page.getByText("Find a background correction").click();
+    await page.getByLabel("Correction job ID", { exact: false }).fill(id);
+    await page.getByRole("button", { name: "Check status" }).click();
+    await expect(
+      page.getByText(/The ledger changed. Review the latest journals/),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Resume correction" }),
+    ).toHaveCount(0);
     await noOverflow(page);
   });
+  for (const background of [
+    false,
+    true,
+    "disabled",
+    "stale_revision",
+    "stale_version",
+  ] as const) {
+    test(`correct amount preserves the original journal facts and retries the reviewed replacement (background ${background})`, async ({
+      page,
+    }) => {
+      await fixture(page);
+      const group = { id: "order", reference: "Order 32", journals: ["sale"] };
+      const facts = {
+        amount: "7210.00",
+        walletId: "cash",
+        categoryId: "sales",
+        rate: "0.6",
+        statementReference: "bank-1",
+        fees: [
+          { categoryId: "fee", amount: "72.00", statementReference: "fee-1" },
+        ],
+      };
+      const identity = {
+        kind: "collection",
+        effectiveAt: "2026-10-01T04:00:00.123456Z",
+        source: "pos",
+        externalId: "32",
+      };
+      await page.route("https://api.alizep.test/**/groups**", (route) =>
+        route.fulfill({
+          json: route.request().url().endsWith("/groups/order")
+            ? group
+            : { items: [group], next: null, revision: 10 },
+        }),
+      );
+      await page.route("https://api.alizep.test/**/journals/sale", (route) =>
+        route.fulfill({
+          json: {
+            ...identity,
+            id: "sale",
+            groupId: "order",
+            version: 3,
+            revision: 10,
+            facts,
+            entries: [],
+          },
+        }),
+      );
+      await page.route("https://api.alizep.test/**/accounts/cash", (route) =>
+        route.fulfill({
+          json: {
+            id: "cash",
+            code: "BANK",
+            name: "Cash",
+            currency: "NGN",
+            archived: false,
+          },
+        }),
+      );
+      const keys: string[] = [];
+      const job = {
+        id: "11111111-1111-4111-8111-111111111119",
+        sourceRevision: 10,
+      };
+      const resumeKeys: string[] = [];
+      let phase = "running";
+      await page.route(
+        `https://api.alizep.test/**/correction-jobs/${job.id}`,
+        (route) =>
+          route.fulfill({
+            json: {
+              ...job,
+              state: phase,
+              evaluated: 128,
+              completedChunks: 1,
+              publishedRevision: phase === "completed" ? 11 : null,
+              failure: phase === "failed" ? "delivery_exhausted" : null,
+            },
+          }),
+      );
+      await page.route(
+        `https://api.alizep.test/**/correction-jobs/${job.id}/resume`,
+        (route) => {
+          expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+          resumeKeys.push(route.request().headers()["idempotency-key"]);
+          if (resumeKeys.length === 1)
+            return route.fulfill({
+              status: 503,
+              json: { code: "jobs_unavailable", title: "Jobs disabled" },
+            });
+          if (resumeKeys.length === 2) return route.abort();
+          phase = "completed";
+          return route.fulfill({ status: 202, json: job });
+        },
+      );
+      await page.route(
+        "https://api.alizep.test/**/{corrections,correction-jobs}",
+        (route) => {
+          const req = route.request();
+          keys.push(req.headers()["idempotency-key"]);
+          expect(req.postDataJSON()).toEqual({
+            reason: "Invoice correction",
+            changes: [
+              {
+                journalId: "sale",
+                expectedVersion: 3,
+                replacement: { ...identity, ...facts, amount: "7120.50" },
+              },
+            ],
+          });
+          if (background === true && keys.length === 1) return route.abort();
+          if (background && keys.length === (background === true ? 2 : 1))
+            return route.fulfill({
+              status: 409,
+              json: {
+                code: "replay_requires_background",
+                title: "Too many affected journals",
+              },
+            });
+          if (background) expect(req.url()).toMatch(/\/correction-jobs$/);
+          if (background === "disabled")
+            return route.fulfill({
+              status: 503,
+              json: {
+                code: "jobs_unavailable",
+                title: "Correction jobs are not configured.",
+              },
+            });
+          if (
+            background === "stale_revision" ||
+            background === "stale_version"
+          ) {
+            if (keys.length === 2) return route.abort();
+            return route.fulfill({
+              status: 409,
+              json: {
+                code: background,
+                title: "Ledger changed during queueing.",
+              },
+            });
+          }
+          if (keys.length === (background ? 3 : 1)) return route.abort();
+          if (background) return route.fulfill({ status: 202, json: job });
+          return route.fulfill({ json: { revision: 11, journals: ["sale"] } });
+        },
+      );
+      const dialog = page.getByRole("dialog");
+      for (const scenario of ["member", "admin"]) {
+        await page.goto(
+          `/tests/browser/index.html?page=transactions&scenario=${scenario}`,
+        );
+        await page.getByRole("button", { name: group.reference }).click();
+        await expect(dialog.getByText(/collection ·/)).toBeVisible();
+        const edit = dialog.getByRole("button", { name: "Correct amount" });
+        if (scenario === "member") await expect(edit).toHaveCount(0);
+        else await edit.click();
+      }
+      const amount = dialog.getByLabel("Corrected amount", { exact: false });
+      await expect(amount).toHaveValue("7210.00");
+      await amount.fill("7120.50");
+      const review = dialog.getByRole("button", { name: "Review correction" });
+      await expect(review).toBeDisabled();
+      await dialog
+        .getByLabel("Reason", { exact: false })
+        .fill("Invoice correction");
+      await review.click();
+      await expect(
+        dialog.getByText("7210.00 NGN to 7120.50 NGN"),
+      ).toBeVisible();
+      expect(keys).toHaveLength(0);
+      await dialog.getByRole("button", { name: "Confirm correction" }).click();
+      if (background) {
+        if (background === true) {
+          await dialog.getByRole("button", { name: "Retry" }).click();
+        }
+        await expect(dialog.getByText(/balances stay unchanged/)).toBeVisible();
+        expect(keys).toHaveLength(background === true ? 2 : 1);
+        expect(new Set(keys).size).toBe(1);
+        await dialog.getByRole("button", { name: "Queue correction" }).click();
+        if (background === "stale_revision" || background === "stale_version") {
+          await dialog.getByRole("button", { name: "Retry" }).click();
+          await expect(
+            dialog.getByText("Ledger changed during queueing."),
+          ).toBeVisible();
+          expect(keys[1]).toBe(keys[2]);
+          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await expect(dialog).toHaveCount(0);
+          return;
+        }
+        if (background === "disabled") {
+          await expect(
+            dialog.getByText("Correction jobs are not configured."),
+          ).toBeVisible();
+          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await expect(
+            page.getByRole("button", { name: "New transaction" }),
+          ).toBeVisible();
+          return;
+        }
+      }
+      await dialog.getByRole("button", { name: "Retry" }).click();
+      await expect(dialog).toHaveCount(0);
+      if (background) {
+        expect(keys[1]).not.toBe(keys[2]);
+        keys.splice(0, 2);
+        await expect(page.getByText(/128 journals processed/)).toBeVisible();
+        await expect(page.getByText(/Posted Order 32/)).toHaveCount(0);
+        phase = "failed";
+        await page.getByRole("button", { name: "Refresh correction" }).click();
+        await page.getByRole("button", { name: "Resume correction" }).click();
+        await expect(
+          page.getByText(/Enable correction workers before resuming/),
+        ).toBeVisible();
+        await expect(page.getByText(/Resume not confirmed/)).toHaveCount(0);
+        await page.getByRole("button", { name: "Resume correction" }).click();
+        await expect(page.getByText(/Resume not confirmed/)).toBeVisible();
+        await page
+          .getByRole("alert")
+          .filter({ hasText: job.id })
+          .getByRole("button", { name: "Close" })
+          .click();
+        await page.getByText("Find a background correction").click();
+        await page
+          .getByLabel("Correction job ID", { exact: false })
+          .fill(job.id);
+        await page.getByRole("button", { name: "Check status" }).click();
+        await page.getByRole("button", { name: "Resume correction" }).click();
+        await expect(
+          page.getByText(/Correction published at revision 11/),
+        ).toBeVisible();
+        expect(resumeKeys).toHaveLength(3);
+        expect(resumeKeys[1]).toBe(resumeKeys[2]);
+      }
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).toBeTruthy();
+      expect(keys[1]).toBe(keys[0]);
+      await noOverflow(page);
+    });
+  }
   test("daily reports keep the selected publication across pages and restrict publication", async ({
     page,
   }) => {

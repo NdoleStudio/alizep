@@ -16,6 +16,9 @@ const labels = new Map([
   ["journal.appended", "Journal appended"],
   ["journal.inserted", "Historical journal appended"],
   ["journals.corrected", "Journals corrected"],
+  ["correctionJob.requested", "Background correction requested"],
+  ["correctionJob.resumed", "Background correction resumed"],
+  ["correctionJob.completed", "Background correction completed"],
   ["account.created", "Account created"],
   ["account.archived", "Account archived"],
   ["account.restored", "Account restored"],
@@ -93,7 +96,8 @@ export function AuditHistory() {
                   {dates.format(new Date(event.recordedAt))}
                 </Typography>
                 <Typography variant="body2">
-                  {event.action === "reportJob.completed"
+                  {event.action === "reportJob.completed" ||
+                  event.action === "correctionJob.completed"
                     ? "Requested by"
                     : "Actor"}
                   : {event.actorId}

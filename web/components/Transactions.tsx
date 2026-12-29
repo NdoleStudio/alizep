@@ -18,6 +18,7 @@ import {
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useApi } from "@/lib/use-api";
+import { CorrectionProgress } from "@/components/CorrectionProgress";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import {
   TransactionEditor,
@@ -44,6 +45,10 @@ export function Transactions() {
   const [unresolved, setUnresolved] = useState<Proposal | null>(null);
   const [posted, setPosted] = useState<string | null>(null);
   const [action, setAction] = useState<JournalAction | null>(null);
+  const [jobs, setJobs] = useState<string[]>([]);
+  const [resumeKeys] = useState(() => new Map<string, string>());
+  const track = (jobId: string) =>
+    setJobs((items) => [jobId, ...items.filter((item) => item !== jobId)]);
   const history = useInfiniteQuery({
     queryKey: ["transactions", id, filter],
     initialPageParam: undefined as Cursor | undefined,
@@ -104,6 +109,47 @@ export function Transactions() {
           Posted {posted}.
         </Alert>
       )}
+      <Box component="details">
+        <Typography component="summary" sx={{ cursor: "pointer" }}>
+          Find a background correction
+        </Typography>
+        <Stack
+          component="form"
+          direction="row"
+          sx={{ gap: 1, mt: 2, flexWrap: "wrap" }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            track(
+              String(
+                new FormData(event.currentTarget).get("job"),
+              ).toLowerCase(),
+            );
+          }}
+        >
+          <TextField
+            required
+            name="job"
+            size="small"
+            label="Correction job ID"
+            slotProps={{
+              htmlInput: {
+                pattern: "[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",
+              },
+            }}
+          />
+          <Button type="submit">Check status</Button>
+        </Stack>
+      </Box>
+      {jobs.map((job) => (
+        <CorrectionProgress
+          key={job}
+          jobId={job}
+          resumeKeys={resumeKeys}
+          dismiss={() =>
+            setJobs((items) => items.filter((item) => item !== job))
+          }
+        />
+      ))}
       {history.isPending && (
         <Typography role="status">Loading transactions…</Typography>
       )}
@@ -154,6 +200,11 @@ export function Transactions() {
       {action && admin && (
         <JournalActionDialog
           action={action}
+          onQueued={(job) => {
+            setPosted(null);
+            setAction(null);
+            track(job.id);
+          }}
           close={() => setAction(null)}
           onSuccess={(revision) => {
             setAction(null);
