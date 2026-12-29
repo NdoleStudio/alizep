@@ -93,6 +93,12 @@ namespace Api.Migrations
 
                 CREATE FUNCTION alizep_guard_batch() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
+                    IF TG_OP = 'DELETE' THEN
+                        IF OLD."PublishedRevision" IS NOT NULL THEN
+                            RAISE EXCEPTION 'Published valuation batches cannot be deleted';
+                        END IF;
+                        RETURN OLD;
+                    END IF;
                     IF TG_OP = 'INSERT' THEN
                         IF NEW."PublishedRevision" IS NOT NULL THEN
                             RAISE EXCEPTION 'A valuation batch must start private';
@@ -110,8 +116,21 @@ namespace Api.Migrations
                     RETURN NEW;
                 END;
                 $$;
-                CREATE TRIGGER "GuardValuationBatch" BEFORE INSERT OR UPDATE ON "ValuationBatches"
+                CREATE TRIGGER "GuardValuationBatch" BEFORE INSERT OR UPDATE OR DELETE ON "ValuationBatches"
                     FOR EACH ROW EXECUTE FUNCTION alizep_guard_batch();
+
+                CREATE FUNCTION alizep_guard_replay_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF (OLD."Operation" = 'journals.replayed' OR NEW."Operation" = 'journals.replayed')
+                        AND (OLD."Operation", OLD."OrganisationId", OLD."Number") IS DISTINCT FROM
+                            (NEW."Operation", NEW."OrganisationId", NEW."Number") THEN
+                        RAISE EXCEPTION 'Replay revision identity is immutable';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$;
+                CREATE TRIGGER "GuardReplayRevision" BEFORE UPDATE OF "Operation", "OrganisationId", "Number"
+                    ON "LedgerRevisions" FOR EACH ROW EXECUTE FUNCTION alizep_guard_replay_revision();
 
                 CREATE FUNCTION alizep_require_replay_batch() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
@@ -122,7 +141,7 @@ namespace Api.Migrations
                     RETURN NULL;
                 END;
                 $$;
-                CREATE CONSTRAINT TRIGGER "RequireReplayBatch" AFTER INSERT ON "LedgerRevisions"
+                CREATE CONSTRAINT TRIGGER "RequireReplayBatch" AFTER INSERT OR UPDATE ON "LedgerRevisions"
                     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW."Operation" = 'journals.replayed')
                     EXECUTE FUNCTION alizep_require_replay_batch();
 
@@ -201,6 +220,8 @@ namespace Api.Migrations
                 DROP FUNCTION alizep_guard_staged_entries();
                 DROP TRIGGER "RequireReplayBatch" ON "LedgerRevisions";
                 DROP FUNCTION alizep_require_replay_batch();
+                DROP TRIGGER "GuardReplayRevision" ON "LedgerRevisions";
+                DROP FUNCTION alizep_guard_replay_revision();
                 DROP TRIGGER "GuardStagedValuation" ON "JournalValuations";
                 DROP FUNCTION alizep_guard_staged_valuation();
                 DROP TRIGGER "GuardValuationBatch" ON "ValuationBatches";

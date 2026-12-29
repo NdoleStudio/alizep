@@ -22,6 +22,34 @@ public sealed class DailyMovementTests(PostgresFixture database)
     private const string NextInstant = "2026-10-02T04:00:00Z";
 
     [Fact]
+    public async Task Published_empty_batches_and_replay_revision_identity_are_immutable()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await WorkspaceAsync(admin);
+        await CreateAccountAsync(admin, $"/v1/organisations/{org}", "CASH", "wallet", "asset", "XAF");
+        await using var db = database.CreateContext();
+        var source = await db.LedgerRevisions.Where(x => x.OrganisationId == org).MaxAsync(x => x.Number, Ct);
+        var batch = new ValuationBatch { OrganisationId = org, SourceRevision = source };
+        db.ValuationBatches.Add(batch);
+        await db.SaveChangesAsync(Ct);
+        db.LedgerRevisions.Add(new LedgerRevision
+        {
+            OrganisationId = org, Number = source + 1, ActorId = "test", Operation = "journals.replayed",
+            RecordedAt = app.Clock.GetUtcNow(), ChangedIds = []
+        });
+        batch.PublishedRevision = source + 1;
+        await db.SaveChangesAsync(Ct);
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.ValuationBatches
+            .Where(x => x.OrganisationId == org && x.Id == batch.Id).ExecuteDeleteAsync(Ct));
+        foreach (var (number, operation) in new[] { (source, "journals.replayed"), (source + 1, "other") })
+            await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.LedgerRevisions
+                .Where(x => x.OrganisationId == org && x.Number == number)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Operation, operation), Ct));
+        Assert.True(await db.ValuationBatches.AnyAsync(x => x.OrganisationId == org && x.PublishedRevision == source + 1, Ct));
+    }
+
+    [Fact]
     public async Task Monthly_totals_require_all_days_at_one_revision_and_keep_the_last_complete_month()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
