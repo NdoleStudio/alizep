@@ -31,8 +31,9 @@ export function OrganizationSwitcher() {
     </button>
   );
 }
-export const UserButton = () => (
-  <button
+export const UserButton = () => <button>User account</button>;
+export const SignOutButton = ({ children }: { children: ReactNode }) => (
+  <div
     onClick={() => {
       auth = {
         ...auth,
@@ -44,8 +45,8 @@ export const UserButton = () => (
       listeners.forEach((listener) => listener());
     }}
   >
-    Sign out (mock)
-  </button>
+    {children}
+  </div>
 );
 export const ClerkFailed = () => null;
 export const CreateOrganization = () => (
