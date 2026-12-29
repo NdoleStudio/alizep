@@ -32,7 +32,18 @@ internal static class JournalModel
         });
         model.Entity<JournalVersion>(e =>
         {
-            e.ToTable("JournalVersions");
+            e.ToTable("JournalVersions", t => t.HasCheckConstraint("CK_JournalVersions_Refund", """
+                ("RefundOf" IS NULL AND "RefundAmount" IS NULL AND "FeeIndex" IS NULL
+                    AND "Kind" NOT IN ('customerRefund', 'providerRefund', 'feeRecovery'))
+                OR ("RefundOf" IS NOT NULL AND "RefundOf" <> "JournalId" AND "RefundAmount" IS NOT NULL
+                    AND "RefundAmount" > 0 AND "RefundAmount" <> 'NaN'::numeric
+                    AND (("Kind" IN ('customerRefund', 'providerRefund') AND "FeeIndex" IS NULL)
+                        OR ("Kind" = 'feeRecovery' AND "FeeIndex" IS NOT NULL AND "FeeIndex" BETWEEN 0 AND 15)))
+                """.ReplaceLineEndings("\n")));
+            e.HasOne<LedgerJournal>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.RefundOf })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.OrganisationId, x.RefundOf, x.FeeIndex });
+            e.Property(x => x.RefundAmount).HasPrecision(22, 2);
             e.HasKey(x => new { x.OrganisationId, x.Id });
             e.HasOne<LedgerJournal>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.JournalId })
                 .OnDelete(DeleteBehavior.Restrict);
