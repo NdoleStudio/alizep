@@ -680,6 +680,9 @@ namespace Api.Migrations
                     b.Property<int>("Chunk")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("CleanupPending")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -717,6 +720,9 @@ namespace Api.Migrations
 
                     b.HasIndex("DueAt", "Id")
                         .HasFilter("\"State\" IN ('queued','running')");
+
+                    b.HasIndex("Id", "OrganisationId")
+                        .HasFilter("\"CleanupPending\"");
 
                     b.HasIndex("OrganisationId", "PublicationId");
 

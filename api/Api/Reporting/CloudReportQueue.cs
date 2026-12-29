@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Google.Cloud.Tasks.V2;
 using Google.Protobuf;
@@ -26,18 +27,19 @@ internal sealed class CloudReportQueue(ReportQueueOptions options, Func<CloudTas
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var body = JsonSerializer.SerializeToUtf8Bytes(task, JsonSerializerOptions.Web);
         var request = new CreateTaskRequest
         {
             Parent = options.Queue,
             Task = new Google.Cloud.Tasks.V2.Task
             {
-                Name = $"{options.Queue}/tasks/{task.JobId:N}-{task.Chunk}-{task.Dispatch}",
+                Name = $"{options.Queue}/tasks/{Convert.ToHexStringLower(SHA256.HashData(body))}",
                 HttpRequest = new HttpRequest
                 {
                     Url = options.Origin + "/internal/reports/process",
                     HttpMethod = Google.Cloud.Tasks.V2.HttpMethod.Post,
                     Headers = { ["Content-Type"] = "application/json" },
-                    Body = ByteString.CopyFrom(JsonSerializer.SerializeToUtf8Bytes(task, JsonSerializerOptions.Web)),
+                    Body = ByteString.CopyFrom(body),
                     OidcToken = new OidcToken { ServiceAccountEmail = options.TaskIdentity, Audience = options.Origin }
                 },
                 DispatchDeadline = Google.Protobuf.WellKnownTypes.Duration.FromTimeSpan(TimeSpan.FromMinutes(2))

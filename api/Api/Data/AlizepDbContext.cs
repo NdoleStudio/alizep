@@ -58,6 +58,7 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
             entity.HasOne<DailyMovementReport>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.PublicationId })
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.DueAt, x.Id }).HasFilter("\"State\" IN ('queued','running')");
+            entity.HasIndex(x => new { x.Id, x.OrganisationId }).HasFilter("\"CleanupPending\"");
             entity.HasIndex(x => new { x.OrganisationId, x.Date, x.SourceRevision }).IsUnique();
             entity.Property(x => x.Actor).HasMaxLength(256);
             entity.Property(x => x.State).HasMaxLength(16);

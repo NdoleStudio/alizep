@@ -156,7 +156,28 @@ public sealed class ReportJobTests(PostgresFixture database)
         await using var db = database.CreateContext();
         Assert.False(await db.ReportSubtotals.AnyAsync(x => x.JobId == jobId, Ct));
         // The original message was only delayed, not lost. It can still claim the pending chunk.
-        await Run(initial);
+        await using (var first = host.Services.CreateAsyncScope())
+        await using (var second = host.Services.CreateAsyncScope())
+        {
+            var a = first.ServiceProvider.GetRequiredService<IReportJobRepository>();
+            var b = second.ServiceProvider.GetRequiredService<IReportJobRepository>();
+            var stalled = await a.ClaimAsync(initial, app.Clock.GetUtcNow(), Ct);
+            Assert.NotNull(stalled);
+            var batch = await a.ComputeAsync(stalled, TimeZoneInfo.Utc, Ct);
+            app.Clock.Advance(TimeSpan.FromMinutes(4));
+            await Run(null);
+            var current = await b.ClaimAsync(replacement, app.Clock.GetUtcNow(), Ct);
+            Assert.NotNull(current);
+            Assert.NotEqual(stalled.Dispatch, current.Dispatch);
+            Assert.False(await a.ApplyAsync(initial with { Dispatch = stalled.Dispatch }, batch, app.Clock.GetUtcNow(), Ct));
+            var unchanged = await a.FindAsync(org, jobId, Ct);
+            Assert.NotNull(unchanged);
+            Assert.Equal(0, unchanged.Chunk);
+            Assert.Null(unchanged.PublicationId);
+            Assert.False(await db.ReportSubtotals.AnyAsync(x => x.JobId == jobId, Ct));
+            Assert.True(await b.ApplyAsync(replacement with { Dispatch = current.Dispatch }, batch, app.Clock.GetUtcNow(), Ct));
+            await second.ServiceProvider.GetRequiredService<ReportJobRunner>().DispatchAsync(org, jobId, Ct);
+        }
         Assert.Equal(2, await db.ReportSubtotals.CountAsync(x => x.JobId == jobId, Ct));
         await Task.WhenAll(Run(replacement), Run(replacement));
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(day, Ct)).StatusCode);
@@ -170,6 +191,62 @@ public sealed class ReportJobTests(PostgresFixture database)
             .Single(x => x.GetProperty("accountId").GetGuid() == expense.categoryId).GetProperty("bookDebit").GetString());
         Assert.Equal(2, await db.ReportSubtotals.CountAsync(x => x.JobId == jobId, Ct));
         Assert.False(await db.DailyMovementRows.AnyAsync(x => x.OrganisationId == org, Ct));
+    }
+
+    [Fact]
+    public async Task Recovery_prunes_only_superseded_rows_in_bounded_batches()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var queue = new TestQueue { Available = true };
+        await using var host = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IReportQueue>(queue)));
+        using var admin = host.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken($"org_{Guid.NewGuid():N}"));
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}/reports";
+        await using var db = database.CreateContext();
+        var accounts = Enumerable.Range(1, 513).Select(i => new Api.Ledger.LedgerAccount
+        {
+            OrganisationId = org, Code = $"C{i}", Name = $"Cost {i}", Kind = "category", Classification = "expense", Currency = "XAF"
+        }).ToArray();
+        db.LedgerAccounts.AddRange(accounts);
+        await db.SaveChangesAsync(Ct);
+        var totals = accounts.Select(x => new DailyMovementTotal(x.Id, "XAF", 1, 1, 1, 1)).ToArray();
+        async Task<ReportDelivery> Apply(string date, ReportBatch batch)
+        {
+            using var start = await Start(admin, root + "/jobs", Guid.NewGuid(), date);
+            start.EnsureSuccessStatusCode();
+            var delivery = queue.Deliveries.Last();
+            await using var scope = host.Services.CreateAsyncScope();
+            var jobs = scope.ServiceProvider.GetRequiredService<IReportJobRepository>();
+            var claim = await jobs.ClaimAsync(delivery, app.Clock.GetUtcNow(), Ct);
+            Assert.NotNull(claim);
+            await jobs.ApplyAsync(delivery with { Dispatch = claim.Dispatch }, batch, app.Clock.GetUtcNow(), Ct);
+            return delivery;
+        }
+        var keep = await Apply("2026-09-30", new ReportBatch([totals[0]], null, null));
+        var discard = await Apply("2026-10-01", new ReportBatch(totals, app.Clock.GetUtcNow(), Guid.NewGuid()));
+        using var winner = await Start(admin, root + "/daily-movements", Guid.NewGuid());
+        winner.EnsureSuccessStatusCode();
+        var publication = (await winner.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid();
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var runner = scope.ServiceProvider.GetRequiredService<ReportJobRunner>();
+            await runner.DispatchAsync(org, discard.JobId, Ct);
+            await runner.ProcessAsync(queue.Deliveries.Last(), Ct);
+        }
+        Assert.Equal(513, await db.ReportSubtotals.CountAsync(x => x.JobId == discard.JobId, Ct));
+        foreach (var remaining in new[] { 1, 0 })
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
+            Assert.Equal(remaining, await db.ReportSubtotals.CountAsync(x => x.JobId == discard.JobId, Ct));
+            var job = await db.ReportJobs.AsNoTracking().SingleAsync(x => x.Id == discard.JobId, Ct);
+            Assert.Equal(remaining > 0, job.CleanupPending);
+            Assert.Equal(publication, job.PublicationId);
+            Assert.True(await db.DailyMovementReports.AnyAsync(x => x.Id == publication, Ct));
+            Assert.True(await db.ReportSubtotals.AnyAsync(x => x.JobId == keep.JobId, Ct));
+        }
     }
 
     [Fact]
@@ -261,11 +338,11 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.Equal(1, await db.ReportJobs.CountAsync(x => x.OrganisationId == org, Ct));
     }
 
-    private static async Task<HttpResponseMessage> Start(HttpClient admin, string path, Guid key)
+    private static async Task<HttpResponseMessage> Start(HttpClient admin, string path, Guid key, string date = "2026-10-01")
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path)
         {
-            Content = JsonContent.Create(new { date = "2026-10-01" })
+            Content = JsonContent.Create(new { date })
         };
         request.Headers.Add("Idempotency-Key", key.ToString());
         return await admin.SendAsync(request, Ct);

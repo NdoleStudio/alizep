@@ -22,15 +22,23 @@ internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerSto
             .Select(x => new ReportDelivery(x.OrganisationId, x.Id, x.Chunk, x.Dispatch)).ToArrayAsync(ct);
 
     // Only discard private rows if synchronous publication won the race for this date and revision.
-    public async Task PruneSupersededAsync(CancellationToken ct) =>
-        await db.Database.ExecuteSqlRawAsync("""
-            DELETE FROM "ReportSubtotals" WHERE ctid IN (
-                SELECT s.ctid FROM "ReportSubtotals" s
-                JOIN "ReportJobs" j ON j."OrganisationId" = s."OrganisationId" AND j."Id" = s."JobId"
-                WHERE j."State" = 'completed' AND j."PublicationId" <> j."Id"
-                LIMIT 512 FOR UPDATE OF s SKIP LOCKED
-            )
-            """, ct);
+    public async Task PruneSupersededAsync(CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var pending = await db.ReportJobs.FromSqlRaw("""
+            SELECT * FROM "ReportJobs" WHERE "CleanupPending" AND "State" = 'completed' AND "PublicationId" <> "Id"
+            ORDER BY "Id", "OrganisationId" LIMIT 1 FOR UPDATE SKIP LOCKED
+            """).AsNoTracking().ToArrayAsync(ct);
+        if (pending is not [var job]) return;
+        var rows = db.ReportSubtotals.Where(x => x.OrganisationId == job.OrganisationId && x.JobId == job.Id);
+        var ids = await rows.OrderBy(x => x.AccountId).Select(x => x.AccountId).Take(513).ToArrayAsync(ct);
+        var batch = ids.Take(512).ToArray();
+        await rows.Where(x => batch.Contains(x.AccountId)).ExecuteDeleteAsync(ct);
+        if (ids.Length <= 512)
+            await db.ReportJobs.Where(x => x.OrganisationId == job.OrganisationId && x.Id == job.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.CleanupPending, false), ct);
+        await tx.CommitAsync(ct);
+    }
 
     public async Task<ReportDelivery?> ReserveAsync(Guid org, Guid id, DateTimeOffset now, CancellationToken ct)
     {
@@ -101,6 +109,7 @@ internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerSto
         if (existing?.SourceRevision == job.SourceRevision)
         {
             job.PublicationId = existing.Id;
+            job.CleanupPending = existing.Id != job.Id;
             job.State = "completed";
         }
         else

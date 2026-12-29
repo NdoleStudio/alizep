@@ -16,6 +16,7 @@ public sealed class ReportJob
     public DateTimeOffset? LastInstant { get; set; }
     public Guid? LastJournal { get; set; }
     public Guid? PublicationId { get; set; }
+    public bool CleanupPending { get; set; }
     public string? Failure { get; set; }
 }
 
