@@ -260,6 +260,12 @@ public sealed class JournalPostingTests(PostgresFixture database)
         Assert.Equal(receipt.GetRawText(), (await Read(await Post(admin, root + "/groups", proposal, key),
             HttpStatusCode.Created)).GetRawText());
         await AuthenticationTests.AssertProblem(await Post(admin, root + "/groups", proposal), HttpStatusCode.Conflict, "external_id_exists");
+        var duplicateProvider = System.Text.Json.Nodes.JsonNode.Parse(fixture)!;
+        duplicateProvider["externalId"] = "another-group";
+        duplicateProvider["journals"]![0]!["externalId"] = "another-collection";
+        var conflict = await Read(await Post(admin, root + "/groups", duplicateProvider), HttpStatusCode.Conflict);
+        Assert.Equal("external_id_exists", conflict.GetProperty("code").GetString());
+        Assert.Contains("journals[1].externalId", conflict.GetProperty("detail").GetString());
         var provider = await Read(await admin.GetAsync(root + "/journals/" + receipt.GetProperty("journals")[1], Ct));
         Assert.Equal("line-5", provider.GetProperty("entries")[0].GetProperty("statementReference").GetString());
         Assert.Equal("line-7", provider.GetProperty("entries")[2].GetProperty("statementReference").GetString());
