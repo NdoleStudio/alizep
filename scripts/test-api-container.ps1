@@ -6,7 +6,7 @@ docker build --quiet --tag $image $api
 if ($LASTEXITCODE) { throw 'Could not build the API image.' }
 $container = $null
 try {
-    $container = docker run --rm -d -p 127.0.0.1::8080 `
+    $container = docker run -d -p 127.0.0.1::8080 `
         -e ASPNETCORE_ENVIRONMENT=Production `
         -e Clerk__Issuer=https://clerk.alizep.test `
         -e Clerk__AuthorizedParties__0=https://app.alizep.test `
@@ -37,6 +37,10 @@ try {
     $schema = Invoke-WebRequest "$origin/openapi/v1.json" -TimeoutSec 5 -SkipHttpErrorCheck
     if ($schema.StatusCode -ne 404) { throw 'The production image exposed the development schema.' }
 } finally {
-    if ($container) { docker stop $container | Out-Null }
+    if ($container) {
+        docker container rm --force $container | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not remove the API check container.' }
+    }
     docker image rm $image | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not remove the API check image tag.' }
 }
