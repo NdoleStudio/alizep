@@ -73,6 +73,17 @@ part of it. Review and submit a new command against the updated ledger, then
 verify its published revision, balances, statements, audit trail and prior
 revision. An accepted receipt alone is not evidence of publication.
 
+Apply migrations through `RatePreviewIdentity` before running this worker.
+Every serving and rollback revision must distinguish rate previews from
+corrections, preserve staged historical insertions and resolve published
+quotes through `RatePointId` or `ProposedRateId`. Do not mix older workers
+with these jobs. In the isolated rehearsal, check that an unconfirmed preview
+leaves balances and rates unchanged, another Admin cannot inspect or confirm
+it, and a retry with the original confirmation key publishes only once.
+Verify historical rate references after publication. The schema refuses to
+drop preview identities even for failed or completed previews; never delete
+job history to force a downgrade. Use a compatible application rollback.
+
 ## Manual Pages release
 
 The `pages.yml` workflow has no push or PR trigger. Leave the repository

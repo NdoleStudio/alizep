@@ -21,6 +21,16 @@ namespace Api.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql("""
+                LOCK TABLE "CorrectionJobs" IN ACCESS EXCLUSIVE MODE;
+                DO $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM "CorrectionJobs" WHERE "RatePreview") THEN
+                        RAISE EXCEPTION 'Cannot discard rate preview identities';
+                    END IF;
+                END;
+                $$;
+                """);
             migrationBuilder.DropColumn(
                 name: "RatePreview",
                 table: "CorrectionJobs");

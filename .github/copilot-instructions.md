@@ -18,10 +18,11 @@ supports opening balances, collections, expenses, transfers, exchanges,
 funding and liability repayments. Phase 3A publishes daily
 movement snapshots. Statements, wallet valuations and bounded journal correction
 replay are implemented. Daily reporting has opt-in Cloud Tasks delivery and
-recovery. Correction jobs for replacements and voids require the additional
-`ReportJobs__CorrectionsEnabled` setting. Read valuation history through
-`PublishedValuations`, never the private staging rows. Historical insertions
-and rate changes still have bounded replay. Offline migration evidence tools
+recovery. Queued corrections, historical insertions and rate previews require
+the additional `ReportJobs__CorrectionsEnabled` setting. Read valuation history
+through `PublishedValuations`, never the private staging rows. Resolve published
+entry quotes with `RatePointId ?? ProposedRateId`. Only the initiating Admin
+can confirm a queued rate preview. Offline migration evidence tools
 and the gated Pages workflow do not constitute live migration or deployment.
 
 ## Rewrite conventions
