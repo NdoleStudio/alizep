@@ -17,6 +17,7 @@ import {
 import {
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
@@ -90,6 +91,7 @@ export function AccountChart() {
         {admin && (
           <Button
             variant="contained"
+            disabled={save.isPending}
             onClick={() => {
               save.reset();
               setEditing(true);
@@ -190,7 +192,6 @@ export function AccountChart() {
       )}
       {editing && admin && (
         <AccountForm
-          accounts={accounts}
           currency={baseCurrency}
           pending={save.isPending}
           error={save.error}
@@ -206,14 +207,12 @@ export function AccountChart() {
 }
 
 function AccountForm({
-  accounts,
   currency,
   pending,
   error,
   onClose,
   onSave,
 }: {
-  accounts: AccountResponse[];
   currency: string;
   pending: boolean;
   error: unknown;
@@ -222,10 +221,33 @@ function AccountForm({
 }) {
   const [kind, setKind] = useState("wallet");
   const [classification, setClassification] = useState("asset");
-  const parents = accounts.filter(
-    (x) =>
-      !x.archived && x.kind === "group" && x.classification === classification,
-  );
+  const { id } = useWorkspace();
+  const api = useApi();
+  const groups = useQuery({
+    queryKey: ["accounts", id, "parents"],
+    queryFn: async ({ signal }) => {
+      const eligible: AccountResponse[] = [];
+      let cursor: Cursor | undefined;
+      do {
+        const page = await api.accounts.listAccounts(
+          id,
+          { ...cursor, limit: 100 },
+          { signal },
+        );
+        eligible.push(
+          ...page.data.items.filter((x) => !x.archived && x.kind === "group"),
+        );
+        cursor = page.data.next
+          ? { after: page.data.next, revision: page.data.revision }
+          : undefined;
+      } while (cursor);
+      return eligible;
+    },
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const parents =
+    groups.data?.filter((x) => x.classification === classification) ?? [];
   const roles =
     classification === "income"
       ? ["sales"]
@@ -234,7 +256,7 @@ function AccountForm({
         : [];
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || !groups.isSuccess) return;
     const data = new FormData(event.currentTarget);
     const field = (name: string) => String(data.get(name) ?? "").trim();
     onSave({
@@ -288,6 +310,7 @@ function AccountForm({
             </TextField>
             {kind === "wallet" ? (
               <TextField
+                key="currency"
                 select
                 name="currency"
                 label="Currency"
@@ -302,6 +325,7 @@ function AccountForm({
               </TextField>
             ) : (
               <TextField
+                key="classification"
                 select
                 label="Classification"
                 value={classification}
@@ -334,6 +358,19 @@ function AccountForm({
                 ))}
               </TextField>
             )}
+            {groups.isPending && (
+              <Typography role="status">Loading parent groups…</Typography>
+            )}
+            {groups.isError && (
+              <Alert
+                severity="error"
+                action={
+                  <Button onClick={() => void groups.refetch()}>Retry</Button>
+                }
+              >
+                {message(groups.error)}
+              </Alert>
+            )}
             {parents.length > 0 && (
               <TextField
                 key={`parent-${classification}`}
@@ -358,7 +395,11 @@ function AccountForm({
           <Button disabled={pending} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="contained" disabled={pending} type="submit">
+          <Button
+            variant="contained"
+            disabled={pending || !groups.isSuccess}
+            type="submit"
+          >
             Create account
           </Button>
         </DialogActions>
