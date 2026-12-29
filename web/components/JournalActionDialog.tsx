@@ -90,13 +90,37 @@ export function JournalActionDialog({
   const save = useMutation({
     mutationFn: async ({ key, body, replay, background }: Command) => {
       const params = { headers: { "Idempotency-Key": key } };
+      if (background && !("changes" in body)) {
+        const { data } = await api.journals.queueHistoricalAppend(
+          id,
+          journal.groupId,
+          body,
+          params,
+        );
+        if (
+          typeof data?.id !== "string" ||
+          !data.id.trim() ||
+          data.sourceRevision == null ||
+          data.groupId !== journal.groupId ||
+          !Array.isArray(data.journals) ||
+          data.journals.length !== 1 ||
+          typeof data.journals[0] !== "string" ||
+          !data.journals[0].trim()
+        )
+          throw new Error("Incomplete append receipt");
+        return data;
+      }
       if (background && "changes" in body) {
         const { data } = await api.journals.startCorrectionJob(
           id,
           body,
           params,
         );
-        if (!data?.id || data.sourceRevision == null)
+        if (
+          typeof data?.id !== "string" ||
+          !data.id.trim() ||
+          data.sourceRevision == null
+        )
           throw new Error("Incomplete correction receipt");
         return data;
       }
@@ -131,10 +155,10 @@ export function JournalActionDialog({
         ((command.background &&
           error.status === 503 &&
           error.code === "jobs_unavailable") ||
-          ("changes" in command.body &&
-            error.status === 409 &&
+          (error.status === 409 &&
             (error.code === "stale_revision" ||
               error.code === "stale_version" ||
+              (!command.replay && error.code === "replay_required") ||
               (!command.background &&
                 error.code === "replay_requires_background"))))
       ) {
@@ -181,7 +205,7 @@ export function JournalActionDialog({
   const voiding = kind === "void";
   const needsBackground =
     review &&
-    "changes" in review.body &&
+    ("changes" in review.body || review.replay) &&
     !review.background &&
     !uncertain &&
     save.error instanceof ApiError &&
@@ -532,8 +556,8 @@ export function JournalActionDialog({
           )}
           {(needsBackground || review?.background) && (
             <Alert severity="info">
-              This correction needs background processing. Published balances
-              stay unchanged until the entire correction succeeds.
+              This request needs background processing. Published balances stay
+              unchanged until the entire replay succeeds.
             </Alert>
           )}
           {save.isError && !needsReplay && !needsBackground && (
@@ -583,7 +607,9 @@ export function JournalActionDialog({
             {uncertain
               ? "Retry"
               : needsBackground || review.background
-                ? "Queue correction"
+                ? "changes" in review.body
+                  ? "Queue correction"
+                  : `Queue ${label}`
                 : needsReplay || review.replay
                   ? "Post and recalculate"
                   : `Confirm ${label}`}

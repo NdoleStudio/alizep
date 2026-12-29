@@ -219,6 +219,18 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     const group = { id: "order", reference: "Purchase", journals: ["expense"] };
     const posted: unknown[] = [];
     const attempts: string[] = [];
+    await page.route(
+      "https://api.alizep.test/**/correction-jobs/refund-job",
+      (route) =>
+        route.fulfill({
+          json: {
+            id: "refund-job",
+            state: "queued",
+            evaluated: 0,
+            sourceRevision: 3,
+          },
+        }),
+    );
     await page.route("https://api.alizep.test/**/groups**", (route) => {
       const req = route.request();
       if (req.method() === "GET")
@@ -239,8 +251,34 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
             json: { title: "Replay required", code: "replay_required" },
           });
         }
+        if (req.url().endsWith("/correction-jobs/groups/order/journals")) {
+          if (attempts.length === 4)
+            return route.fulfill({
+              status: 202,
+              json: {
+                id: "  ",
+                sourceRevision: 3,
+                groupId: "order",
+                journals: ["refund"],
+              },
+            });
+          posted.push(body);
+          return route.fulfill({
+            status: 202,
+            json: {
+              id: "refund-job",
+              sourceRevision: 3,
+              groupId: "order",
+              journals: ["refund"],
+            },
+          });
+        }
         expect(replay).toBe("true");
         if (attempts.length === 2) return route.abort();
+        return route.fulfill({
+          status: 409,
+          json: { code: "replay_requires_background", title: "Too large" },
+        });
       }
       posted.push(body);
       return route.fulfill({
@@ -329,6 +367,13 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         expect(attempts[0]).not.toBe(attempts[1]);
         expect(attempts[1]).toBeTruthy();
         expect(attempts[1]).toBe(attempts[2]);
+        await dialog.getByRole("button", { name: "Queue refund" }).click();
+        await dialog
+          .getByRole("button", { name: "Retry", exact: true })
+          .click();
+        await expect(page.getByText(/Correction job refund-job/)).toBeVisible();
+        expect(attempts[3]).not.toBe(attempts[2]);
+        expect(attempts[4]).toBe(attempts[3]);
       }
       await expect(dialog).toHaveCount(0);
     }
@@ -1450,7 +1495,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(dialog.getByText("After: 656 XAF")).toBeVisible();
     await expect(dialog.getByText(/500001Z/)).toBeVisible();
   });
-  for (const mode of ["forward", "backdated"]) {
+  for (const mode of ["forward", "backdated", "queued"]) {
     test(`transactions preserve the exact amount and retry an uncertain post with the same key (${mode})`, async ({
       page,
     }) => {
@@ -1503,7 +1548,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
           ],
         });
         const replay = new URL(r.url()).searchParams.get("replay");
-        if (mode === "backdated" && !rejectedKey) {
+        if (mode !== "forward" && !rejectedKey) {
           expect(replay).toBeNull();
           rejectedKey = r.headers()["idempotency-key"];
           return route.fulfill({
@@ -1514,6 +1559,16 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
             },
           });
         }
+        if (mode === "queued" && replay === "true") {
+          expect(r.headers()["idempotency-key"]).not.toBe(rejectedKey);
+          rejectedKey = r.headers()["idempotency-key"];
+          return route.fulfill({
+            status: 409,
+            json: { code: "replay_requires_background", title: "Too large" },
+          });
+        }
+        if (mode === "queued")
+          expect(r.url()).toMatch(/\/correction-jobs\/groups$/);
         expect(replay).toBe(mode === "backdated" ? "true" : null);
         keys.push(r.headers()["idempotency-key"]);
         if (keys.length === 1) return route.abort();
@@ -1522,11 +1577,31 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
             status: 401,
             json: { title: "Sign in again" },
           });
+        if (keys.length === 3 && mode === "queued")
+          return route.fulfill({
+            status: 202,
+            json: {
+              id: {},
+              groupId: "group",
+              journals: ["entry"],
+              sourceRevision: 2,
+            },
+          });
         if (keys.length === 3)
           return route.fulfill({
             status: 201,
             contentType: "application/json",
             body: "{",
+          });
+        if (mode === "queued")
+          return route.fulfill({
+            status: 202,
+            json: {
+              id: "group-job",
+              groupId: "group",
+              journals: ["entry"],
+              sourceRevision: 2,
+            },
           });
         return route.fulfill({
           status: 201,
@@ -1559,7 +1634,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         dialog.getByText("7210.01 XAF", { exact: true }),
       ).toBeVisible();
       await dialog.getByRole("button", { name: "Post transaction" }).click();
-      if (mode === "backdated") {
+      if (mode !== "forward") {
         await expect(
           dialog.getByText(/predates existing activity/),
         ).toBeVisible();
@@ -1567,6 +1642,23 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         await dialog
           .getByRole("button", { name: "Post and recalculate" })
           .click();
+        if (mode === "queued") {
+          await page.route(
+            "https://api.alizep.test/**/correction-jobs/group-job",
+            (route) =>
+              route.fulfill({
+                json: {
+                  id: "group-job",
+                  state: "running",
+                  evaluated: 128,
+                  sourceRevision: 2,
+                },
+              }),
+          );
+          await dialog
+            .getByRole("button", { name: "Queue transaction" })
+            .click();
+        }
       }
       await expect(
         dialog.getByText(/Posting could not be confirmed/),
@@ -1599,7 +1691,11 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       expect(keys[0]).toBe(keys[1]);
       expect(keys[0]).toBe(keys[2]);
       expect(keys[0]).toBe(keys[3]);
-      if (mode === "backdated") expect(keys[0]).not.toBe(rejectedKey);
+      if (mode !== "forward") expect(keys[0]).not.toBe(rejectedKey);
+      if (mode === "queued") {
+        await expect(page.getByText(/128 journals processed/)).toBeVisible();
+        await expect(page.getByText(/Posted Example/)).toHaveCount(0);
+      }
       await noOverflow(page);
     });
   }
