@@ -16,6 +16,12 @@ public sealed class LedgerAccount
     public decimal? Book { get; private set; }
     public DateTimeOffset? LastEffectiveAt { get; private set; }
 
+    public void RestorePosition(WalletPosition position, DateTimeOffset? effectiveAt)
+    {
+        SetPosition(position);
+        LastEffectiveAt = effectiveAt;
+    }
+
     public void SetPosition(WalletPosition position, DateTimeOffset? effectiveAt = null)
     {
         if (Kind != "wallet")

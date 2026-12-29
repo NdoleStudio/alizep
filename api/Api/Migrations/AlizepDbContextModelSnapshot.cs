@@ -308,6 +308,10 @@ namespace Api.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<string>("Reason")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
                     b.Property<decimal?>("RefundAmount")
                         .HasPrecision(22, 2)
                         .HasColumnType("numeric(22,2)");
@@ -318,14 +322,22 @@ namespace Api.Migrations
                     b.Property<long>("Revision")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid?>("SupersedesId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("OrganisationId", "Id");
 
                     b.HasIndex("OrganisationId", "Revision");
+
+                    b.HasIndex("OrganisationId", "SupersedesId")
+                        .IsUnique();
 
                     b.HasIndex("OrganisationId", "EffectiveAt", "JournalId");
 
                     b.HasIndex("OrganisationId", "JournalId", "Revision")
                         .IsUnique();
+
+                    b.HasIndex("OrganisationId", "JournalId", "SupersedesId");
 
                     b.HasIndex("OrganisationId", "RefundOf", "FeeIndex");
 
@@ -729,6 +741,12 @@ namespace Api.Migrations
                         .HasForeignKey("OrganisationId", "Revision")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Api.Ledger.JournalVersion", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "JournalId", "SupersedesId")
+                        .HasPrincipalKey("OrganisationId", "JournalId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Api.Ledger.LedgerAccount", b =>

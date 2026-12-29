@@ -31,6 +31,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ClerkDirectoryCache>();
 builder.Services.AddScoped<OrganisationAccess>();
 builder.Services.AddScoped<LedgerAdministration>();
+builder.Services.AddScoped<CorrectionReplay>();
 builder.Services.AddHttpClient<ClerkDirectory>("ClerkDirectory", (services, client) =>
 {
     var options = services.GetRequiredService<IOptions<ClerkOptions>>().Value;
@@ -70,6 +71,7 @@ app.MapApiKeyEndpoints();
 app.MapAccountEndpoints();
 app.MapRateEndpoints();
 app.MapJournalEndpoints();
+app.MapCorrections();
 app.MapDailyMovementEndpoints();
 app.MapStatementEndpoints();
 app.MapClerkWebhookEndpoint();
