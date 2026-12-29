@@ -431,6 +431,13 @@ dotnet test --project api\Api.Tests\Api.Tests.csproj -- --filter-class '*Authent
 
 ## Current HTTP contract
 
+Run `pwsh -NoProfile -File scripts\test-api-container.ps1` from the repository
+root to exercise the release image locally. CI uses the same check. It starts
+the image on a random loopback port with synthetic settings and no database,
+checks liveness, unavailable readiness and the absence of production OpenAPI,
+then removes its container and image tag. It neither applies migrations nor
+tests real authentication. Configure the Cloud Run container port as `8080`.
+
 - `GET /health/live` is anonymous, returns `200` and `{"status":"ok"}`, and
   requires no database connection or identity-provider network access.
 - `GET /health/ready` is anonymous: `200` with `{"status":"ready"}` when the
