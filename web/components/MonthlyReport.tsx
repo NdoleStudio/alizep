@@ -223,7 +223,15 @@ function MonthDispatch({
     onSuccess: async (receipt) => {
       commands.delete(month);
       setRevision(receipt.sourceRevision);
-      await client.invalidateQueries({ queryKey: ["month-jobs", id, month] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["month-jobs", id, month] }),
+        client.invalidateQueries({
+          queryKey: ["report-job", id],
+          predicate: ({ queryKey }) =>
+            typeof queryKey[2] === "string" &&
+            queryKey[2].startsWith(`${month}-`),
+        }),
+      ]);
     },
     onError: async (error) => {
       const command = commands.get(month);

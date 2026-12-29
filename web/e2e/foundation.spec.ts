@@ -484,6 +484,28 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     let resumed = false;
     const resumeKeys: string[] = [];
     await page.route(
+      "https://api.alizep.test/**/reports/daily-movements**",
+      (route) => route.fulfill({ status: 404, json: { title: "Not found" } }),
+    );
+    await page.route("https://api.alizep.test/**/reports/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          ledgerRevision: 7,
+          job:
+            keys.length >= 3
+              ? {
+                  id: "queued-day",
+                  date: "2026-02-14",
+                  sourceRevision: 7,
+                  state: "queued",
+                  completedChunks: 0,
+                }
+              : null,
+        },
+      }),
+    );
+    await page.route(
       "https://api.alizep.test/**/reports/jobs/older-job/resume",
       (route) => {
         resumeKeys.push(route.request().headers()["idempotency-key"]);
@@ -536,6 +558,13 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       },
     );
     await page.goto("/tests/browser/index.html?page=reports&scenario=admin");
+    await page.getByLabel("Report date").fill("2026-02-14");
+    await page.getByRole("button", { name: "View day" }).click();
+    const dailyAction = page.getByRole("button", {
+      name: "Queue report",
+      exact: true,
+    });
+    await expect(dailyAction).toBeVisible();
     await page.getByLabel("Report month").fill(month);
     await page.getByRole("button", { name: "View month" }).click();
     await page.getByRole("button", { name: "Queue missing days" }).click();
@@ -545,6 +574,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       page.getByText(/2 of 28 days published.*25 pending.*Revision 7/),
     ).toBeVisible();
     await expect(page.getByText(/Failed days: 2026-02-13/)).toBeVisible();
+    await expect(page.getByText(/Report queued/)).toBeVisible();
+    await expect(dailyAction).toHaveCount(0);
     const resume = page.getByRole("button", { name: "Resume 2026-02-13" });
     await resume.click();
     await expect(
