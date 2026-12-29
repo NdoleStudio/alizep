@@ -6,7 +6,7 @@ namespace Api.Data;
 
 internal sealed class PostgresStatementRepository(AlizepDbContext db) : IStatementRepository
 {
-    private Task<WalletCheckpoint?> OpeningAsync(Guid org, Guid account, long revision, DateTimeOffset at,
+    private static Task<WalletCheckpoint?> OpeningAsync(AlizepDbContext db, Guid org, Guid account, long revision, DateTimeOffset at,
         bool inclusive, CancellationToken ct) =>
         db.WalletCheckpoints.AsNoTracking().Where(x => x.OrganisationId == org && x.AccountId == account
             && x.Revision <= revision && (inclusive ? x.Through <= at : x.Through < at)
@@ -14,9 +14,13 @@ internal sealed class PostgresStatementRepository(AlizepDbContext db) : IStateme
                 && change.Number <= revision && change.EffectiveFrom <= x.Through && change.ChangedIds.Contains(account)))
             .OrderByDescending(x => x.Through).ThenByDescending(x => x.Revision).FirstOrDefaultAsync(ct);
 
-    public async Task<WalletPosition> PositionAtAsync(Guid org, Guid wallet, long revision, DateTimeOffset at, CancellationToken ct)
+    public Task<WalletPosition> PositionAtAsync(Guid org, Guid wallet, long revision, DateTimeOffset at, CancellationToken ct) =>
+        PositionAsync(db, org, wallet, revision, at, null, ct);
+
+    internal static async Task<WalletPosition> PositionAsync(AlizepDbContext db, Guid org, Guid wallet, long revision,
+        DateTimeOffset at, long? beforeSequence, CancellationToken ct)
     {
-        var opening = await OpeningAsync(org, wallet, revision, at, true, ct);
+        var opening = await OpeningAsync(db, org, wallet, revision, at, !beforeSequence.HasValue, ct);
         var through = opening?.Through;
         var versions = db.JournalVersions.Where(x => x.OrganisationId == org && x.Revision <= revision);
         var valuations = db.PublishedValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
@@ -25,6 +29,8 @@ internal sealed class PostgresStatementRepository(AlizepDbContext db) : IStateme
             join valuation in valuations on entry.ValuationId equals valuation.Id
             join version in versions on valuation.VersionId equals version.Id
             where entry.OrganisationId == org && entry.AccountId == wallet && version.EffectiveAt <= at
+                && (beforeSequence == null || version.EffectiveAt < at || db.Journals.Any(j =>
+                    j.OrganisationId == org && j.Id == version.JournalId && j.Sequence < beforeSequence))
                 && (through == null || version.EffectiveAt > through)
                 && version.Kind != "void"
                 && !versions.Any(n => n.JournalId == version.JournalId && n.Revision > version.Revision)
@@ -39,7 +45,7 @@ internal sealed class PostgresStatementRepository(AlizepDbContext db) : IStateme
     public async Task<StatementSlice?> ReadAsync(Guid org, Guid account, long revision, DateTimeOffset from, DateTimeOffset until,
         Guid? afterJournal, int? afterOrdinal, int take, CancellationToken ct)
     {
-        var opening = await OpeningAsync(org, account, revision, from, false, ct);
+        var opening = await OpeningAsync(db, org, account, revision, from, false, ct);
         var rows = await db.Database.SqlQuery<Row>($"""
             WITH active AS (
                 SELECT j."Id" AS "JournalId", v."EffectiveAt", j."Sequence", e."Ordinal", g."Reference",

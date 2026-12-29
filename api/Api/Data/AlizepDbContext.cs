@@ -21,6 +21,7 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
     public DbSet<JournalVersion> JournalVersions => Set<JournalVersion>();
     public DbSet<JournalValuation> JournalValuations => Set<JournalValuation>();
     public DbSet<ValuationBatch> ValuationBatches => Set<ValuationBatch>();
+    public DbSet<CorrectionJob> CorrectionJobs => Set<CorrectionJob>();
     internal IQueryable<JournalValuation> PublishedValuations =>
         JournalValuations.FromSqlRaw("""SELECT * FROM "PublishedValuations" """).AsNoTracking();
     public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();

@@ -61,6 +61,19 @@ internal static class JournalModel
             e.Property(x => x.Kind).HasMaxLength(32);
             e.Property(x => x.Facts).HasColumnType("jsonb");
         });
+        model.Entity<CorrectionJob>(e =>
+        {
+            e.ToTable("CorrectionJobs", t => t.HasCheckConstraint("CK_CorrectionJobs_State",
+                "\"State\" IN ('queued','running','failed','completed') AND \"Attempts\" >= 0 AND \"Chunk\" >= 0 AND \"Dispatch\" >= 0 AND \"Evaluated\" >= 0"));
+            e.HasKey(x => new { x.OrganisationId, x.Id });
+            e.HasOne<ValuationBatch>().WithOne().HasForeignKey<CorrectionJob>(x => new { x.OrganisationId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.DueAt, x.Id }).HasFilter("\"State\" IN ('queued','running')");
+            e.Property(x => x.Progress).HasColumnType("jsonb");
+            e.Property(x => x.State).HasMaxLength(16);
+            e.Property(x => x.Actor).HasMaxLength(256);
+            e.Property(x => x.Failure).HasMaxLength(64);
+        });
         model.Entity<ValuationBatch>(e =>
         {
             e.ToTable("ValuationBatches", t => t.HasCheckConstraint("CK_ValuationBatches_Revision",

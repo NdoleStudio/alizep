@@ -8,7 +8,8 @@ and roles, integration API keys, and a generated API client. The backend now
 includes the ledger's account chart, versioned exchange-rate schedule, forward
 journal posting, bounded historical corrections, account statements, wallet
 valuations and daily movement reports with optional background publication.
-Large background journal restatements are not yet available.
+Large journal corrections can be queued separately when the background
+executor is enabled. Historical inserts and rate changes remain bounded.
 
 | Component                      | Purpose                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------ |

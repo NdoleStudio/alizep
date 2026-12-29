@@ -99,6 +99,45 @@ export interface ConfirmRateRequest {
   previewId: string;
 }
 
+export interface CorrectionJobReceipt {
+  /** @format uuid */
+  id: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+}
+
+export interface CorrectionJobStatus {
+  /** @format uuid */
+  id: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  /** @format date-time */
+  createdAt: string;
+  state: string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  evaluated: number | string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  completedChunks: number | string;
+  failure: string | null;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  publishedRevision: number | string | null;
+}
+
 export interface CorrectionReceipt {
   /**
    * @format int64
@@ -1142,6 +1181,80 @@ export class Api<
         path: `/v1/organisations/${organisationId}/journals/${id}`,
         method: "GET",
         query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name StartCorrectionJob
+     * @request POST:/v1/organisations/{organisationId}/correction-jobs
+     * @secure
+     */
+    startCorrectionJob: (
+      organisationId: string,
+      data: CorrectionRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        CorrectionJobReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/correction-jobs`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name GetCorrectionJob
+     * @request GET:/v1/organisations/{organisationId}/correction-jobs/{id}
+     * @secure
+     */
+    getCorrectionJob: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        CorrectionJobStatus,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/correction-jobs/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name ResumeCorrectionJob
+     * @request POST:/v1/organisations/{organisationId}/correction-jobs/{id}/resume
+     * @secure
+     */
+    resumeCorrectionJob: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        CorrectionJobReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/correction-jobs/${id}/resume`,
+        method: "POST",
         secure: true,
         format: "json",
         ...params,

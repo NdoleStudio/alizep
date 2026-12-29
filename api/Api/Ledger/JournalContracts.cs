@@ -129,6 +129,7 @@ internal sealed record JournalFee(Guid CategoryId, decimal Amount, string? State
 
 internal sealed class JournalProblem(string? path, string message, string? code) : Exception(message)
 {
+    public string Code => code ?? "validation_failed";
     public IResult Result => code is null
         ? LedgerAdministration.Invalid(path ?? "journals", Message)
         : Results.Problem(statusCode: 409, title: Message, detail: path is null ? null : $"Event field: {path}.",

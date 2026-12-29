@@ -32,7 +32,7 @@ public sealed class ReportSubtotal
     public decimal BookCredit { get; set; }
 }
 
-public sealed record ReportDelivery(Guid OrganisationId, Guid JobId, int Chunk, long Dispatch);
+public sealed record ReportDelivery(Guid OrganisationId, Guid JobId, int Chunk, long Dispatch, bool Correction = false);
 public sealed record ReportBatch(DailyMovementTotal[] Rows, DateTimeOffset? LastInstant, Guid? LastJournal);
 
 public interface IReportQueue

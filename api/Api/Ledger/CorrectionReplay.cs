@@ -11,6 +11,9 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
     internal sealed record Plan(DateTimeOffset Start, JournalVersion[] Versions, List<(JournalValuation, JournalEntry[])> Valuations,
         Dictionary<Guid, Position> Positions, Guid[] Changed, RateImpact? Impact);
     internal sealed record Preparation(Plan? Plan, IResult? Error);
+    internal sealed record Seed(DateTimeOffset Start, HashSet<Guid> Wallets, Dictionary<Guid, JournalVersion> Versions,
+        Dictionary<Guid, HashSet<Guid>> OriginalAccounts, HashSet<Guid> Changed, HashSet<Guid> Evaluated,
+        Dictionary<Guid, PublishedJournal> Originals, Dictionary<Guid, JournalInput?> Replacements);
     internal sealed record Insertion(Preparation Prepared, LedgerJournal[] Journals,
         JournalGroup? ExistingGroup = null, JournalInput? Appended = null);
     private sealed class MissingReference : Exception;
@@ -120,7 +123,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         }
     }
 
-    private async Task<Plan> BuildAsync(Organisation org, long revision, Dictionary<Guid, Change> changes,
+    private async Task<Seed> SeedAsync(Organisation org, long revision, Dictionary<Guid, Change> changes,
         string reason, CancellationToken ct)
     {
         var versions = new Dictionary<Guid, JournalVersion>();
@@ -178,6 +181,29 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             });
         }
 
+        return new(start, wallets, versions, originalAccounts, changed, evaluated, originals, replacements);
+    }
+
+    public async Task<(ReplayProgress? Progress, IResult? Error)> PrepareJobAsync(Organisation org, long revision,
+        Dictionary<Guid, Change> changes, string reason, CancellationToken ct)
+    {
+        await using var snapshot = await store.BeginSnapshotAsync(ct);
+        try
+        {
+            if (await store.RevisionAsync(org.Id, ct) != revision) return (null, LedgerAdministration.Stale());
+            var seed = await SeedAsync(org, revision, changes, reason, ct);
+            return (new ReplayProgress(seed.Start, seed.Versions, seed.OriginalAccounts,
+                seed.Originals.ToDictionary(x => x.Key, x => x.Value.Journal.Sequence), seed.Wallets, seed.Changed), null);
+        }
+        catch (MissingReference) { return (null, Results.NotFound()); }
+        catch (JournalProblem error) { return (null, error.Result); }
+    }
+
+    private async Task<Plan> BuildAsync(Organisation org, long revision, Dictionary<Guid, Change> changes,
+        string reason, CancellationToken ct)
+    {
+        var (start, wallets, versions, originalAccounts, changed, evaluated, originals, replacements) =
+            await SeedAsync(org, revision, changes, reason, ct);
         var reclassified = await ReclassifyAsync(org.Id, start, originals, replacements, versions, ct);
         if (reclassified is not null) return reclassified;
         Guid? opening = null;

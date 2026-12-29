@@ -45,6 +45,12 @@ internal sealed class PostgresLedgerStore(AlizepDbContext db) : ILedgerStore
 
     public void Record(LedgerRevision? revision, LedgerReceipt receipt, AuditEvent audit)
     {
+        RecordRevision(db, revision, audit);
+        db.LedgerReceipts.Add(receipt);
+    }
+
+    internal static void RecordRevision(AlizepDbContext db, LedgerRevision? revision, AuditEvent audit)
+    {
         if (revision is not null)
         {
             db.LedgerRevisions.Add(revision);
@@ -60,7 +66,6 @@ internal sealed class PostgresLedgerStore(AlizepDbContext db) : ILedgerStore
                     Through = wallet.LastEffectiveAt!.Value, Native = wallet.Native!.Value, Book = wallet.Book!.Value
                 });
         }
-        db.LedgerReceipts.Add(receipt);
         db.AuditEvents.Add(audit);
     }
 

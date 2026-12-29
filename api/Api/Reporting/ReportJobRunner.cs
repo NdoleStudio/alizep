@@ -1,8 +1,9 @@
 using Api.Data;
+using Api.Ledger;
 
 namespace Api.Reporting;
 
-public sealed class ReportJobRunner(IReportJobRepository jobs, IOrganisationRepository organisations, IReportQueue queue,
+public sealed class ReportJobRunner(IReportJobRepository jobs, IOrganisationRepository organisations, IReportQueue queue, ICorrectionWorker corrections,
     TimeProvider clock, ILogger<ReportJobRunner> logger)
 {
     public async Task DispatchAsync(Guid org, Guid id, CancellationToken ct)
@@ -23,6 +24,7 @@ public sealed class ReportJobRunner(IReportJobRepository jobs, IOrganisationRepo
 
     public async Task RecoverAsync(CancellationToken ct)
     {
+        await corrections.RecoverAsync(ct);
         foreach (var delivery in await jobs.DueAsync(clock.GetUtcNow(), ct))
             await DispatchAsync(delivery.OrganisationId, delivery.JobId, ct);
         await jobs.PruneSupersededAsync(ct);
@@ -30,6 +32,11 @@ public sealed class ReportJobRunner(IReportJobRepository jobs, IOrganisationRepo
 
     public async Task ProcessAsync(ReportDelivery delivery, CancellationToken ct)
     {
+        if (delivery.Correction)
+        {
+            await corrections.ProcessAsync(delivery, ct);
+            return;
+        }
         var job = await jobs.ClaimAsync(delivery, clock.GetUtcNow(), ct);
         if (job is null) return;
         var org = await organisations.FindAsync(job.OrganisationId, ct);

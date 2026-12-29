@@ -22,6 +22,8 @@ internal static class StorageRegistration
         services.AddScoped<IRateRepository, PostgresRateRepository>();
         services.AddScoped<IJournalRepository, PostgresJournalRepository>();
         services.AddScoped<IReplayRepository, PostgresReplayRepository>();
+        services.AddScoped<ICorrectionJobRepository, PostgresCorrectionJobRepository>();
+        services.AddScoped<ICorrectionWorker, CorrectionWorker>();
         services.AddScoped<IPostingRepository, PostgresPostingRepository>();
         services.AddScoped<IDailyMovementRepository, PostgresDailyMovementRepository>();
         services.AddScoped<IReportJobRepository, PostgresReportJobRepository>();
