@@ -302,6 +302,43 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Checkpoint_selection_skips_a_restated_prefix_and_retains_the_previous_revision()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{org}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        var opening = new { kind = "openingFunds", walletId = wallet, effectiveAt = Start, amount = "100" };
+        var posted = await Read(await Post(admin, path + "/groups", new { reference = "open", journals = new[] { opening } }),
+            HttpStatusCode.Created);
+        var expense = new { kind = "expense", walletId = wallet, effectiveAt = Later, amount = "10", categoryId = cost };
+        var group = await Read(await Post(admin, path + "/groups", new { reference = "fees", journals = new[] { expense, expense } }),
+            HttpStatusCode.Created);
+        var old = group.GetProperty("revision").GetInt64();
+        await using var db = database.CreateContext();
+        Assert.Equal(2, await db.WalletCheckpoints.CountAsync(x => x.OrganisationId == org, Ct));
+        var range = path + $"/accounts/{wallet}/statement?from={Later}&until=2026-10-03T00:00:00Z";
+        var prior = await Read(await admin.GetAsync(range, Ct));
+        Assert.Equal("100.00", prior.GetProperty("openingBook").GetString());
+        Assert.Equal("80.00", prior.GetProperty("closingBook").GetString());
+        await Read(await Post(admin, path + "/corrections", new { reason = "Correct opening", changes = new[] {
+            new { journalId = posted.GetProperty("journals")[0].GetGuid(), expectedVersion = posted.GetProperty("revision").GetInt64(),
+                replacement = opening with { amount = "150" } } } }));
+        var corrected = await Read(await admin.GetAsync(range, Ct));
+        Assert.Equal("150.00", corrected.GetProperty("openingBook").GetString());
+        Assert.Equal("140.00", corrected.GetProperty("items")[0].GetProperty("runningNative").GetString());
+        Assert.Equal("130.00", corrected.GetProperty("closingBook").GetString());
+        Assert.Equal(prior.GetRawText(), (await Read(await admin.GetAsync(range + "&revision=" + old, Ct))).GetRawText());
+        var valuation = path + $"/accounts/{wallet}/valuation?at=";
+        Assert.Equal("150.00", (await Read(await admin.GetAsync(valuation + Start, Ct))).GetProperty("native").GetString());
+        Assert.Equal("130.00", (await Read(await admin.GetAsync(valuation + Later, Ct))).GetProperty("native").GetString());
+        await db.WalletCheckpoints.Where(x => x.OrganisationId == org).ExecuteDeleteAsync(Ct);
+        Assert.Equal(corrected.GetRawText(), (await Read(await admin.GetAsync(range, Ct))).GetRawText());
+    }
+
+    [Fact]
     public async Task Statement_pins_running_balances_across_pages_and_a_new_posting()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

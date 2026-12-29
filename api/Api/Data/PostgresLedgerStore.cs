@@ -1,5 +1,6 @@
 using System.Data;
 using Api.Ledger;
+using Api.Reporting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -45,7 +46,20 @@ internal sealed class PostgresLedgerStore(AlizepDbContext db) : ILedgerStore
     public void Record(LedgerRevision? revision, LedgerReceipt receipt, AuditEvent audit)
     {
         if (revision is not null)
+        {
             db.LedgerRevisions.Add(revision);
+            // Capture only the final position per wallet after all journal legs have been applied.
+            var wallets = db.ChangeTracker.Entries<LedgerAccount>()
+                .Where(x => x.State == EntityState.Modified && x.Entity.OrganisationId == revision.OrganisationId
+                    && x.Entity.Kind == "wallet" && x.Entity.LastEffectiveAt.HasValue && revision.EffectiveFrom.HasValue)
+                .Select(x => x.Entity).ToArray();
+            foreach (var wallet in wallets)
+                db.WalletCheckpoints.Add(new WalletCheckpoint
+                {
+                    OrganisationId = wallet.OrganisationId, AccountId = wallet.Id, Revision = revision.Number,
+                    Through = wallet.LastEffectiveAt!.Value, Native = wallet.Native!.Value, Book = wallet.Book!.Value
+                });
+        }
         db.LedgerReceipts.Add(receipt);
         db.AuditEvents.Add(audit);
     }
