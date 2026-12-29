@@ -3,7 +3,8 @@
 This foundation uses the Next.js App Router with `output: "export"`. `build`
 produces `out` for static hosting (Cloudflare Pages); it does not require a
 Next.js server or Workers. The public root offers Clerk modal sign-in.
-`/dashboard/`, `/accounts/`, `/rates/`, `/onboarding/`, and `/settings/` are static entry points whose
+`/dashboard/`, `/accounts/`, `/rates/`, `/transactions/`, `/reports/`,
+`/onboarding/`, and `/settings/` are static entry points whose
 workspace content is loaded in the browser. No financial data is invented.
 Building needs public configuration, but no live credentials or Clerk backend
 secret; an offline synthetic publishable key is suitable only for build checks.
@@ -296,6 +297,13 @@ archive and restore accounts. Members have read-only access.
 The exchange-rate schedule shows base units per foreign unit. Admins preview
 new rates, replacements and retirements before confirming them. A stale
 proposal requires a new preview. All effective timestamps on this screen are UTC.
+
+Use Transactions to search by exact reference and inspect posted entries.
+Admins can review a group of events, post it and retry an uncertain submission
+with the same command key while the review remains open. Reports shows
+the last published daily movements for a workspace-local day, with the
+source and ledger revisions displayed separately. Admins can publish a
+completed day. Subsequent pages use the same publication identifier.
 
 ## Environment and presentation
 
