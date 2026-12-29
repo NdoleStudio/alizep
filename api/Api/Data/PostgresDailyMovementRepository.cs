@@ -32,20 +32,46 @@ internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDai
             : db.DailyMovementRows.AsNoTracking().Where(x => x.OrganisationId == org && x.ReportId == reportId);
     }
 
-    public async Task<MovementClassification[]> ClassifyAsync(Guid org, Guid reportId, CancellationToken ct)
+    public async Task<ClassifiedDay[]?> CompleteMonthAsync(Guid org, DateOnly first, long current, long? revision, CancellationToken ct)
     {
-        var rows = await RowsAsync(org, reportId, ct);
-        return await (from row in rows
+        var count = DateTime.DaysInMonth(first.Year, first.Month);
+        var last = first.AddDays(count - 1);
+        var publications = db.DailyMovementReports.AsNoTracking().Where(x => x.OrganisationId == org
+            && x.Date >= first && x.Date <= last && x.SourceRevision <= current);
+        if (revision.HasValue) publications = publications.Where(x => x.SourceRevision == revision.Value);
+        // The unique organisation/date/revision index makes a full count proof of coverage.
+        var complete = await publications.GroupBy(x => x.SourceRevision).Where(g => g.Count() == count)
+            .OrderByDescending(g => g.Key).Select(g => (long?)g.Key).FirstOrDefaultAsync(ct);
+        if (complete is null) return null;
+        var days = await publications.Where(x => x.SourceRevision == complete.Value).OrderBy(x => x.Date).ToArrayAsync(ct);
+        var totals = await ClassificationsAsync(org, days.Select(x => x.Id).ToArray(), ct);
+        return days.Select(day => new ClassifiedDay(day, totals[day.Id].ToArray())).ToArray();
+    }
+
+    public async Task<MovementClassification[]> ClassifyAsync(Guid org, Guid reportId, CancellationToken ct) =>
+        (await ClassificationsAsync(org, [reportId], ct))[reportId].ToArray();
+
+    private async Task<ILookup<Guid, MovementClassification>> ClassificationsAsync(Guid org, Guid[] ids, CancellationToken ct)
+    {
+        var direct = db.DailyMovementRows.Where(x => x.OrganisationId == org && ids.Contains(x.ReportId))
+            .Select(x => new { x.OrganisationId, x.ReportId, x.AccountId, x.BookDebit, x.BookCredit });
+        var background = from row in db.ReportSubtotals
+            join job in db.ReportJobs on new { row.OrganisationId, Id = row.JobId } equals new { job.OrganisationId, job.Id }
+            where row.OrganisationId == org && ids.Contains(row.JobId) && job.State == "completed" && job.PublicationId == row.JobId
+            select new { row.OrganisationId, ReportId = row.JobId, row.AccountId, row.BookDebit, row.BookCredit };
+        var buckets = await (from row in direct.Concat(background)
             join account in db.LedgerAccounts on new { row.OrganisationId, Id = row.AccountId }
                 equals new { account.OrganisationId, account.Id }
             where account.Classification == "income" || account.Classification == "expense"
             group row by new
             {
+                row.ReportId,
                 account.Classification,
                 IsFx = account.Role == "realisedFxGain" || account.Role == "realisedFxLoss"
             } into bucket
-            select new MovementClassification(bucket.Key.Classification, bucket.Key.IsFx,
-                bucket.Sum(x => x.BookDebit - x.BookCredit))).ToArrayAsync(ct);
+            select new { bucket.Key.ReportId, bucket.Key.Classification, bucket.Key.IsFx,
+                Net = bucket.Sum(x => x.BookDebit - x.BookCredit) }).ToArrayAsync(ct);
+        return buckets.ToLookup(x => x.ReportId, x => new MovementClassification(x.Classification, x.IsFx, x.Net));
     }
 
     public async Task<DailyMovementRow[]?> PageAsync(Guid org, Guid reportId, Guid? after, int take, CancellationToken ct)

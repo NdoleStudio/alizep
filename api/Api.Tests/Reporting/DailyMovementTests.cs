@@ -22,6 +22,40 @@ public sealed class DailyMovementTests(PostgresFixture database)
     private const string NextInstant = "2026-10-02T04:00:00Z";
 
     [Fact]
+    public async Task Monthly_totals_require_all_days_at_one_revision_and_keep_the_last_complete_month()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        using var member = app.ClerkClient(clerk, "member");
+        var org = await WorkspaceAsync(admin, "UTC");
+        var root = $"/v1/organisations/{org}";
+        var daily = root + "/reports/daily-movements";
+        var month = root + "/reports/monthly-operating?month=2026-02";
+        var wallet = await CreateAccountAsync(admin, root, "BANK", "wallet", "asset", "XAF");
+        var income = await CreateAccountAsync(admin, root, "SALES", "category", "income");
+        var sale = new { kind = "collection", effectiveAt = "2026-02-28T23:59:59Z", walletId = wallet, categoryId = income, amount = "12.34" };
+        var group = await ReadAsync(await PostAsync(admin, root + "/groups", new { reference = "sale", journals = new[] { sale } }), HttpStatusCode.Created);
+        var original = group.GetProperty("revision").GetInt64();
+        for (var day = 1; day <= 27; day++)
+            await ReadAsync(await PostAsync(admin, daily, new { date = $"2026-02-{day:00}" }), HttpStatusCode.Created);
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(month, Ct)).StatusCode);
+        await ReadAsync(await PostAsync(admin, daily, new { date = "2026-02-28" }), HttpStatusCode.Created);
+        await ReadAsync(await PostAsync(admin, root + "/groups", new { reference = "more", journals = new[] { sale } }), HttpStatusCode.Created);
+        await ReadAsync(await PostAsync(admin, daily, new { date = "2026-02-28" }), HttpStatusCode.Created);
+        var page = await ReadAsync(await member.GetAsync(month, Ct));
+        Assert.Equal(original, page.GetProperty("sourceRevision").GetInt64());
+        Assert.Equal(original + 1, page.GetProperty("ledgerRevision").GetInt64());
+        Assert.Equal("12.34", page.GetProperty("operating").GetProperty("profit").GetString());
+        Assert.Equal(28, page.GetProperty("days").GetArrayLength());
+        Assert.Equal("0.00", page.GetProperty("days")[0].GetProperty("operating").GetProperty("income").GetString());
+        Assert.Equal("12.34", page.GetProperty("days")[27].GetProperty("operating").GetProperty("income").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(month + $"&revision={original + 1}", Ct)).StatusCode);
+        using var other = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(month, Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task Published_local_day_has_half_open_boundaries_and_separate_native_and_book_totals()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

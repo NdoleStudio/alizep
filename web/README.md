@@ -311,6 +311,8 @@ completed day. Subsequent pages use the same publication identifier. When the
 API enables background reporting, Admins can queue a day or resume a failed
 job. Members can follow progress by selecting the same day. The last published
 report stays visible until the replacement is ready.
+Monthly operating results use a complete set of daily publications at one
+revision. Select **View month** again to check for a newer complete report.
 
 Admins can open **Show audit history** in Settings to browse workspace
 events, including integration-key administration and report activity. Times
