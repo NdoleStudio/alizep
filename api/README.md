@@ -89,7 +89,11 @@ without its own `source` inherits the group's source.
 - `exchange` moves the sold `amount` into a wallet of another currency for
   the actual `destinationAmount`. A base-currency leg sets the consideration.
   For two foreign currencies supply either `baseValue` or a source `rate`.
-  Fees are separate deductions in the sold currency.
+  Fees are separate deductions in the sold currency. Each fee uses the explicit
+  quote when provided, never a rate inferred from the rounded principal. For
+  example, selling 0.03 at 0.5 produces 0.02 in base units, while a fee of
+  1 costs 0.50. Without a quote, use the actual base consideration divided by
+  the quantity sold, rounding only the resulting fee.
 - `funding` credits a named equity or liability category and increases the
   wallet. `repayment` debits a liability and reduces the wallet. Record
   interest separately as an expense in `fees`, never as principal.

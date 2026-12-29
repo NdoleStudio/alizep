@@ -107,6 +107,25 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Explicit_source_quote_prices_the_fee_independently_of_rounded_principal()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var sold = await Account(admin, path, "SOLD", "wallet", "asset", "NGN");
+        var received = await Account(admin, path, "RECEIVED", "wallet", "asset", "EUR");
+        var fee = await Account(admin, path, "FEE", "category", "expense");
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "quoted", journals = new[] { new { kind = "exchange", effectiveAt = Start, walletId = sold,
+                destinationWalletId = received, amount = "0.03", destinationAmount = "0.01", rate = "0.5",
+                fees = new[] { new { categoryId = fee, amount = "1" } } } }
+        }), HttpStatusCode.Created);
+        var journal = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[0].GetGuid(), Ct));
+        AssertEntries(journal, ["-0.02", "0.02", "-0.50", "0.50"]);
+    }
+
+    [Fact]
     public async Task Loan_funding_and_repayment_keep_principal_out_of_profit()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
