@@ -30,13 +30,15 @@ internal sealed class PostgresCorrectionJobRepository(AlizepDbContext db, ILedge
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var retired = await db.Database.ExecuteSqlRawAsync("""
             WITH stale AS (
-                SELECT j."OrganisationId", j."Id" FROM "CorrectionJobs" j
+                SELECT j."OrganisationId", j."Id", o."DisabledAt" IS NOT NULL AS disabled
+                FROM "CorrectionJobs" j JOIN "Organisations" o ON o."Id" = j."OrganisationId"
                 WHERE j."State" = 'failed' AND j."Failure" = 'delivery_exhausted'
-                  AND EXISTS (SELECT 1 FROM "LedgerRevisions" r
-                    WHERE r."OrganisationId" = j."OrganisationId" AND r."Number" > j."SourceRevision")
+                  AND (o."DisabledAt" IS NOT NULL OR EXISTS (SELECT 1 FROM "LedgerRevisions" r
+                    WHERE r."OrganisationId" = j."OrganisationId" AND r."Number" > j."SourceRevision"))
                 ORDER BY j."Id" LIMIT 10 FOR UPDATE OF j SKIP LOCKED
             )
-            UPDATE "CorrectionJobs" j SET "Failure" = 'stale_revision', "Progress" = jsonb_build_object('cleanup', true)
+            UPDATE "CorrectionJobs" j SET "Failure" = CASE WHEN stale.disabled THEN 'workspace_disabled' ELSE 'stale_revision' END,
+                "Progress" = jsonb_build_object('cleanup', true)
             FROM stale WHERE j."OrganisationId" = stale."OrganisationId" AND j."Id" = stale."Id"
             """, ct);
         var pending = await db.CorrectionJobs.FromSqlRaw("""

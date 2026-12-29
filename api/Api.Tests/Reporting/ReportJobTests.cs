@@ -120,6 +120,12 @@ public sealed class ReportJobTests(PostgresFixture database)
         await using (var recovery = host.Services.CreateAsyncScope())
             await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
         Assert.Equal(abandoned - 128, await db.JournalValuations.CountAsync(x => x.OrganisationId == org && x.BatchId == competingId, Ct));
+        for (var remaining = abandoned - 128; remaining >= 0; remaining -= 128)
+        {
+            await using var recovery = host.Services.CreateAsyncScope();
+            await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
+        }
+        Assert.False(await db.JournalValuations.AnyAsync(x => x.BatchId == competingId, Ct));
         Assert.Equal("-0.70", await Book(""));
         Assert.Equal("-0.50", await Book($"?revision={revision}"));
         var position = await member.GetFromJsonAsync<JsonElement>($"{root}/accounts/{wallet}", Ct);
@@ -128,8 +134,10 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.Equal(revision + 1, await db.LedgerRevisions.Where(x => x.OrganisationId == org).MaxAsync(x => x.Number, Ct));
     }
 
-    [Fact]
-    public async Task Correction_recovers_after_dispatch_exhaustion_and_replays_a_same_instant_transfer_in_sequence()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Correction_recovers_after_dispatch_exhaustion_and_replays_a_same_instant_transfer_in_sequence(bool disable)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         var queue = new TestQueue();
@@ -174,9 +182,16 @@ public sealed class ReportJobTests(PostgresFixture database)
             journalId = first.GetProperty("journals")[0].GetGuid(), expectedVersion = first.GetProperty("revision").GetInt64(),
             replacement = opening with { baseValue = "70" }
         } } };
+        queue.Available = disable;
         var receipt = await Post("/correction-jobs", request, HttpStatusCode.Accepted);
-        var other = await Post("/correction-jobs", request, HttpStatusCode.Accepted);
         var job = receipt.GetProperty("id").GetGuid();
+        queue.Available = false;
+        if (disable)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(Assert.Single(queue.Deliveries), Ct);
+        }
+        var other = disable ? default : await Post("/correction-jobs", request, HttpStatusCode.Accepted);
         var path = $"/correction-jobs/{job}";
         for (var attempt = 0; attempt < 8; attempt++)
         {
@@ -186,6 +201,20 @@ public sealed class ReportJobTests(PostgresFixture database)
         }
         var failed = await admin.GetFromJsonAsync<JsonElement>(root + path, Ct);
         Assert.Equal("delivery_exhausted", failed.GetProperty("failure").GetString());
+        if (disable)
+        {
+            await using var db = database.CreateContext();
+            Assert.True(await db.JournalValuations.AnyAsync(x => x.BatchId == job, Ct));
+            await db.Organisations.Where(x => x.Id == org).ExecuteUpdateAsync(set => set.SetProperty(x => x.DisabledAt, app.Clock.GetUtcNow()), Ct);
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
+            var retired = await db.CorrectionJobs.SingleAsync(x => x.Id == job, Ct);
+            Assert.Equal("workspace_disabled", retired.Failure);
+            Assert.Equal("{}", retired.Progress);
+            Assert.False(await db.JournalValuations.AnyAsync(x => x.BatchId == job, Ct));
+            Assert.Equal(retired.SourceRevision, await db.LedgerRevisions.Where(x => x.OrganisationId == org).MaxAsync(x => x.Number, Ct));
+            return;
+        }
         queue.Available = true;
         await Post(path + "/resume", new { }, HttpStatusCode.Accepted);
         for (var index = 0; index < queue.Deliveries.Count && index < 5; index++)
