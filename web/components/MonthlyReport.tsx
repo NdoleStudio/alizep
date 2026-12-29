@@ -17,7 +17,7 @@ import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import type { ReportJobReceipt } from "@/lib/generated/api";
 
-type Pending = { key: string; uncertain: boolean };
+type Pending = { key: string; uncertain: boolean; resume?: ReportJobReceipt };
 
 export function MonthlyReport() {
   const { id, timeZone } = useWorkspace();
@@ -170,9 +170,28 @@ function MonthDispatch({
   const [revision, setRevision] = useState<string | number>();
   const status = useQuery({
     queryKey: ["month-jobs", id, month, revision],
-    queryFn: async ({ signal }) =>
-      (await api.reports.getReportMonth(id, { month, revision }, { signal }))
-        .data,
+    queryFn: async ({ signal }) => {
+      const pending = [...commands.entries()].filter(([, command]) =>
+        command.resume?.date.startsWith(`${month}-`),
+      );
+      const { data } = await api.reports.getReportMonth(
+        id,
+        { month, revision },
+        { signal },
+      );
+      signal.throwIfAborted();
+      // A lost resume response is settled only by fresh progress for the same job revision.
+      for (const [jobId, command] of pending) {
+        if (
+          commands.get(jobId) === command &&
+          String(command.resume?.sourceRevision) ===
+            String(data.sourceRevision) &&
+          !data.failed.some((job) => job.id === jobId)
+        )
+          commands.delete(jobId);
+      }
+      return data;
+    },
     refetchInterval: ({ state }) =>
       state.data?.enabled && Number(state.data.pending) > 0 ? 5000 : false,
   });
@@ -310,6 +329,7 @@ function ResumeDay({
       const command = commands.get(job.id) ?? {
         key: crypto.randomUUID(),
         uncertain: false,
+        resume: job,
       };
       commands.set(job.id, command);
       const { data } = await api.reports.resumeReportJob(id, job.id, {

@@ -482,11 +482,14 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     const keys: string[] = [];
     const month = "2026-02";
     let resumed = false;
+    const resumeKeys: string[] = [];
     await page.route(
       "https://api.alizep.test/**/reports/jobs/older-job/resume",
       (route) => {
-        expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+        resumeKeys.push(route.request().headers()["idempotency-key"]);
+        if (resumeKeys.length === 1) return route.abort();
         resumed = true;
+        if (resumeKeys.length === 2) return route.abort();
         return route.fulfill({
           status: 202,
           json: { id: "older-job", date: "2026-02-13", sourceRevision: 7 },
@@ -542,8 +545,21 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       page.getByText(/2 of 28 days published.*25 pending.*Revision 7/),
     ).toBeVisible();
     await expect(page.getByText(/Failed days: 2026-02-13/)).toBeVisible();
-    await page.getByRole("button", { name: "Resume 2026-02-13" }).click();
+    const resume = page.getByRole("button", { name: "Resume 2026-02-13" });
+    await resume.click();
+    await expect(
+      page.getByText(/Could not confirm the resume request/),
+    ).toBeVisible();
+    await resume.click();
     await expect(page.getByText(/26 pending/)).toBeVisible();
+    resumed = false;
+    await page.getByRole("button", { name: "View month" }).click();
+    await resume.click();
+    await expect(page.getByText(/26 pending/)).toBeVisible();
+    expect(resumeKeys).toHaveLength(3);
+    expect(resumeKeys[0]).toBeTruthy();
+    expect(resumeKeys[1]).toBe(resumeKeys[0]);
+    expect(resumeKeys[2]).not.toBe(resumeKeys[0]);
     expect(keys).toHaveLength(3);
     expect(keys[0]).toBeTruthy();
     expect(new Set(keys).size).toBe(1);
