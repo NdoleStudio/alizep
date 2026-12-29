@@ -131,10 +131,12 @@ export function JournalActionDialog({
         ((command.background &&
           error.status === 503 &&
           error.code === "jobs_unavailable") ||
-          (!command.background &&
-            "changes" in command.body &&
+          ("changes" in command.body &&
             error.status === 409 &&
-            error.code === "replay_requires_background"))
+            (error.code === "stale_revision" ||
+              error.code === "stale_version" ||
+              (!command.background &&
+                error.code === "replay_requires_background"))))
       ) {
         setUncertain(false);
         return;

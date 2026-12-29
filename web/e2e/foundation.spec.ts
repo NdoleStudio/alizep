@@ -1048,7 +1048,13 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     ).toHaveCount(0);
     await noOverflow(page);
   });
-  for (const background of [false, true, "disabled"] as const) {
+  for (const background of [
+    false,
+    true,
+    "disabled",
+    "stale_revision",
+    "stale_version",
+  ] as const) {
     test(`correct amount preserves the original journal facts and retries the reviewed replacement (background ${background})`, async ({
       page,
     }) => {
@@ -1170,6 +1176,19 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
                 title: "Correction jobs are not configured.",
               },
             });
+          if (
+            background === "stale_revision" ||
+            background === "stale_version"
+          ) {
+            if (keys.length === 2) return route.abort();
+            return route.fulfill({
+              status: 409,
+              json: {
+                code: background,
+                title: "Ledger changed during queueing.",
+              },
+            });
+          }
           if (keys.length === (background ? 3 : 1)) return route.abort();
           if (background) return route.fulfill({ status: 202, json: job });
           return route.fulfill({ json: { revision: 11, journals: ["sale"] } });
@@ -1208,6 +1227,16 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         expect(keys).toHaveLength(background === true ? 2 : 1);
         expect(new Set(keys).size).toBe(1);
         await dialog.getByRole("button", { name: "Queue correction" }).click();
+        if (background === "stale_revision" || background === "stale_version") {
+          await dialog.getByRole("button", { name: "Retry" }).click();
+          await expect(
+            dialog.getByText("Ledger changed during queueing."),
+          ).toBeVisible();
+          expect(keys[1]).toBe(keys[2]);
+          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await expect(dialog).toHaveCount(0);
+          return;
+        }
         if (background === "disabled") {
           await expect(
             dialog.getByText("Correction jobs are not configured."),
