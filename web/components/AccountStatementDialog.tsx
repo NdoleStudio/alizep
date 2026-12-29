@@ -12,7 +12,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { useApi } from "@/lib/use-api";
@@ -20,6 +20,103 @@ import type { AccountResponse } from "@/lib/generated/api";
 import { ApiError } from "@/lib/api";
 
 type Cursor = { after: string; revision: string | number };
+
+function HistoricalValue({
+  accountId,
+  revision,
+}: {
+  accountId: string;
+  revision: string | number;
+}) {
+  const { id } = useWorkspace();
+  const api = useApi();
+  const [draft, setDraft] = useState("");
+  const [at, setAt] = useState("");
+  const valuation = useQuery({
+    queryKey: ["statement", id, accountId, "valuation", revision, at],
+    enabled: !!at,
+    gcTime: 0,
+    queryFn: async ({ signal }) =>
+      (
+        await api.reports.getWalletValuation(
+          id,
+          accountId,
+          { revision, at },
+          { signal },
+        )
+      ).data,
+  });
+  const value = valuation.data;
+  return (
+    <Stack spacing={1.5} sx={{ mb: 2 }}>
+      <Stack
+        component="form"
+        direction={{ xs: "column", sm: "row" }}
+        sx={{ gap: 1.5 }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!draft) return;
+          const instant = `${draft.length === 16 ? draft + ":00" : draft}Z`;
+          if (instant === at) void valuation.refetch();
+          else setAt(instant);
+        }}
+      >
+        <TextField
+          label="Valuation time (UTC)"
+          type="datetime-local"
+          size="small"
+          value={draft}
+          required
+          onChange={(event) => setDraft(event.target.value)}
+          slotProps={{ inputLabel: { shrink: true }, htmlInput: { step: 1 } }}
+        />
+        <Button
+          type="submit"
+          variant="outlined"
+          disabled={!draft || valuation.isFetching}
+        >
+          Value wallet
+        </Button>
+      </Stack>
+      {valuation.isFetching && (
+        <Typography role="status">Loading valuation…</Typography>
+      )}
+      {valuation.isError ? (
+        <Alert severity="error">
+          {valuation.error instanceof ApiError
+            ? Object.values(valuation.error.fieldErrors).flat().join(" ") ||
+              valuation.error.message
+            : "Could not load the wallet valuation. Try again."}
+        </Alert>
+      ) : (
+        value && (
+          <Stack spacing={0.5}>
+            <Typography variant="body2" color="text.secondary">
+              {at} · Revision {value.revision}
+            </Typography>
+            <Typography>
+              Balance: {value.native} {value.currency}
+            </Typography>
+            <Typography>
+              Book value: {value.book} {value.baseCurrency}
+            </Typography>
+            <Typography sx={{ fontWeight: 600 }}>
+              Market value: {value.marketValue} {value.baseCurrency}
+            </Typography>
+            <Typography>
+              Unrealised FX: {value.unrealisedFx} {value.baseCurrency}
+            </Typography>
+            {value.rate && (
+              <Typography variant="body2">
+                Rate: {value.rate} {value.baseCurrency} per {value.currency}
+              </Typography>
+            )}
+          </Stack>
+        )
+      )}
+    </Stack>
+  );
+}
 
 function initialRange() {
   const now = new Date();
@@ -178,6 +275,13 @@ export function AccountStatementDialog({
                   </Box>
                 ))}
               </Stack>
+              {account.kind === "wallet" && (
+                <HistoricalValue
+                  key={`${range.from}:${range.until}:${first.revision}`}
+                  accountId={account.id}
+                  revision={first.revision}
+                />
+              )}
               {first.items.length === 0 && (
                 <Typography>No entries in this range.</Typography>
               )}

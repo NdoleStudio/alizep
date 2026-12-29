@@ -314,6 +314,10 @@ report stays visible until the replacement is ready.
 Monthly operating results use a complete set of daily publications at one
 revision. Select **View month** again to check for a newer complete report.
 
+In Accounts, open a wallet statement and enter a UTC instant to **Value
+wallet**. The valuation uses the displayed statement revision, independently
+of the selected statement date range. Reporting values do not post FX.
+
 Admins can open **Show audit history** in Settings to browse workspace
 events, including integration-key administration and report activity. Times
 use the workspace time zone. Members cannot request this history.
