@@ -1090,7 +1090,12 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         (route) => {
           expect(route.request().headers()["idempotency-key"]).toBeTruthy();
           resumeKeys.push(route.request().headers()["idempotency-key"]);
-          if (resumeKeys.length === 1) return route.abort();
+          if (resumeKeys.length === 1)
+            return route.fulfill({
+              status: 503,
+              json: { code: "jobs_unavailable", title: "Jobs disabled" },
+            });
+          if (resumeKeys.length === 2) return route.abort();
           phase = "completed";
           return route.fulfill({ status: 202, json: job });
         },
@@ -1187,6 +1192,11 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         phase = "failed";
         await page.getByRole("button", { name: "Refresh correction" }).click();
         await page.getByRole("button", { name: "Resume correction" }).click();
+        await expect(
+          page.getByText(/Enable correction workers before resuming/),
+        ).toBeVisible();
+        await expect(page.getByText(/Resume not confirmed/)).toHaveCount(0);
+        await page.getByRole("button", { name: "Resume correction" }).click();
         await expect(page.getByText(/Resume not confirmed/)).toBeVisible();
         await page
           .getByRole("alert")
@@ -1202,8 +1212,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         await expect(
           page.getByText(/Correction published at revision 11/),
         ).toBeVisible();
-        expect(resumeKeys).toHaveLength(2);
-        expect(resumeKeys[0]).toBe(resumeKeys[1]);
+        expect(resumeKeys).toHaveLength(3);
+        expect(resumeKeys[1]).toBe(resumeKeys[2]);
       }
       expect(keys).toHaveLength(2);
       expect(keys[0]).toBeTruthy();

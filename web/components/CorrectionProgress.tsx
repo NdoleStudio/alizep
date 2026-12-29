@@ -5,6 +5,7 @@ import { Alert, Button, Stack, Typography } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 
 export function CorrectionProgress({
@@ -83,6 +84,9 @@ export function CorrectionProgress({
       void client.invalidateQueries({ queryKey: [name, id] });
   }, [client, id, job?.state]);
   const failed = job?.state === "failed";
+  const workersDisabled =
+    resume.error instanceof ApiError &&
+    resume.error.code === "jobs_unavailable";
   return (
     <Alert
       severity={
@@ -109,7 +113,9 @@ export function CorrectionProgress({
           {job.failure === "stale_revision"
             ? "The ledger changed. Review the latest journals before submitting again."
             : job.failure === "delivery_exhausted"
-              ? "Delivery stopped. An administrator can resume this correction."
+              ? workersDisabled
+                ? "Delivery stopped. Enable correction workers before resuming."
+                : "Delivery stopped. An administrator can resume this correction."
               : `Correction failed: ${job.failure ?? "unknown"}. No changes published.`}
         </Typography>
       ) : (
@@ -118,7 +124,7 @@ export function CorrectionProgress({
           {job.sourceRevision}. Not yet published.
         </Typography>
       )}
-      {resume.isError && failed && (
+      {resume.isError && failed && !workersDisabled && (
         <Typography>
           Resume not confirmed. Refresh the status before retrying.
         </Typography>
