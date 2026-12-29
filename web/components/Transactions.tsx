@@ -1,0 +1,245 @@
+"use client";
+
+import { useAuth } from "@clerk/react";
+import {
+  Alert,
+  Box,
+  Button,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useApi } from "@/lib/use-api";
+import { useWorkspace } from "@/components/WorkspaceBoundary";
+import {
+  TransactionEditor,
+  type Proposal,
+} from "@/components/TransactionEditor";
+import type { JournalGroupItem } from "@/lib/generated/api";
+
+type Cursor = { after: string; revision: string | number };
+
+export function Transactions() {
+  const { id } = useWorkspace();
+  const api = useApi();
+  const admin = useAuth().orgRole === "org:admin";
+  const [filter, setFilter] = useState("");
+  const [selected, setSelected] = useState<JournalGroupItem | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [unresolved, setUnresolved] = useState<Proposal | null>(null);
+  const [posted, setPosted] = useState<string | null>(null);
+  const history = useInfiniteQuery({
+    queryKey: ["transactions", id, filter],
+    initialPageParam: undefined as Cursor | undefined,
+    queryFn: async ({ pageParam, signal }) =>
+      (
+        await api.journals.listJournalGroups(
+          id,
+          { reference: filter || undefined, ...pageParam },
+          { signal },
+        )
+      ).data,
+    getNextPageParam: (page) =>
+      page.next ? { after: page.next, revision: page.revision } : undefined,
+  });
+  return (
+    <Stack spacing={2}>
+      <Stack
+        component="form"
+        direction="row"
+        sx={{ gap: 1.5, flexWrap: "wrap" }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          setFilter(
+            String(new FormData(e.currentTarget).get("reference")).trim(),
+          );
+        }}
+      >
+        <TextField
+          size="small"
+          type="search"
+          label="Exact reference"
+          name="reference"
+          sx={{ flex: "1 1 180px" }}
+        />
+        <Button type="submit" variant="outlined">
+          Search
+        </Button>
+        {admin && (
+          <Button
+            variant="contained"
+            onClick={() => {
+              setPosted(null);
+              setEditing(true);
+            }}
+          >
+            {unresolved ? "Resume posting" : "New transaction"}
+          </Button>
+        )}
+      </Stack>
+      {unresolved && !editing && (
+        <Alert severity="warning" sx={{ overflowWrap: "anywhere" }}>
+          Posting {unresolved.body.reference} is unconfirmed. Resume here before
+          leaving this page to retry without duplicating it.
+        </Alert>
+      )}
+      {posted && (
+        <Alert severity="success" onClose={() => setPosted(null)}>
+          Posted {posted}.
+        </Alert>
+      )}
+      {history.isPending && (
+        <Typography role="status">Loading transactions…</Typography>
+      )}
+      {history.isError && (
+        <Alert
+          severity="error"
+          action={<Button onClick={() => void history.refetch()}>Retry</Button>}
+        >
+          Unable to load transactions.
+        </Alert>
+      )}
+      {history.isSuccess && !history.data.pages[0].items.length && (
+        <Typography>No transactions found.</Typography>
+      )}
+      {history.data?.pages
+        .flatMap((p) => p.items)
+        .map((item) => (
+          <Box
+            key={item.id}
+            sx={{
+              borderTop: 1,
+              borderColor: "divider",
+              pt: 2,
+              overflowWrap: "anywhere",
+            }}
+          >
+            <Button
+              sx={{ textTransform: "none", fontSize: "1rem", px: 0 }}
+              onClick={() => setSelected(item)}
+            >
+              {item.reference}
+            </Button>
+            {item.description && (
+              <Typography variant="body2" color="text.secondary">
+                {item.description}
+              </Typography>
+            )}
+          </Box>
+        ))}
+      {history.hasNextPage && (
+        <Button
+          disabled={history.isFetching}
+          onClick={() => void history.fetchNextPage()}
+        >
+          Load more transactions
+        </Button>
+      )}
+      {selected && (
+        <GroupDetails group={selected} close={() => setSelected(null)} />
+      )}
+      {editing && admin && (
+        <TransactionEditor
+          close={() => setEditing(false)}
+          posted={setPosted}
+          unresolved={unresolved}
+          retain={setUnresolved}
+        />
+      )}
+    </Stack>
+  );
+}
+
+function GroupDetails({
+  group,
+  close,
+}: {
+  group: JournalGroupItem;
+  close: () => void;
+}) {
+  const { id, baseCurrency } = useWorkspace();
+  const api = useApi();
+  const [index, setIndex] = useState(0);
+  const query = useQuery({
+    queryKey: ["group", id, group.id],
+    queryFn: async ({ signal }) =>
+      (await api.journals.getJournalGroup(id, group.id, { signal })).data,
+  });
+  const journals = query.data?.journals ?? [];
+  const journalId = journals[index];
+  const detail = useQuery({
+    queryKey: ["journal", id, journalId],
+    enabled: !!journalId,
+    queryFn: async ({ signal }) =>
+      (await api.journals.getJournal(id, journalId, undefined, { signal }))
+        .data,
+  });
+  return (
+    <Dialog
+      open
+      onClose={close}
+      fullWidth
+      maxWidth="sm"
+      aria-labelledby="group-title"
+    >
+      <DialogTitle id="group-title" sx={{ overflowWrap: "anywhere" }}>
+        {group.reference}
+      </DialogTitle>
+      <DialogContent dividers>
+        {query.isError || detail.isError ? (
+          <Alert severity="error">This journal is unavailable or voided.</Alert>
+        ) : detail.isPending ? (
+          <Typography role="status">Loading entries…</Typography>
+        ) : (
+          <Stack spacing={2} sx={{ overflowWrap: "anywhere" }}>
+            <Typography>
+              {detail.data.kind} · {detail.data.effectiveAt}
+            </Typography>
+            {detail.data.entries.map((line) => (
+              <Box
+                key={line.ordinal}
+                sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}
+              >
+                <Typography>{line.accountId}</Typography>
+                {line.statementReference && (
+                  <Typography variant="body2" color="text.secondary">
+                    {line.statementReference}
+                  </Typography>
+                )}
+                <Typography sx={{ fontVariantNumeric: "tabular-nums" }}>
+                  {line.native} {line.currency} · Book: {line.book}{" "}
+                  {baseCurrency}
+                </Typography>
+              </Box>
+            ))}
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions>
+        {journals.length > 1 && (
+          <>
+            <Button disabled={!index} onClick={() => setIndex(index - 1)}>
+              Previous
+            </Button>
+            <Typography>
+              {index + 1} / {journals.length}
+            </Typography>
+            <Button
+              disabled={index >= journals.length - 1}
+              onClick={() => setIndex(index + 1)}
+            >
+              Next
+            </Button>
+          </>
+        )}
+        <Button onClick={close}>Close</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
