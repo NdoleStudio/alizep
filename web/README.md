@@ -304,6 +304,9 @@ with the same command key while the review remains open. For a collection or
 expense, **Correct amount** replaces only the amount after a reason and review.
 The original effective instant, accounts, fees, rate settings and provider
 references are preserved. The API checks the journal version and linked refunds.
+For linked changes within a group, use **Include in correction** on each
+journal, then review the selected amounts or voids together. A single reason
+and idempotency key cover the entire correction, up to 50 journals.
 Reports shows
 the last published daily movements for a workspace-local day, with the
 source and ledger revisions displayed separately. Admins can publish a

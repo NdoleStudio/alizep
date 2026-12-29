@@ -5,10 +5,12 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
+  FormControlLabel,
   Stack,
   TextField,
   Typography,
@@ -21,7 +23,10 @@ import {
   TransactionEditor,
   type Proposal,
 } from "@/components/TransactionEditor";
-import type { JournalGroupItem } from "@/lib/generated/api";
+import type {
+  JournalGroupItem,
+  JournalPostingResponse,
+} from "@/lib/generated/api";
 import {
   JournalActionDialog,
   type JournalAction,
@@ -194,6 +199,7 @@ function GroupDetails({
   const { id, baseCurrency } = useWorkspace();
   const api = useApi();
   const [index, setIndex] = useState(0);
+  const [chosen, setChosen] = useState<JournalPostingResponse[]>([]);
   const query = useQuery({
     queryKey: ["group", id, group.id],
     queryFn: async ({ signal }) =>
@@ -231,59 +237,87 @@ function GroupDetails({
             </Typography>
             {act && detail.data.facts && (
               <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
-                {["expense", "collection"].includes(detail.data.kind) && (
+                {journals.length > 1 && (
+                  <FormControlLabel
+                    label="Include in correction"
+                    control={
+                      <Checkbox
+                        checked={chosen.some(
+                          (item) => item.id === detail.data.id,
+                        )}
+                        disabled={
+                          chosen.length >= 50 &&
+                          !chosen.some((item) => item.id === detail.data.id)
+                        }
+                        onChange={(_, checked) => {
+                          const journal = detail.data;
+                          setChosen((items) =>
+                            checked
+                              ? [...items, journal]
+                              : items.filter((item) => item.id !== journal.id),
+                          );
+                        }}
+                      />
+                    }
+                  />
+                )}
+                {!chosen.length && (
                   <>
+                    {["expense", "collection"].includes(detail.data.kind) && (
+                      <>
+                        <Button
+                          onClick={() =>
+                            act({
+                              kind: "correction",
+                              journal: detail.data,
+                              reference: group.reference,
+                            })
+                          }
+                        >
+                          Correct amount
+                        </Button>
+                        <Button
+                          onClick={() =>
+                            act({
+                              kind: "refund",
+                              journal: detail.data,
+                              reference: group.reference,
+                            })
+                          }
+                        >
+                          Refund
+                        </Button>
+                      </>
+                    )}
+                    {detail.data.facts.fees.map((fee, i) => (
+                      <Button
+                        key={i}
+                        onClick={() =>
+                          act({
+                            kind: "recovery",
+                            feeIndex: i,
+                            journal: detail.data,
+                            reference: group.reference,
+                          })
+                        }
+                      >
+                        Recover fee {i + 1} ({fee.amount})
+                      </Button>
+                    ))}
                     <Button
+                      color="error"
                       onClick={() =>
                         act({
-                          kind: "correction",
+                          kind: "void",
                           journal: detail.data,
                           reference: group.reference,
                         })
                       }
                     >
-                      Correct amount
-                    </Button>
-                    <Button
-                      onClick={() =>
-                        act({
-                          kind: "refund",
-                          journal: detail.data,
-                          reference: group.reference,
-                        })
-                      }
-                    >
-                      Refund
+                      Void journal
                     </Button>
                   </>
                 )}
-                {detail.data.facts.fees.map((fee, i) => (
-                  <Button
-                    key={i}
-                    onClick={() =>
-                      act({
-                        kind: "recovery",
-                        feeIndex: i,
-                        journal: detail.data,
-                        reference: group.reference,
-                      })
-                    }
-                  >
-                    Recover fee {i + 1} ({fee.amount})
-                  </Button>
-                ))}
-                <Button
-                  color="error"
-                  onClick={() =>
-                    act({
-                      kind: "void",
-                      journal: detail.data,
-                      reference: group.reference,
-                    })
-                  }
-                >
-                  Void journal
-                </Button>
               </Stack>
             )}
             {detail.data.entries.map((line) => (
@@ -306,7 +340,24 @@ function GroupDetails({
           </Stack>
         )}
       </DialogContent>
-      <DialogActions>
+      <DialogActions sx={{ flexWrap: "wrap", rowGap: 1 }}>
+        {act && chosen.length > 0 && (
+          <Button
+            disabled={chosen.length < 2}
+            onClick={() =>
+              act({
+                kind: "changes",
+                journal: chosen[0],
+                selected: chosen,
+                reference: group.reference,
+              })
+            }
+          >
+            {chosen.length === 1
+              ? "Select another journal"
+              : `Correct ${chosen.length} journals`}
+          </Button>
+        )}
         {journals.length > 1 && (
           <>
             <Button disabled={!index} onClick={() => setIndex(index - 1)}>
