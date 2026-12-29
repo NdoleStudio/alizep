@@ -170,6 +170,85 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("members read exact statement balances and keep the revision when paging", async ({
+    page,
+  }) => {
+    await fixture(page);
+    await page.route("https://api.alizep.test/**/accounts", (route) =>
+      route.fulfill({
+        json: {
+          revision: 7,
+          next: null,
+          items: [
+            {
+              id: "cash",
+              name: "Cash wallet",
+              code: "CASH",
+              kind: "wallet",
+              classification: "asset",
+              currency: "NGN",
+              native: "20.00",
+              book: "10.00",
+              archived: false,
+            },
+          ],
+        },
+      }),
+    );
+    await page.route(
+      "https://api.alizep.test/**/accounts/cash/statement?*",
+      async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        const second = params.get("after") === "cursor";
+        if (second) expect(params.get("revision")).toBe("7");
+        await route.fulfill({
+          json: {
+            accountId: "cash",
+            currency: "NGN",
+            baseCurrency: "XAF",
+            timeZone: "Africa/Douala",
+            revision: 7,
+            openingNative: "0.00",
+            openingBook: "0.00",
+            closingNative: "20.00",
+            closingBook: "10.00",
+            items: [
+              {
+                journalId: second ? "b" : "a",
+                ordinal: 1,
+                effectiveAt: "2026-12-10T20:00:00Z",
+                reference: second ? "Payment B" : "Payment A",
+                native: "10.00",
+                book: "5.00",
+                runningNative: second ? "20.00" : "10.00",
+                runningBook: second ? "10.00" : "5.00",
+              },
+            ],
+            next: second ? null : "cursor",
+          },
+        });
+      },
+    );
+    await page.goto("/tests/browser/index.html?page=accounts&scenario=member");
+    const trigger = page.getByRole("button", {
+      name: "View statement for Cash wallet",
+    });
+    await trigger.focus();
+    await trigger.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Payment A")).toBeVisible();
+    await dialog.getByRole("button", { name: "Load more entries" }).click();
+    await expect(dialog.getByText("Payment B")).toBeVisible();
+    await expect(dialog.getByText("Payment A")).toBeVisible();
+    await expect(dialog.getByText("20.00 NGN", { exact: true })).toHaveCount(2);
+    await expect(
+      dialog.getByText("10.00 XAF book", { exact: true }),
+    ).toBeVisible();
+    await noOverflow(page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
   test("account chart preserves exact values and restricts changes to admins", async ({
     page,
   }) => {
