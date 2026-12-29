@@ -236,6 +236,46 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Offline_sale_proposal_replays_once_and_reconciles_to_published_profit()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var accounts = new[]
+        {
+            await Account(admin, root, "COLLECTIONS", "wallet", "asset", "XAF"),
+            await Account(admin, root, "PROVIDER", "wallet", "asset", "XAF"),
+            await Account(admin, root, "SALES", "category", "income"),
+            await Account(admin, root, "PROCESSOR", "category", "expense"),
+            await Account(admin, root, "COST", "category", "expense"),
+            await Account(admin, root, "FULFILMENT", "category", "expense")
+        };
+        var fixture = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "sale.json"), Ct);
+        for (var index = 0; index < accounts.Length; index++)
+            fixture = fixture.Replace($"00000000-0000-4000-8000-{index + 2:D12}", accounts[index].ToString(), StringComparison.Ordinal);
+        var proposal = JsonSerializer.Deserialize<JsonElement>(fixture);
+        var key = Guid.NewGuid();
+        var receipt = await Read(await Post(admin, root + "/groups", proposal, key), HttpStatusCode.Created);
+        Assert.Equal(receipt.GetRawText(), (await Read(await Post(admin, root + "/groups", proposal, key),
+            HttpStatusCode.Created)).GetRawText());
+        await AuthenticationTests.AssertProblem(await Post(admin, root + "/groups", proposal), HttpStatusCode.Conflict, "external_id_exists");
+        var provider = await Read(await admin.GetAsync(root + "/journals/" + receipt.GetProperty("journals")[1], Ct));
+        Assert.Equal("line-5", provider.GetProperty("entries")[0].GetProperty("statementReference").GetString());
+        Assert.Equal("line-7", provider.GetProperty("entries")[2].GetProperty("statementReference").GetString());
+        var report = root + "/reports/daily-movements";
+        await Read(await Post(admin, report, new { date = "2026-10-01" }), HttpStatusCode.Created);
+        var day = await Read(await admin.GetAsync(report + "?date=2026-10-01", Ct));
+        Assert.Equal("68.00", day.GetProperty("operating").GetProperty("profit").GetString());
+        var movements = day.GetProperty("items").EnumerateArray().ToDictionary(x => x.GetProperty("accountId").GetGuid());
+        Assert.Equal("7138.00", movements[accounts[0]].GetProperty("nativeNet").GetString());
+        Assert.Equal("-7070.00", movements[accounts[1]].GetProperty("nativeNet").GetString());
+        await using var db = database.CreateContext();
+        Assert.Equal(2, await db.Journals.CountAsync(x => x.OrganisationId == org, Ct));
+        Assert.Equal(7, await db.JournalEntries.CountAsync(x => x.OrganisationId == org, Ct));
+    }
+
+    [Fact]
     public async Task Order_groups_two_balanced_journals_and_updates_both_wallets()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

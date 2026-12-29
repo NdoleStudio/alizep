@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  rmdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -89,6 +95,8 @@ test("CLI emits only a proposal or a redacted exception, never both", (t) => {
 
 test("maps the confirmed sale to two journal requests and preserves all eight source IDs", () => {
   const result = proposal(scope, group);
+  const fixture = new URL("./fixtures/sale.json", import.meta.url);
+  assert.deepEqual(result.body, JSON.parse(readFileSync(fixture, "utf8")));
   assert.deepEqual(proposal(scope, group.toReversed()), result);
   assert.equal(result.body.externalId, oid(1));
   assert.deepEqual(result.grouping, [oid(1), oid(2)]);
