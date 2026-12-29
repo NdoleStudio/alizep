@@ -61,6 +61,32 @@ observe recovery and verify no partial report becomes visible. Test application
 rollback with the upgraded schema before the maintenance window. Do not
 perform synthetic writes in a customer ledger.
 
+## Manual Pages release
+
+The `pages.yml` workflow has no push or PR trigger. Leave the repository
+variable `ALIZEP_PAGES_RELEASE_ENABLED` unset until an operator has approval
+and has configured all of the following:
+
+- An existing Cloudflare Pages Direct Upload project with production branch
+  `main`, no automatic Git deployment and the approved custom domain.
+- A GitHub `pages-production` environment restricted to `main` with required
+  reviewers, self-review disabled and no bypass. Scope the Pages Edit token
+  to the intended Cloudflare account and store it **only** as environment
+  secret `CLOUDFLARE_API_TOKEN`. Do not put production secrets at repository
+  scope.
+- Environment variables `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_PAGES_PROJECT`,
+  `NEXT_PUBLIC_API_URL` (exact HTTPS origin) and
+  `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (production publishable key).
+
+Once separately authorised, set the repository variable to `true`, dispatch
+**Release static web to Cloudflare Pages** on `main` with the full reviewed
+SHA and require approval for that specific release. A skipped job is not a
+deployment. The workflow requires passing main CI, rebuilds with the public
+values, verifies the static export and checks the main head again before upload.
+Use the recorded Cloudflare deployment ID to verify the live site, then
+disable the repository switch. This workflow does not deploy Cloud Run, change
+the database or enable financial writes.
+
 ## Freeze and decision
 
 1. Obtain explicit cutover approval. Record the UTC freeze time. Stop legacy

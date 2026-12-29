@@ -26,6 +26,8 @@ jobs:
           dotnet-version: 10.0.401
       - name: Verify offline native reconciliation with synthetic records
         run: node --test scripts/migration/native-reconciliation.test.mjs
+      - name: Test Pages release guards without deployment credentials
+        run: node --test scripts/pages/verify.test.mjs
       - name: Configure offline build values (not authentication credentials)
         shell: pwsh
         run: |
