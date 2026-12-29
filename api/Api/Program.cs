@@ -71,6 +71,7 @@ app.MapAccountEndpoints();
 app.MapRateEndpoints();
 app.MapJournalEndpoints();
 app.MapDailyMovementEndpoints();
+app.MapStatementEndpoints();
 app.MapClerkWebhookEndpoint();
 app.MapGet("/health/live", () => Results.Ok(new { status = "ok" }))
     .AllowAnonymous().ExcludeFromDescription();

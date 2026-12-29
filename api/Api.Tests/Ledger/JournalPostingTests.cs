@@ -51,6 +51,51 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Statement_pins_running_balances_across_pages_and_a_new_posting()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        using var member = app.ClerkClient(clerk, "member");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "NGN");
+        var expense = await Account(admin, path, "COST", "category", "expense");
+        var spend = new { kind = "expense", walletId = wallet, categoryId = expense, effectiveAt = Later, amount = "150", rate = "0.6" };
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "order", journals = new object[]
+            {
+                new { kind = "openingFunds", walletId = wallet, effectiveAt = Start, amount = "100", baseValue = "50" },
+                spend, spend with { amount = "10" }
+            }
+        }), HttpStatusCode.Created);
+        var route = path + $"/accounts/{wallet}/statement?from={Later}&until=2026-10-03T00:00:00Z";
+        var first = await Read(await member.GetAsync(route + "&limit=1", Ct));
+        Assert.Equal("100.00", first.GetProperty("openingNative").GetString());
+        Assert.Equal("50.00", first.GetProperty("openingBook").GetString());
+        Assert.Equal("0.00", first.GetProperty("items")[0].GetProperty("runningNative").GetString());
+        var cursor = first.GetProperty("next").GetString();
+        var revision = group.GetProperty("revision").GetInt64();
+        await Read(await Post(admin, path + "/groups", new { reference = "late", journals = new[] { spend with { amount = "5" } } }),
+            HttpStatusCode.Created);
+        using var key = ApiKeyTests.KeyClient(app, (await ApiKeyTests.Create(admin, id)).Token);
+        var second = await Read(await key.GetAsync(route + $"&after={cursor}&revision={revision}", Ct));
+        Assert.Equal(2, second.GetProperty("items").GetArrayLength());
+        Assert.Equal("-30.00", second.GetProperty("items")[0].GetProperty("runningBook").GetString());
+        Assert.Equal("-60.00", second.GetProperty("items")[1].GetProperty("runningNative").GetString());
+        Assert.Equal("-36.00", second.GetProperty("closingBook").GetString());
+        Assert.Equal("-65.00", (await Read(await member.GetAsync(route, Ct))).GetProperty("closingNative").GetString());
+        var empty = await Read(await member.GetAsync(path + $"/accounts/{wallet}/statement?from=2026-10-01T01:00:00Z&until={Later}", Ct));
+        Assert.Empty(empty.GetProperty("items").EnumerateArray());
+        Assert.Equal("50.00", empty.GetProperty("closingBook").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.GetAsync(route + $"&after={cursor}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.GetAsync(route + $"&after=invalid&revision={revision}", Ct)).StatusCode);
+        using var outsider = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(route, Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task Refunds_bound_principal_and_actual_fee_recoveries_separately_after_category_archive()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
