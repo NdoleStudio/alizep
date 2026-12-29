@@ -38,7 +38,7 @@ internal sealed class PostgresJournalRepository(AlizepDbContext db) : IJournalRe
         if (version is null || version.Kind == "void")
             return null;
         var journal = await db.Journals.AsNoTracking().SingleAsync(x => x.OrganisationId == org && x.Id == id, ct);
-        var valuation = await db.JournalValuations.AsNoTracking().Where(x => x.OrganisationId == org
+        var valuation = await db.PublishedValuations.Where(x => x.OrganisationId == org
                 && x.VersionId == version.Id && x.Revision <= revision)
             .OrderByDescending(x => x.Revision).FirstAsync(ct);
         var entries = await db.JournalEntries.AsNoTracking().Where(x => x.OrganisationId == org && x.ValuationId == valuation.Id)

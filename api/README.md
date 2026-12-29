@@ -157,6 +157,22 @@ It conservatively includes later activity on both sides of transfers. If more
 than 1,000 journals are involved, `409 replay_requires_background` leaves the
 ledger unchanged. Read the old revision to inspect a voided posting.
 
+### Staged valuation visibility
+
+`JournalValuations` is a write table. Read financial history through
+`PublishedValuations`, which combines direct revisions with completed batches.
+Private batch valuations reference existing journal versions and have no
+direct revision. They use the same balanced-entry and non-void constraints
+as immediate postings. Initial valuations for new journal versions are still
+required in the transaction creating those versions.
+
+Publish a batch only with its dedicated `journals.replayed` revision, one
+above the pinned source. Published batches cannot be reassigned or extended.
+The downgrade refuses to discard batches. The database visibility mechanism
+does not itself execute background replay; the synchronous ceiling remains.
+Apply the schema explicitly before rolling out readers that depend on the view.
+Do not enable batched writes while older readers still serve requests.
+
 ## Explicit ledger workload
 
 From the repository root with the pinned .NET SDK and Docker, run the

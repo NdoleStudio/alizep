@@ -22,6 +22,34 @@ public sealed class DailyMovementTests(PostgresFixture database)
     private const string NextInstant = "2026-10-02T04:00:00Z";
 
     [Fact]
+    public async Task Published_empty_batches_and_replay_revision_identity_are_immutable()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await WorkspaceAsync(admin);
+        await CreateAccountAsync(admin, $"/v1/organisations/{org}", "CASH", "wallet", "asset", "XAF");
+        await using var db = database.CreateContext();
+        var source = await db.LedgerRevisions.Where(x => x.OrganisationId == org).MaxAsync(x => x.Number, Ct);
+        var batch = new ValuationBatch { OrganisationId = org, SourceRevision = source };
+        db.ValuationBatches.Add(batch);
+        await db.SaveChangesAsync(Ct);
+        db.LedgerRevisions.Add(new LedgerRevision
+        {
+            OrganisationId = org, Number = source + 1, ActorId = "test", Operation = "journals.replayed",
+            RecordedAt = app.Clock.GetUtcNow(), ChangedIds = []
+        });
+        batch.PublishedRevision = source + 1;
+        await db.SaveChangesAsync(Ct);
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.ValuationBatches
+            .Where(x => x.OrganisationId == org && x.Id == batch.Id).ExecuteDeleteAsync(Ct));
+        foreach (var (number, operation) in new[] { (source, "journals.replayed"), (source + 1, "other") })
+            await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.LedgerRevisions
+                .Where(x => x.OrganisationId == org && x.Number == number)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Operation, operation), Ct));
+        Assert.True(await db.ValuationBatches.AnyAsync(x => x.OrganisationId == org && x.PublishedRevision == source + 1, Ct));
+    }
+
+    [Fact]
     public async Task Monthly_totals_require_all_days_at_one_revision_and_keep_the_last_complete_month()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
@@ -230,8 +258,10 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal(1, await db.DailyMovementReports.CountAsync(x => x.OrganisationId == id, Ct));
     }
 
-    [Fact]
-    public async Task Restated_version_leaves_prior_snapshot_intact_and_replaces_the_day_contribution()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restated_version_leaves_prior_snapshot_intact_and_replaces_the_day_contribution(bool staged)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
@@ -261,7 +291,9 @@ public sealed class DailyMovementTests(PostgresFixture database)
         var version = await db.JournalVersions.SingleAsync(x => x.OrganisationId == id && x.Kind == "expense", Ct);
         var valuation = await db.JournalValuations.SingleAsync(x => x.OrganisationId == id && x.VersionId == version.Id, Ct);
         var entries = await db.JournalEntries.Where(x => x.OrganisationId == id && x.ValuationId == valuation.Id).ToArrayAsync(Ct);
-        var repriced = new JournalValuation { OrganisationId = id, VersionId = version.Id, Revision = old + 1 };
+        var batch = new ValuationBatch { OrganisationId = id, SourceRevision = old };
+        var repriced = new JournalValuation { OrganisationId = id, VersionId = version.Id,
+            Revision = staged ? null : old + 1, BatchId = staged ? batch.Id : null };
         var repricedEntries = entries.Select(entry => new JournalEntry
         {
             OrganisationId = id, ValuationId = repriced.Id, Ordinal = entry.Ordinal, AccountId = entry.AccountId,
@@ -269,10 +301,54 @@ public sealed class DailyMovementTests(PostgresFixture database)
             Book = entry.AccountId == wallet ? entry.Book : entry.AccountId == cost ? 14m : -4m,
             Economic = entry.AccountId == wallet ? -14m : entry.AccountId == cost ? 14m : 0m
         }).ToArray();
-        db.LedgerRevisions.Add(Revision(repriced.Revision, "journal.revalued"));
         db.JournalValuations.Add(repriced);
         db.JournalEntries.AddRange(repricedEntries);
+        var journal = root + "/journals/" + version.JournalId;
+        if (staged)
+        {
+            db.ValuationBatches.Add(batch);
+            await db.SaveChangesAsync(Ct);
+            await using (var rejected = database.CreateContext())
+            await using (var tx = await rejected.Database.BeginTransactionAsync(Ct))
+            {
+                rejected.LedgerRevisions.Add(Revision(old + 1, "journals.replayed"));
+                await rejected.SaveChangesAsync(Ct);
+                var missing = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => tx.CommitAsync(Ct));
+                Assert.Contains("same transaction", missing.MessageText);
+            }
+            await using (var rejected = database.CreateContext())
+            await using (var tx = await rejected.Database.BeginTransactionAsync(Ct))
+            {
+                rejected.LedgerRevisions.Add(Revision(old + 1, "unrelated"));
+                await rejected.SaveChangesAsync(Ct);
+                var mismatch = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+                    rejected.ValuationBatches.Where(x => x.OrganisationId == id && x.Id == batch.Id)
+                        .ExecuteUpdateAsync(set => set.SetProperty(x => x.PublishedRevision, old + 1), Ct));
+                Assert.Contains("dedicated replay revision", mismatch.MessageText);
+            }
+            var privateResult = await ReadAsync(await admin.GetAsync(journal, Ct));
+            Assert.Equal(old, privateResult.GetProperty("revision").GetInt64());
+            Assert.Equal("12.00", privateResult.GetProperty("entries").EnumerateArray()
+                .Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("book").GetString());
+            batch.PublishedRevision = old + 1;
+        }
+        db.LedgerRevisions.Add(Revision(old + 1, staged ? "journals.replayed" : "journal.revalued"));
         await db.SaveChangesAsync(Ct);
+        var published = await ReadAsync(await admin.GetAsync(journal, Ct));
+        Assert.Equal(old + 1, published.GetProperty("revision").GetInt64());
+        Assert.Equal("14.00", published.GetProperty("entries").EnumerateArray()
+            .Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("book").GetString());
+        if (staged)
+        {
+            var immutable = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+                db.JournalEntries.Where(x => x.OrganisationId == id && x.ValuationId == repriced.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(x => x.StatementReference, "changed"), Ct));
+            Assert.Contains("immutable", immutable.MessageText);
+            var republish = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+                db.ValuationBatches.Where(x => x.OrganisationId == id && x.Id == batch.Id)
+                    .ExecuteUpdateAsync(set => set.SetProperty(x => x.PublishedRevision, (long?)null), Ct));
+            Assert.Contains("republished", republish.MessageText);
+        }
         var latestComplete = await ReadAsync(await admin.GetAsync(route + "?date=" + Day, Ct));
         Assert.Equal(old, latestComplete.GetProperty("sourceRevision").GetInt64());
         Assert.Equal(old + 1, latestComplete.GetProperty("ledgerRevision").GetInt64());

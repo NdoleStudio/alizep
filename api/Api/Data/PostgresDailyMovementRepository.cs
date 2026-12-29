@@ -158,7 +158,7 @@ internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDai
                 sum(greatest(e."Book", 0)) AS "BookDebit", sum(greatest(-e."Book", 0)) AS "BookCredit"
             FROM "JournalVersions" AS v
             JOIN LATERAL (
-                SELECT a."Id" FROM "JournalValuations" AS a
+                SELECT a."Id" FROM "PublishedValuations" AS a
                 WHERE a."OrganisationId" = v."OrganisationId" AND a."VersionId" = v."Id" AND a."Revision" <= {revision}
                 ORDER BY a."Revision" DESC
                 LIMIT 1
