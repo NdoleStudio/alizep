@@ -21,6 +21,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import Close from "@mui/icons-material/Close";
+import AssessmentOutlined from "@mui/icons-material/AssessmentOutlined";
 import ReceiptLongOutlined from "@mui/icons-material/ReceiptLongOutlined";
 import CurrencyExchange from "@mui/icons-material/CurrencyExchange";
 import AccountBalanceOutlined from "@mui/icons-material/AccountBalanceOutlined";
@@ -34,6 +35,7 @@ const links = [
   { href: "/dashboard/", label: "Workspace", icon: HomeOutlined },
   { href: "/accounts/", label: "Accounts", icon: AccountBalanceOutlined },
   { href: "/transactions/", label: "Transactions", icon: ReceiptLongOutlined },
+  { href: "/reports/", label: "Reports", icon: AssessmentOutlined },
   { href: "/rates/", label: "Exchange rates", icon: CurrencyExchange },
   { href: "/settings/", label: "Settings", icon: SettingsOutlined },
 ];

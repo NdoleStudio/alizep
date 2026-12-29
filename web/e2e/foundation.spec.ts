@@ -22,6 +22,7 @@ test.describe("static export (no live authentication claim)", () => {
     ["/accounts/", "Accounts"],
     ["/rates/", "Exchange rates"],
     ["/transactions/", "Transactions"],
+    ["/reports/", "Daily movements"],
     ["/onboarding/", "Set up workspace"],
     ["/settings/", "Settings"],
   ]) {
@@ -172,6 +173,114 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("daily reports keep the selected publication across pages and restrict publication", async ({
+    page,
+  }) => {
+    await fixture(page);
+    let published = false;
+    const publicationKeys: string[] = [];
+    await page.route("https://api.alizep.test/**/accounts**", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            { id: "a", code: "CASH", name: "Cash wallet" },
+            { id: "b", code: "FEES", name: "Fees" },
+          ],
+          revision: 3,
+          next: null,
+        },
+      }),
+    );
+    await page.route(
+      "https://api.alizep.test/**/reports/daily-movements**",
+      async (route) => {
+        const req = route.request();
+        if (req.method() === "POST") {
+          expect(req.headers()["idempotency-key"]).toMatch(/^[a-f0-9-]{36}$/);
+          expect(req.postDataJSON()).toEqual({ date: "2026-10-01" });
+          publicationKeys.push(req.headers()["idempotency-key"]);
+          if (publicationKeys.length === 1)
+            return route.fulfill({
+              status: 201,
+              contentType: "application/json",
+              body: "{",
+            });
+          if (publicationKeys.length === 2)
+            return route.fulfill({
+              status: 408,
+              json: { title: "Request timeout" },
+            });
+          published = true;
+          return route.fulfill({
+            status: 201,
+            json: { id: "report", date: "2026-10-01", sourceRevision: 2 },
+          });
+        }
+        const params = new URL(req.url()).searchParams;
+        if (!published)
+          return route.fulfill({
+            status: 404,
+            json: { title: "Not found", code: "not_found" },
+          });
+        const second = params.has("after");
+        if (second) expect(params.get("publicationId")).toBe("report");
+        await route.fulfill({
+          json: {
+            id: "report",
+            date: "2026-10-01",
+            baseCurrency: "XAF",
+            sourceRevision: 2,
+            ledgerRevision: second ? 3 : 2,
+            timeZone: "Africa/Douala",
+            publicationRecordedAt: "2026-10-02T08:00:00Z",
+            sourceRecordedAt: "2026-10-02T07:00:00Z",
+            items: [
+              {
+                accountId: second ? "b" : "a",
+                currency: "NGN",
+                nativeDebit: "0.00",
+                nativeCredit: "20.00",
+                nativeNet: "-20.00",
+                bookDebit: "0.00",
+                bookCredit: "10.00",
+                bookNet: "-10.00",
+              },
+            ],
+            next: second ? null : "a",
+          },
+        });
+      },
+    );
+    for (const scenario of ["member", "admin"]) {
+      await page.goto(
+        `/tests/browser/index.html?page=reports&scenario=${scenario}`,
+      );
+      await page.getByLabel("Report date").fill("2026-10-01");
+      await page.getByRole("button", { name: "View day" }).click();
+      await expect(
+        page.getByText("No report published for this day."),
+      ).toBeVisible();
+      const publish = page.getByRole("button", { name: "Publish day" });
+      if (scenario === "member") await expect(publish).toHaveCount(0);
+      else {
+        await publish.click();
+        await expect(page.getByRole("alert")).toBeVisible();
+        await publish.click();
+        await expect(page.getByRole("alert")).toContainText("Request timeout");
+        await publish.click();
+      }
+    }
+    await expect(page.getByText("Cash wallet")).toBeVisible();
+    expect(new Set(publicationKeys).size).toBe(1);
+    await expect(page.getByText(/Ledger revision 2/)).toBeVisible();
+    await page.getByRole("button", { name: "Load more movements" }).click();
+    await expect(page.getByText("Fees", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Ledger revision 3/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Publish day" }),
+    ).toBeVisible();
+    await noOverflow(page);
+  });
   test("replacement preserves a microsecond effective instant", async ({
     page,
   }) => {
