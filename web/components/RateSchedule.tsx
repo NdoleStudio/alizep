@@ -256,6 +256,42 @@ export function RateSchedule() {
                       ? "No applicable rate"
                       : `After: ${change.after} ${baseCurrency}`}
                   </Typography>
+                  {change.impact && (
+                    <Stack
+                      spacing={1}
+                      sx={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      <Typography variant="h2">Historical impact</Typography>
+                      <Typography>
+                        Journals evaluated: {change.impact.journalCount}
+                      </Typography>
+                      <Typography>
+                        Operating profit change:{" "}
+                        {change.impact.operatingProfitChange} {baseCurrency}
+                      </Typography>
+                      <Typography>
+                        Realised FX change: {change.impact.realisedFxChange}{" "}
+                        {baseCurrency}
+                      </Typography>
+                      {change.impact.wallets.map((wallet) => (
+                        <Box
+                          key={wallet.accountId}
+                          sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}
+                        >
+                          <Typography variant="body2" color="text.secondary">
+                            {wallet.accountId}
+                          </Typography>
+                          <Typography>
+                            Native change: {wallet.nativeChange}{" "}
+                            {wallet.currency}
+                          </Typography>
+                          <Typography>
+                            Book change: {wallet.bookChange} {baseCurrency}
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Stack>
+                  )}
                   {preview.isError ? (
                     <Alert severity="error">{message(preview.error)}</Alert>
                   ) : (

@@ -391,6 +391,17 @@ export interface RateChangeRequest {
   rate: string | null;
 }
 
+export interface RateImpact {
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  journalCount: number | string;
+  operatingProfitChange: string;
+  realisedFxChange: string;
+  wallets: RateWalletChange[];
+}
+
 export interface RatePage {
   /**
    * @format int64
@@ -418,6 +429,7 @@ export interface RatePreviewResponse {
   before: string | null;
   after: string | null;
   rate: string | null;
+  impact: null | RateImpact;
 }
 
 export interface RateResponse {
@@ -432,6 +444,14 @@ export interface RateResponse {
    * @pattern ^-?(?:0|[1-9]\d*)$
    */
   revision: number | string;
+}
+
+export interface RateWalletChange {
+  /** @format uuid */
+  accountId: string;
+  currency: string;
+  nativeChange: string;
+  bookChange: string;
 }
 
 export interface StatementItem {

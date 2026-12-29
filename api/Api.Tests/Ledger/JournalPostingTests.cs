@@ -802,7 +802,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
-    public async Task Foreign_expense_posts_realised_fx_and_blocks_changes_requiring_replay()
+    public async Task Historical_rate_preview_and_confirmation_reprice_the_debt_without_changing_old_history()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
@@ -830,13 +830,34 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var detail = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[1].GetGuid(), Ct));
         AssertEntries(detail, ["-50.00", "-30.00", "90.00", "-10.00"]);
         Assert.Equal(schedule.GetProperty("id").GetGuid(), detail.GetProperty("entries")[0].GetProperty("ratePointId").GetGuid());
-        await AuthenticationTests.AssertProblem(await ConfirmRate("0.7"), HttpStatusCode.Conflict, "replay_required");
+        var proposal = await Read(await Post(admin, path + "/rates/preview",
+            new { currency = "NGN", effectiveFrom = Start, rate = "0.7" }));
+        var impact = proposal.GetProperty("impact");
+        Assert.Equal(1, impact.GetProperty("journalCount").GetInt32());
+        Assert.Equal("-15.00", impact.GetProperty("operatingProfitChange").GetString());
+        Assert.Equal("10.00", impact.GetProperty("realisedFxChange").GetString());
+        var change = Assert.Single(impact.GetProperty("wallets").EnumerateArray());
+        Assert.Equal("0.00", change.GetProperty("nativeChange").GetString());
+        Assert.Equal("-5.00", change.GetProperty("bookChange").GetString());
+        var original = group.GetProperty("revision").GetInt64();
+        Assert.Equal(original, (await Read(await admin.GetAsync(path + "/accounts/" + provider, Ct))).GetProperty("revision").GetInt64());
+        var key = Guid.NewGuid();
+        var confirmation = new { previewId = proposal.GetProperty("previewId").GetGuid() };
+        var changed = await Read(await Post(admin, path + "/rates/confirm", confirmation, key));
+        Assert.Equal(changed.GetRawText(), (await Read(await Post(admin, path + "/rates/confirm", confirmation, key))).GetRawText());
+        var journal = path + "/journals/" + group.GetProperty("journals")[1].GetGuid();
+        var restated = await Read(await admin.GetAsync(journal, Ct));
+        AssertEntries(restated, ["-50.00", "-35.00", "105.00", "-20.00"]);
+        Assert.Equal(changed.GetProperty("id").GetGuid(), restated.GetProperty("entries")[0].GetProperty("ratePointId").GetGuid());
+        Assert.Equal(detail.GetRawText(), (await Read(await admin.GetAsync(journal + "?revision=" + original, Ct))).GetRawText());
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/rates/preview",
+            new { currency = "NGN", effectiveFrom = Start, rate = (string?)null }), HttpStatusCode.Conflict, "missing_rate");
         await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups",
             new { reference = "backdated", journals = new[] { expense with { effectiveAt = Start } } }),
             HttpStatusCode.Conflict, "replay_required");
         var wallet = await Read(await admin.GetAsync(path + "/accounts/" + provider, Ct));
         Assert.Equal("-50.00", wallet.GetProperty("native").GetString());
-        Assert.Equal("-30.00", wallet.GetProperty("book").GetString());
+        Assert.Equal("-35.00", wallet.GetProperty("book").GetString());
     }
 
     [Fact]
