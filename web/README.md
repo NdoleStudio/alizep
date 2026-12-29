@@ -8,6 +8,22 @@ workspace content is loaded in the browser. No financial data is invented.
 Building needs public configuration, but no live credentials or Clerk backend
 secret; an offline synthetic publishable key is suitable only for build checks.
 
+## Docker demo
+
+Build the static export with your development publishable key and local API
+URL in `web\.env.local`. From the repository root:
+
+```powershell
+corepack pnpm@12.10.1 --dir web run build
+docker build -t alizep-web:demo web
+docker run -d --name alizep-demo-web -p 127.0.0.1:3000:80 alizep-web:demo
+```
+
+Open `http://localhost:3000`. The API must separately allow this exact origin.
+The image serves the export only. Directory redirects are relative so Clerk
+callbacks keep the mapped port and query string. Rebuild after changing public
+settings. Do not put API secrets in the export.
+
 ## Toolchain and checks
 
 Use Node **24.21.0** (`.node-version`) and **pnpm 12.10.1**. From the repository
