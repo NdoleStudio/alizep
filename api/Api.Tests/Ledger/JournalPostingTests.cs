@@ -66,6 +66,17 @@ public sealed class JournalPostingTests(PostgresFixture database)
         }), HttpStatusCode.Created);
         var original = order.GetProperty("journals")[0].GetGuid();
         var route = path + "/groups/" + order.GetProperty("id").GetGuid() + "/journals";
+        var foreign = await Account(admin, path, "FOREIGN", "wallet", "asset", "NGN");
+        var before = await Read(await admin.GetAsync(path + "/accounts/" + foreign, Ct));
+        var invalid = await Read(await Post(admin, route, new
+        {
+            kind = "customerRefund", effectiveAt = Later, walletId = foreign, amount = "60", refundOf = original, rate = "0.5"
+        }), HttpStatusCode.BadRequest);
+        Assert.True(invalid.GetProperty("errors").TryGetProperty("walletId", out _));
+        var after = await Read(await admin.GetAsync(path + "/accounts/" + foreign, Ct));
+        Assert.Equal(before.GetProperty("revision").GetInt64(), after.GetProperty("revision").GetInt64());
+        Assert.Equal("0.00", after.GetProperty("native").GetString());
+        Assert.Equal("0.00", after.GetProperty("book").GetString());
         foreach (var category in new[] { sales, fee })
             await Read(await Post(admin, path + $"/accounts/{category}/archive", new { }));
         var refund = new { kind = "customerRefund", effectiveAt = Later, walletId = wallet, amount = "60", refundOf = original };
