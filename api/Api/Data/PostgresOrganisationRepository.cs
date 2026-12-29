@@ -46,7 +46,7 @@ internal sealed class PostgresOrganisationRepository(AlizepDbContext db) : IOrga
         db.AuditEvents.Add(audit);
         try
         {
-            await db.SaveChangesAsync(ct);
+            await db.SaveStandaloneAsync(ct);
             return null;
         }
         catch (DbUpdateException error) when (error.InnerException is PostgresException
@@ -55,7 +55,6 @@ internal sealed class PostgresOrganisationRepository(AlizepDbContext db) : IOrga
             ConstraintName: "UX_Organisations_ClerkOrganisationId"
         })
         {
-            db.ChangeTracker.Clear();
             return await db.Organisations.SingleAsync(x => x.ClerkOrganisationId == clerkId, ct);
         }
     }
@@ -69,14 +68,14 @@ internal sealed class PostgresOrganisationRepository(AlizepDbContext db) : IOrga
         if (deletedClerkId is { } clerkId)
         {
             await LockAsync("organisation:" + clerkId, ct);
+            var organisation = await db.Organisations.SingleOrDefaultAsync(x => x.ClerkOrganisationId == clerkId, ct);
             if (!await DeletedAsync(clerkId, ct))
                 db.ClerkDeletions.Add(new ClerkDeletion { ClerkOrganisationId = clerkId, RecordedAt = now });
-            var organisation = await db.Organisations.SingleOrDefaultAsync(x => x.ClerkOrganisationId == clerkId, ct);
             if (organisation is not null)
                 organisation.DisabledAt ??= now;
         }
         db.WebhookReceipts.Add(new WebhookReceipt { Id = messageId, EventType = eventType, ProcessedAt = now });
-        await db.SaveChangesAsync(ct);
+        await db.SaveStandaloneAsync(ct);
         await transaction.CommitAsync(ct);
     }
 

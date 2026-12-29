@@ -56,6 +56,34 @@ public sealed class RepositoryContractTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Cancelled_key_creation_cannot_be_flushed_by_a_later_ledger_commit()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        var id = await ApiKeyTests.Workspace(admin);
+        await using var scope = app.Services.CreateAsyncScope();
+        var keys = scope.ServiceProvider.GetRequiredService<IApiKeyRepository>();
+        var store = scope.ServiceProvider.GetRequiredService<ILedgerStore>();
+        var key = new ApiKey
+        {
+            OrganisationId = id, Name = "cancelled", SecretHash = new byte[32],
+            Scopes = ["financial:read"], CreatedBy = "test", CreatedAt = app.Clock.GetUtcNow()
+        };
+        var audit = new AuditEvent
+        {
+            OrganisationId = id, ActorId = "test", Action = "key.created",
+            TargetId = key.Id.ToString(), RecordedAt = key.CreatedAt
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            keys.CreateAsync(key, audit, new CancellationToken(true)));
+        await using (var transaction = await store.BeginWriteAsync(clerk, ct))
+            await transaction.CommitAsync(ct);
+        Assert.Empty(await keys.ListAsync(id, ct));
+    }
+
+    [Fact]
     public async Task Abandoned_writes_are_not_visible_or_flushed_by_a_later_transaction()
     {
         var ct = TestContext.Current.CancellationToken;

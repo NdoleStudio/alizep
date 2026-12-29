@@ -20,7 +20,7 @@ internal sealed class PostgresApiKeyRepository(AlizepDbContext db) : IApiKeyRepo
     {
         db.ApiKeys.Add(key);
         db.AuditEvents.Add(audit);
-        await db.SaveChangesAsync(ct);
+        await db.SaveStandaloneAsync(ct);
     }
 
     public async Task<bool> RevokeAsync(Guid organisationId, Guid keyId, AuditEvent audit, CancellationToken ct)
@@ -32,7 +32,7 @@ internal sealed class PostgresApiKeyRepository(AlizepDbContext db) : IApiKeyRepo
         if (changed == 0)
             return await matching.AnyAsync(ct);
         db.AuditEvents.Add(audit);
-        await db.SaveChangesAsync(ct);
+        await db.SaveStandaloneAsync(ct);
         await transaction.CommitAsync(ct);
         return true;
     }
