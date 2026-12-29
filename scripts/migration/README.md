@@ -145,7 +145,8 @@ are placeholders). In one `REPEATABLE READ, READ ONLY` transaction:
    Unknown accounts, wrong organisations and missing revisions yield missing
    evidence, not zero balances. Do not accept an export based on row count alone.
 
-The query reads published journal versions and valuations, including wallets
+The query requires the `ValuationPublication` schema migration. It reads
+published journal versions and the `PublishedValuations` view, including wallets
 with no activity. It does not rely on the current balance, checkpoints or
 report aggregates. A void or replacement after the requested revision does
 not alter the selected history.

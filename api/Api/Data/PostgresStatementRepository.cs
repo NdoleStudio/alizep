@@ -19,7 +19,7 @@ internal sealed class PostgresStatementRepository(AlizepDbContext db) : IStateme
         var opening = await OpeningAsync(org, wallet, revision, at, true, ct);
         var through = opening?.Through;
         var versions = db.JournalVersions.Where(x => x.OrganisationId == org && x.Revision <= revision);
-        var valuations = db.JournalValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
+        var valuations = db.PublishedValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
         var entries =
             from entry in db.JournalEntries
             join valuation in valuations on entry.ValuationId equals valuation.Id
@@ -45,7 +45,7 @@ internal sealed class PostgresStatementRepository(AlizepDbContext db) : IStateme
                 SELECT j."Id" AS "JournalId", v."EffectiveAt", j."Sequence", e."Ordinal", g."Reference",
                        e."StatementReference", e."Native", e."Book"
                 FROM "JournalEntries" e
-                JOIN "JournalValuations" a ON a."OrganisationId" = e."OrganisationId" AND a."Id" = e."ValuationId"
+                JOIN "PublishedValuations" a ON a."OrganisationId" = e."OrganisationId" AND a."Id" = e."ValuationId"
                 JOIN "JournalVersions" v ON v."OrganisationId" = a."OrganisationId" AND v."Id" = a."VersionId"
                 JOIN "Journals" j ON j."OrganisationId" = v."OrganisationId" AND j."Id" = v."JournalId"
                 JOIN "JournalGroups" g ON g."OrganisationId" = j."OrganisationId" AND g."Id" = j."GroupId"
@@ -55,7 +55,7 @@ internal sealed class PostgresStatementRepository(AlizepDbContext db) : IStateme
                   AND v."Revision" <= {revision} AND a."Revision" <= {revision}
                   AND NOT EXISTS (SELECT 1 FROM "JournalVersions" n WHERE n."OrganisationId" = {org}
                       AND n."JournalId" = j."Id" AND n."Revision" > v."Revision" AND n."Revision" <= {revision})
-                  AND NOT EXISTS (SELECT 1 FROM "JournalValuations" n WHERE n."OrganisationId" = {org}
+                  AND NOT EXISTS (SELECT 1 FROM "PublishedValuations" n WHERE n."OrganisationId" = {org}
                       AND n."VersionId" = v."Id" AND n."Revision" > a."Revision" AND n."Revision" <= {revision})
             ), totals AS (
                 SELECT coalesce(sum("Native") FILTER (WHERE "EffectiveAt" < {from}), 0) AS "OpeningNative",

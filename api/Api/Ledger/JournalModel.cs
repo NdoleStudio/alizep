@@ -61,10 +61,25 @@ internal static class JournalModel
             e.Property(x => x.Kind).HasMaxLength(32);
             e.Property(x => x.Facts).HasColumnType("jsonb");
         });
+        model.Entity<ValuationBatch>(e =>
+        {
+            e.ToTable("ValuationBatches", t => t.HasCheckConstraint("CK_ValuationBatches_Revision",
+                "\"PublishedRevision\" IS NULL OR \"PublishedRevision\" = \"SourceRevision\" + 1"));
+            e.HasKey(x => new { x.OrganisationId, x.Id });
+            e.HasOne<LedgerRevision>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.SourceRevision })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LedgerRevision>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.PublishedRevision })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.OrganisationId, x.PublishedRevision }).IsUnique();
+        });
         model.Entity<JournalValuation>(e =>
         {
-            e.ToTable("JournalValuations");
+            e.ToTable("JournalValuations", t => t.HasCheckConstraint("CK_JournalValuations_Publication",
+                "(\"Revision\" IS NULL) <> (\"BatchId\" IS NULL)"));
             e.HasKey(x => new { x.OrganisationId, x.Id });
+            e.HasOne<ValuationBatch>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.BatchId })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.OrganisationId, x.BatchId, x.VersionId }).IsUnique().HasFilter("\"BatchId\" IS NOT NULL");
             e.HasOne<JournalVersion>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.VersionId })
                 .OnDelete(DeleteBehavior.Restrict);
             e.HasOne<LedgerRevision>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.Revision })

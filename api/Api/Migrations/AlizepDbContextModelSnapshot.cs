@@ -263,10 +263,13 @@ namespace Api.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("BatchId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("PolicyVersion")
                         .HasColumnType("integer");
 
-                    b.Property<long>("Revision")
+                    b.Property<long?>("Revision")
                         .HasColumnType("bigint");
 
                     b.Property<Guid>("VersionId")
@@ -276,10 +279,17 @@ namespace Api.Migrations
 
                     b.HasIndex("OrganisationId", "Revision");
 
+                    b.HasIndex("OrganisationId", "BatchId", "VersionId")
+                        .IsUnique()
+                        .HasFilter("\"BatchId\" IS NOT NULL");
+
                     b.HasIndex("OrganisationId", "VersionId", "Revision")
                         .IsUnique();
 
-                    b.ToTable("JournalValuations", (string)null);
+                    b.ToTable("JournalValuations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_JournalValuations_Publication", "(\"Revision\" IS NULL) <> (\"BatchId\" IS NULL)");
+                        });
                 });
 
             modelBuilder.Entity("Api.Ledger.JournalVersion", b =>
@@ -578,6 +588,33 @@ namespace Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Api.Ledger.ValuationBatch", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("PublishedRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("SourceRevision")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("OrganisationId", "PublishedRevision")
+                        .IsUnique();
+
+                    b.HasIndex("OrganisationId", "SourceRevision");
+
+                    b.ToTable("ValuationBatches", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ValuationBatches_Revision", "\"PublishedRevision\" IS NULL OR \"PublishedRevision\" = \"SourceRevision\" + 1");
+                        });
+                });
+
             modelBuilder.Entity("Api.Reporting.DailyMovementReport", b =>
                 {
                     b.Property<Guid>("OrganisationId")
@@ -857,11 +894,15 @@ namespace Api.Migrations
 
             modelBuilder.Entity("Api.Ledger.JournalValuation", b =>
                 {
+                    b.HasOne("Api.Ledger.ValuationBatch", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "BatchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Api.Ledger.LedgerRevision", null)
                         .WithMany()
                         .HasForeignKey("OrganisationId", "Revision")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Api.Ledger.JournalVersion", null)
                         .WithMany()
@@ -950,6 +991,20 @@ namespace Api.Migrations
                         .HasForeignKey("OrganisationId", "Currency", "EffectiveFrom", "PreviousId")
                         .HasPrincipalKey("OrganisationId", "Currency", "EffectiveFrom", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Api.Ledger.ValuationBatch", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "PublishedRevision")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Api.Ledger.LedgerRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "SourceRevision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Api.Reporting.DailyMovementReport", b =>

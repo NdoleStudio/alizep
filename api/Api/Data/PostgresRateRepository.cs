@@ -48,7 +48,7 @@ internal sealed class PostgresRateRepository(AlizepDbContext db) : IRateReposito
         (from entry in db.JournalEntries
          join rate in db.RatePoints on new { entry.OrganisationId, Id = entry.RatePointId }
              equals new { rate.OrganisationId, Id = (Guid?)rate.Id }
-         join valuation in db.JournalValuations on new { entry.OrganisationId, Id = entry.ValuationId }
+         join valuation in db.PublishedValuations on new { entry.OrganisationId, Id = entry.ValuationId }
              equals new { valuation.OrganisationId, valuation.Id }
          join version in db.JournalVersions on new { valuation.OrganisationId, Id = valuation.VersionId }
              equals new { version.OrganisationId, version.Id }
@@ -57,7 +57,7 @@ internal sealed class PostgresRateRepository(AlizepDbContext db) : IRateReposito
              && version.Kind != "void" && version.Revision <= revision && valuation.Revision <= revision
              && !db.JournalVersions.Any(n => n.OrganisationId == org && n.JournalId == version.JournalId
                  && n.Revision > version.Revision && n.Revision <= revision)
-             && !db.JournalValuations.Any(n => n.OrganisationId == org && n.VersionId == valuation.VersionId
+             && !db.PublishedValuations.Any(n => n.OrganisationId == org && n.VersionId == valuation.VersionId
                  && n.Revision > valuation.Revision && n.Revision <= revision)
          select version).AsNoTracking().Distinct().Take(limit).ToArrayAsync(ct);
 

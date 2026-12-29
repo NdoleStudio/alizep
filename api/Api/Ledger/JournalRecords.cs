@@ -37,12 +37,21 @@ public sealed class JournalVersion
     public required string Facts { get; init; }
 }
 
+public sealed class ValuationBatch
+{
+    public required Guid OrganisationId { get; init; }
+    public Guid Id { get; init; } = Guid.CreateVersion7();
+    public required long SourceRevision { get; init; }
+    public long? PublishedRevision { get; set; }
+}
+
 public sealed class JournalValuation
 {
     public required Guid OrganisationId { get; init; }
     public Guid Id { get; init; } = Guid.CreateVersion7();
     public required Guid VersionId { get; init; }
-    public required long Revision { get; init; }
+    public required long? Revision { get; init; }
+    public Guid? BatchId { get; init; }
     public int PolicyVersion { get; init; } = 1;
 }
 

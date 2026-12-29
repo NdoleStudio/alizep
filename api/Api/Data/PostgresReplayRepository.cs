@@ -58,7 +58,7 @@ internal sealed class PostgresReplayRepository(AlizepDbContext db) : IReplayRepo
 
     public Task<ReplayLine[]> PreviousLinesAsync(Guid org, long revision, Guid[] versions, CancellationToken ct)
     {
-        var valuations = db.JournalValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
+        var valuations = db.PublishedValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
         return (from entry in db.JournalEntries
                 join valuation in valuations on entry.ValuationId equals valuation.Id
                 where entry.OrganisationId == org && versions.Contains(valuation.VersionId)

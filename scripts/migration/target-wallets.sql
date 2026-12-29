@@ -16,7 +16,7 @@ WITH scope AS (
     SELECT w.org, w.wallet, w.revision, v."EffectiveAt" AS effective, e."Native" AS native
     FROM wallets w
     JOIN "JournalEntries" e ON e."OrganisationId" = w.org AND e."AccountId" = w.wallet
-    JOIN "JournalValuations" a ON a."OrganisationId" = w.org AND a."Id" = e."ValuationId"
+    JOIN "PublishedValuations" a ON a."OrganisationId" = w.org AND a."Id" = e."ValuationId"
     JOIN "JournalVersions" v ON v."OrganisationId" = w.org AND v."Id" = a."VersionId"
     WHERE v."Revision" <= w.revision AND a."Revision" <= w.revision AND v."Kind" <> 'void'
       AND NOT EXISTS (
@@ -25,7 +25,7 @@ WITH scope AS (
             AND newer."Revision" > v."Revision" AND newer."Revision" <= w.revision
       )
       AND NOT EXISTS (
-          SELECT 1 FROM "JournalValuations" newer
+          SELECT 1 FROM "PublishedValuations" newer
           WHERE newer."OrganisationId" = w.org AND newer."VersionId" = v."Id"
             AND newer."Revision" > a."Revision" AND newer."Revision" <= w.revision
       )
