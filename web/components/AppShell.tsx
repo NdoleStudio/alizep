@@ -21,6 +21,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import Close from "@mui/icons-material/Close";
+import ReceiptLongOutlined from "@mui/icons-material/ReceiptLongOutlined";
 import CurrencyExchange from "@mui/icons-material/CurrencyExchange";
 import AccountBalanceOutlined from "@mui/icons-material/AccountBalanceOutlined";
 import HomeOutlined from "@mui/icons-material/HomeOutlined";
@@ -32,6 +33,7 @@ import { useState, useSyncExternalStore, type ReactNode } from "react";
 const links = [
   { href: "/dashboard/", label: "Workspace", icon: HomeOutlined },
   { href: "/accounts/", label: "Accounts", icon: AccountBalanceOutlined },
+  { href: "/transactions/", label: "Transactions", icon: ReceiptLongOutlined },
   { href: "/rates/", label: "Exchange rates", icon: CurrencyExchange },
   { href: "/settings/", label: "Settings", icon: SettingsOutlined },
 ];
