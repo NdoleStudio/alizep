@@ -313,6 +313,9 @@ uses the instant you open review. If the wallet has later activity, choose
 **Post and recalculate** to confirm historical replay explicitly.
 If a correction exceeds the immediate replay limit, **Queue correction**
 submits it separately on installations with correction workers enabled.
+After **Post and recalculate** reaches the same limit, **Queue transaction**,
+**Queue refund** or **Queue fee recovery** submits the reviewed historical
+request to that worker. Each queue action requires separate confirmation.
 Acceptance does not update balances. Track the job in Transactions or use
 **Find a background correction** with its ID. Admins can also find IDs in
 Settings audit history and resume exhausted deliveries. A stale revision

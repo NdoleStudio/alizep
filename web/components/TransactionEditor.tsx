@@ -38,6 +38,7 @@ export type Proposal = {
   body: CreateJournalGroupRequest;
   key: string;
   replay?: boolean;
+  background?: boolean;
 };
 const event = (): JournalRequest => ({
   kind: "collection",
@@ -49,11 +50,13 @@ const event = (): JournalRequest => ({
 export function TransactionEditor({
   close,
   posted,
+  queued,
   unresolved,
   retain,
 }: {
   close: () => void;
   posted: (reference: string) => void;
+  queued: (jobId: string) => void;
   unresolved: Proposal | null;
   retain: (proposal: Proposal | null) => void;
 }) {
@@ -92,16 +95,21 @@ export function TransactionEditor({
   });
   const save = useMutation({
     mutationFn: async (proposal: Proposal) => {
-      const { data } = await api.journals.createJournalGroup(
-        id,
-        proposal.body,
-        proposal.replay ? { replay: true } : undefined,
-        {
-          headers: { "Idempotency-Key": proposal.key },
-        },
-      );
+      const params = { headers: { "Idempotency-Key": proposal.key } };
+      const { data } = proposal.background
+        ? await api.journals.queueHistoricalGroup(id, proposal.body, params)
+        : await api.journals.createJournalGroup(
+            id,
+            proposal.body,
+            proposal.replay ? { replay: true } : undefined,
+            params,
+          );
       if (
         !data?.id ||
+        (proposal.background &&
+          (!("sourceRevision" in data) ||
+            data.sourceRevision == null ||
+            !data.groupId)) ||
         !Array.isArray(data.journals) ||
         data.journals.length !== proposal.body.journals.length ||
         !data.journals.every((id) => typeof id === "string" && id.length > 0)
@@ -110,6 +118,21 @@ export function TransactionEditor({
       return data;
     },
     onError: (error, proposal) => {
+      if (
+        error instanceof ApiError &&
+        ((error.status === 409 &&
+          [
+            "replay_required",
+            "replay_requires_background",
+            "stale_revision",
+          ].includes(error.code ?? "")) ||
+          (proposal.background &&
+            error.status === 503 &&
+            error.code === "jobs_unavailable"))
+      ) {
+        retain(null);
+        return;
+      }
       // A later rejection cannot disprove an earlier commit whose receipt was lost.
       if (
         !(error instanceof ApiError) ||
@@ -119,8 +142,13 @@ export function TransactionEditor({
       )
         retain(proposal);
     },
-    onSuccess: (_, proposal) => {
+    onSuccess: (data, proposal) => {
       retain(null);
+      if (proposal.background) {
+        queued(data.id);
+        close();
+        return;
+      }
       for (const name of [
         "accounts",
         "transactions",
@@ -135,6 +163,13 @@ export function TransactionEditor({
     },
   });
   const accounts = chart.data ?? [];
+  const requiresBackground =
+    !uncertain &&
+    review?.replay &&
+    !review.background &&
+    save.error instanceof ApiError &&
+    save.error.status === 409 &&
+    save.error.code === "replay_requires_background";
   const requiresReplay =
     !uncertain &&
     !review?.replay &&
@@ -233,7 +268,13 @@ export function TransactionEditor({
                   recalculate later balances and may change realised FX.
                 </Alert>
               )}
-              {save.isError && !requiresReplay && (
+              {(requiresBackground || review.background) && (
+                <Alert severity="info">
+                  This transaction needs background processing. Published
+                  balances stay unchanged until replay succeeds.
+                </Alert>
+              )}
+              {save.isError && !requiresReplay && !requiresBackground && (
                 <Alert severity="error">
                   {uncertain
                     ? "Posting could not be confirmed. Retry this request without re-entering it."
@@ -309,18 +350,22 @@ export function TransactionEditor({
                 disabled={save.isPending}
                 variant="contained"
                 onClick={() => {
-                  const proposal = requiresReplay
-                    ? { ...review, key: crypto.randomUUID(), replay: true }
-                    : review;
+                  const proposal = requiresBackground
+                    ? { ...review, key: crypto.randomUUID(), background: true }
+                    : requiresReplay
+                      ? { ...review, key: crypto.randomUUID(), replay: true }
+                      : review;
                   setReview(proposal);
                   save.mutate(proposal);
                 }}
               >
                 {uncertain
                   ? "Retry posting"
-                  : requiresReplay || review.replay
-                    ? "Post and recalculate"
-                    : "Post transaction"}
+                  : requiresBackground || review.background
+                    ? "Queue transaction"
+                    : requiresReplay || review.replay
+                      ? "Post and recalculate"
+                      : "Post transaction"}
               </Button>
             </>
           ) : (

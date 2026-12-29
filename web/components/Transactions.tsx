@@ -230,6 +230,10 @@ export function Transactions() {
         <TransactionEditor
           close={() => setEditing(false)}
           posted={setPosted}
+          queued={(jobId) => {
+            setPosted(null);
+            track(jobId);
+          }}
           unresolved={unresolved}
           retain={setUnresolved}
         />
