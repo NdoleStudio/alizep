@@ -264,7 +264,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 OrganisationId = org, ValuationId = valuation.Id, Ordinal = line.Ordinal,
                 AccountId = line.AccountId == move.From ? move.To : line.AccountId,
                 Currency = line.Currency, Native = line.Native, Book = line.Book, Economic = line.Economic,
-                RatePointId = line.RatePointId, StatementReference = line.StatementReference
+                RatePointId = line.RatePointId ?? line.ProposedRateId, StatementReference = line.StatementReference
             }).ToArray();
             valuations.Add((valuation, entries));
             changed.UnionWith([id, move.From, move.To]);

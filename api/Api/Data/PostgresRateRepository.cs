@@ -46,7 +46,7 @@ internal sealed class PostgresRateRepository(AlizepDbContext db) : IRateReposito
     public Task<JournalVersion[]> DependenciesAsync(Guid org, long revision, string currency, DateTimeOffset start,
         DateTimeOffset? until, int limit, CancellationToken ct) =>
         (from entry in db.JournalEntries
-         join rate in db.RatePoints on new { entry.OrganisationId, Id = entry.RatePointId }
+         join rate in db.RatePoints on new { entry.OrganisationId, Id = entry.RatePointId ?? entry.ProposedRateId }
              equals new { rate.OrganisationId, Id = (Guid?)rate.Id }
          join valuation in db.PublishedValuations on new { entry.OrganisationId, Id = entry.ValuationId }
              equals new { valuation.OrganisationId, valuation.Id }
@@ -62,4 +62,8 @@ internal sealed class PostgresRateRepository(AlizepDbContext db) : IRateReposito
          select version).AsNoTracking().Distinct().Take(limit).ToArrayAsync(ct);
 
     public void Add(RatePoint point) => db.RatePoints.Add(point);
+
+    public Task<Guid[]> WalletsAsync(Guid org, string currency, CancellationToken ct) =>
+        db.LedgerAccounts.Where(x => x.OrganisationId == org && x.Kind == "wallet" && x.Currency == currency)
+            .Select(x => x.Id).ToArrayAsync(ct);
 }

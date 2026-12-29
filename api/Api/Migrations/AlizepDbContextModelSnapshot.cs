@@ -204,6 +204,9 @@ namespace Api.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb");
 
+                    b.Property<bool>("RatePreview")
+                        .HasColumnType("boolean");
+
                     b.Property<long>("SourceRevision")
                         .HasColumnType("bigint");
 
@@ -219,7 +222,7 @@ namespace Api.Migrations
 
                     b.ToTable("CorrectionJobs", null, t =>
                         {
-                            t.HasCheckConstraint("CK_CorrectionJobs_State", "\"State\" IN ('queued','running','failed','completed') AND \"Attempts\" >= 0 AND \"Chunk\" >= 0 AND \"Dispatch\" >= 0 AND \"Evaluated\" >= 0");
+                            t.HasCheckConstraint("CK_CorrectionJobs_State", "\"State\" IN ('queued','running','failed','completed','preview') AND \"Attempts\" >= 0 AND \"Chunk\" >= 0 AND \"Dispatch\" >= 0 AND \"Evaluated\" >= 0");
                         });
                 });
 
@@ -254,6 +257,9 @@ namespace Api.Migrations
                         .HasPrecision(22, 2)
                         .HasColumnType("numeric(22,2)");
 
+                    b.Property<Guid?>("ProposedRateId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("RatePointId")
                         .HasColumnType("uuid");
 
@@ -263,6 +269,8 @@ namespace Api.Migrations
 
                     b.HasKey("OrganisationId", "ValuationId", "Ordinal");
 
+                    b.HasIndex("OrganisationId", "ProposedRateId");
+
                     b.HasIndex("OrganisationId", "RatePointId");
 
                     b.HasIndex("OrganisationId", "AccountId", "ValuationId");
@@ -270,6 +278,8 @@ namespace Api.Migrations
                     b.ToTable("JournalEntries", null, t =>
                         {
                             t.HasCheckConstraint("CK_JournalEntries_Amounts", "\"Ordinal\" > 0 AND \"Native\" <> 'NaN'::numeric AND \"Book\" <> 'NaN'::numeric AND \"Economic\" <> 'NaN'::numeric\nAND (\"Native\" <> 0 OR \"Book\" <> 0 OR \"Economic\" <> 0)");
+
+                            t.HasCheckConstraint("CK_JournalEntries_Quote", "\"ProposedRateId\" IS NULL OR \"RatePointId\" IS NULL");
                         });
                 });
 
@@ -937,6 +947,11 @@ namespace Api.Migrations
                         .HasForeignKey("OrganisationId", "AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Api.Ledger.ValuationBatch", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "ProposedRateId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Api.Ledger.RatePoint", null)
                         .WithMany()

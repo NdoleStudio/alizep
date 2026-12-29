@@ -7,6 +7,7 @@ public sealed class CorrectionJob
     public required Guid OrganisationId { get; init; }
     public required Guid Id { get; init; }
     public required string Actor { get; init; }
+    public bool RatePreview { get; init; }
     public required long SourceRevision { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required DateTimeOffset DueAt { get; set; }
@@ -29,6 +30,10 @@ internal sealed record ReplayProgress(DateTimeOffset Start, Dictionary<Guid, Jou
     public List<ReplayPrice> Initial { get; init; } = [];
     public JournalGroup? NewGroup { get; set; }
     public LedgerJournal[] Insertions { get; init; } = [];
+    public CorrectionReplay.ScheduleChange? Schedule { get; init; }
+    public RatePreviewResponse? Preview { get; set; }
+    public decimal ProfitDelta { get; set; }
+    public decimal FxDelta { get; set; }
 }
 
 internal sealed record ReplayBalance(decimal Native, decimal Book, DateTimeOffset? Last);
@@ -48,4 +53,5 @@ internal interface ICorrectionJobRepository
     Task<WalletPosition> BeforeAsync(Guid org, Guid wallet, long revision, DateTimeOffset at, long sequence, CancellationToken ct);
     Task<bool> ApplyAsync(CorrectionJob job, ReplayChunk? chunk, string? failure, CancellationToken ct);
     Task<bool> ResumeAsync(Guid org, Guid id, DateTimeOffset now, CancellationToken ct);
+    Task<RatePoint?> ConfirmRateAsync(Guid org, Guid id, string actor, long revision, DateTimeOffset now, CancellationToken ct);
 }

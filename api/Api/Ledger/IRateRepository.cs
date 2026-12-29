@@ -9,5 +9,6 @@ public interface IRateRepository
     Task<decimal?> BeforeAsync(Guid org, long revision, string currency, DateTimeOffset at, CancellationToken ct);
     Task<JournalVersion[]> DependenciesAsync(Guid org, long revision, string currency, DateTimeOffset start,
         DateTimeOffset? until, int limit, CancellationToken ct);
+    Task<Guid[]> WalletsAsync(Guid org, string currency, CancellationToken ct);
     void Add(RatePoint point);
 }

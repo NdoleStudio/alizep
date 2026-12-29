@@ -23,6 +23,111 @@ public sealed class ReportJobTests(PostgresFixture database)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Rate_job_stages_impact_only_until_the_initiating_admin_confirms_the_pinned_preview()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var queue = new TestQueue { Available = true };
+        await using var host = app.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ReportJobs:CorrectionsEnabled", "true");
+            builder.ConfigureTestServices(services => services.AddSingleton<IReportQueue>(queue));
+        });
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = host.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        async Task<JsonElement> Post(string path, object body, HttpStatusCode expected = HttpStatusCode.OK, Guid? key = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, root + path) { Content = JsonContent.Create(body) };
+            request.Headers.Add("Idempotency-Key", (key ?? Guid.NewGuid()).ToString());
+            using var response = await admin.SendAsync(request, Ct);
+            Assert.Equal(expected, response.StatusCode);
+            return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        }
+        var wallet = (await Post("/accounts", new { code = "FX", name = "FX", kind = "wallet", classification = "asset", currency = "NGN" }, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        for (var i = 0; i < 33; i++)
+            await Post("/accounts", new { code = $"FX{i}", name = $"Idle {i}", kind = "wallet", classification = "asset", currency = "NGN" }, HttpStatusCode.Created);
+        var sales = (await Post("/accounts", new { code = "S", name = "Sales", kind = "category", classification = "income" }, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        var quote = new { currency = "NGN", effectiveFrom = "2026-10-01T00:00:00Z", rate = "0.5" };
+        var preview = await Post("/rates/preview", quote);
+        await Post("/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() });
+        var sale = new { kind = "collection", walletId = wallet, categoryId = sales, amount = "1", effectiveAt = quote.effectiveFrom };
+        JsonElement posted = default;
+        for (var i = 0; i < 3; i++)
+            posted = await Post("/groups", new { reference = $"batch-{i}", journals = Enumerable.Repeat(sale, 50).ToArray() }, HttpStatusCode.Created);
+        var old = posted.GetProperty("revision").GetInt64();
+        var job = await Post("/rates/preview-jobs", quote with { rate = "0.7" }, HttpStatusCode.Accepted);
+        var id = job.GetProperty("id").GetGuid();
+        var path = $"/rates/preview-jobs/{id}";
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{root}/correction-jobs/{id}", Ct)).StatusCode);
+        var early = await Post(path + "/confirm", new { }, HttpStatusCode.Conflict);
+        Assert.Equal("preview_not_ready", early.GetProperty("code").GetString());
+        await using var db = database.CreateContext();
+        await db.CorrectionJobs.Where(x => x.OrganisationId == org && x.Id == id)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.State, "failed")
+                .SetProperty(x => x.Failure, "delivery_exhausted").SetProperty(x => x.Attempts, 8), Ct);
+        using var resume = new HttpRequestMessage(HttpMethod.Post, $"{root}/correction-jobs/{id}/resume");
+        resume.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        using var resumed = await admin.SendAsync(resume, Ct);
+        Assert.Equal(HttpStatusCode.Accepted, resumed.StatusCode);
+        Assert.Equal(root + path, resumed.Headers.Location?.OriginalString);
+        var competing = await Post("/rates/preview-jobs", quote with { rate = "0.9" }, HttpStatusCode.Accepted);
+        var first = queue.Deliveries.Last(x => x.JobId == id);
+        await using (var scope = host.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(first, Ct);
+        var checkpoint = await db.CorrectionJobs.AsNoTracking().SingleAsync(x => x.Id == id, Ct);
+        Assert.Equal("queued", checkpoint.State);
+        Assert.Equal(0, checkpoint.Evaluated);
+        using var progress = JsonDocument.Parse(checkpoint.Progress);
+        Assert.InRange(progress.RootElement.GetProperty("balances").EnumerateObject().Count(), 1, 33);
+        Assert.False(await db.JournalValuations.AnyAsync(x => x.BatchId == id, Ct));
+        for (var i = 0; i < queue.Deliveries.Count && i < 10; i++)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(queue.Deliveries[i], Ct);
+        }
+        var ready = await admin.GetFromJsonAsync<JsonElement>(root + path, Ct);
+        Assert.Equal("preview", ready.GetProperty("state").GetString());
+        Assert.Equal(150, ready.GetProperty("evaluated").GetInt32());
+        Assert.Equal(34, ready.GetProperty("preview").GetProperty("impact").GetProperty("wallets").GetArrayLength());
+        Assert.Equal("30.00", ready.GetProperty("preview").GetProperty("impact").GetProperty("operatingProfitChange").GetString());
+        async Task<string?> Book() => (await admin.GetFromJsonAsync<JsonElement>($"{root}/accounts/{wallet}", Ct)).GetProperty("book").GetString();
+        Assert.Equal("75.00", await Book());
+        using var other = host.CreateClient();
+        other.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk, mutate: claims => claims["sub"] = "another_admin"));
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(root + path, Ct)).StatusCode);
+        using var denied = new HttpRequestMessage(HttpMethod.Post, root + path + "/confirm") { Content = JsonContent.Create(new { }) };
+        denied.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        Assert.Equal(HttpStatusCode.NotFound, (await other.SendAsync(denied, Ct)).StatusCode);
+        using var member = app.ClerkClient(clerk, "member");
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(root + path, Ct)).StatusCode);
+        var command = Guid.NewGuid();
+        var result = await Post(path + "/confirm", new { }, HttpStatusCode.OK, command);
+        Assert.Equal(result.GetRawText(), (await Post(path + "/confirm", new { }, HttpStatusCode.OK, command)).GetRawText());
+        Assert.Equal(old + 1, result.GetProperty("revision").GetInt64());
+        Assert.Equal("105.00", await Book());
+        var stale = await Post($"/rates/preview-jobs/{competing.GetProperty("id")}/confirm", new { }, HttpStatusCode.Conflict);
+        Assert.Equal("stale_revision", stale.GetProperty("code").GetString());
+        var journal = root + "/journals/" + posted.GetProperty("journals")[0].GetGuid();
+        var updated = await admin.GetFromJsonAsync<JsonElement>(journal, Ct);
+        Assert.Equal(result.GetProperty("id").GetGuid(), updated.GetProperty("entries")[0].GetProperty("ratePointId").GetGuid());
+        var previous = await admin.GetFromJsonAsync<JsonElement>(journal + "?revision=" + old, Ct);
+        Assert.Equal("0.50", previous.GetProperty("entries")[0].GetProperty("book").GetString());
+        var again = await Post("/rates/preview", quote with { rate = "0.8" });
+        Assert.Equal("15.00", again.GetProperty("impact").GetProperty("operatingProfitChange").GetString());
+        var staleId = competing.GetProperty("id").GetGuid();
+        Assert.Equal(150, await db.JournalValuations.CountAsync(x => x.BatchId == staleId, Ct));
+        for (var i = 0; i < 2; i++)
+        {
+            await using var recovery = host.Services.CreateAsyncScope();
+            await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
+        }
+        Assert.False(await db.JournalValuations.AnyAsync(x => x.BatchId == staleId, Ct));
+        Assert.Equal(150, await db.JournalValuations.CountAsync(x => x.BatchId == id, Ct));
+    }
+
+    [Fact]
     public async Task Historical_group_and_append_jobs_keep_new_journals_private_until_publication()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
