@@ -17,7 +17,7 @@ public sealed class OpenApiTests
         var root = document.RootElement;
         Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
         var paths = root.GetProperty("paths");
-        Assert.Equal(30, paths.EnumerateObject().Count());
+        Assert.Equal(32, paths.EnumerateObject().Count());
         Assert.False(paths.TryGetProperty("/internal/clerk/webhook", out _));
         Assert.All(paths.EnumerateObject(), path => Assert.StartsWith("/v1/", path.Name));
         var names = new HashSet<string>();
@@ -42,7 +42,8 @@ public sealed class OpenApiTests
             Assert.True(operation.GetProperty("responses").TryGetProperty("401", out _));
             if (name is "CreateAccount" or "ArchiveAccount" or "RestoreAccount" or "PreviewRate" or "ConfirmRate"
                 or "CreateJournalGroup" or "AppendJournal" or "PublishDailyMovements" or "CorrectJournals"
-                or "StartReportJob" or "StartReportMonth" or "ResumeReportJob" or "StartCorrectionJob" or "ResumeCorrectionJob")
+                or "StartReportJob" or "StartReportMonth" or "ResumeReportJob" or "StartCorrectionJob" or "ResumeCorrectionJob"
+                or "QueueHistoricalGroup" or "QueueHistoricalAppend")
             {
                 var header = Assert.Single(operation.GetProperty("parameters").EnumerateArray(),
                     parameter => parameter.GetProperty("in").GetString() == "header");
@@ -53,7 +54,7 @@ public sealed class OpenApiTests
         Assert.Equal(new[] { "AppendJournal", "ArchiveAccount", "ConfirmRate", "CorrectJournals", "CreateAccount", "CreateApiKey",
             "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetAccountStatement", "GetCorrectionJob", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
             "GetJournalGroup", "GetMe", "GetMonthlyOperating", "GetOrganisation", "GetReportJob", "GetReportJobDay", "GetReportMonth", "GetWalletOverview", "GetWalletValuation", "ListAccounts", "ListApiKeys", "ListAuditEvents", "ListJournalGroups",
-            "ListRates", "PreviewRate", "PublishDailyMovements", "RestoreAccount", "ResumeCorrectionJob", "ResumeReportJob", "RevokeApiKey", "StartCorrectionJob", "StartReportJob", "StartReportMonth" },
+            "ListRates", "PreviewRate", "PublishDailyMovements", "QueueHistoricalAppend", "QueueHistoricalGroup", "RestoreAccount", "ResumeCorrectionJob", "ResumeReportJob", "RevokeApiKey", "StartCorrectionJob", "StartReportJob", "StartReportMonth" },
             names.Order(StringComparer.Ordinal).ToArray());
         var components = root.GetProperty("components");
         var bearer = components.GetProperty("securitySchemes").GetProperty("ClerkBearer");

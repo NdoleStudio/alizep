@@ -167,6 +167,8 @@ internal sealed class PostgresCorrectionJobRepository(AlizepDbContext db, ILedge
         var batch = await db.ValuationBatches.SingleAsync(x => x.OrganisationId == org && x.Id == job.Id, ct);
         if (batch.SourceRevision != job.SourceRevision || batch.PublishedRevision.HasValue)
             throw new InvalidOperationException("Invalid correction publication boundary.");
+        if (progress.NewGroup is not null) db.JournalGroups.Add(progress.NewGroup);
+        db.Journals.AddRange(progress.Insertions);
         db.JournalVersions.AddRange(progress.Versions.Values);
         foreach (var price in progress.Initial)
         {

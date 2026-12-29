@@ -7,11 +7,17 @@ using static Api.Ledger.LedgerAdministration;
 
 namespace Api.Ledger;
 
+public sealed record HistoricalPostingReceipt(Guid Id, long SourceRevision, Guid GroupId, Guid[] Journals);
+
 internal static class JournalEndpoints
 {
     public static void MapJournalEndpoints(this IEndpointRouteBuilder routes)
     {
         var root = routes.MapGroup("/v1/organisations/{organisationId:guid}").WithTags("Journals");
+        Describe<HistoricalPostingReceipt>(root.MapPost("/correction-jobs/groups", QueueGroupAsync),
+            "QueueHistoricalGroup", AuthConstants.ClerkAdmin, 202);
+        Describe<HistoricalPostingReceipt>(root.MapPost("/correction-jobs/groups/{id:guid}/journals", QueueAppendAsync),
+            "QueueHistoricalAppend", AuthConstants.ClerkAdmin, 202);
         Describe<JournalGroupReceipt>(root.MapPost("/groups", CreateAsync), "CreateJournalGroup", AuthConstants.FinancialWrite, 201);
         Describe<JournalGroupReceipt>(root.MapPost("/groups/{id:guid}/journals", AppendAsync), "AppendJournal", AuthConstants.FinancialWrite, 201);
         Describe<JournalGroupPage>(root.MapGet("/groups", ListAsync), "ListJournalGroups", AuthConstants.FinancialRead);
@@ -79,6 +85,19 @@ internal static class JournalEndpoints
                 entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,
                     x.Currency, Money(x.Native), Money(x.Book), Money(x.Economic), x.RatePointId, x.StatementReference)).ToArray()));
         }, ct);
+
+    private static async Task<IResult> QueueAppendAsync(Guid organisationId, Guid id, ClaimsPrincipal user, JournalRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IJournalRepository repository,
+        CorrectionReplay history, ICorrectionJobRepository jobs, ICorrectionWorker worker, CancellationToken ct)
+    {
+        try
+        {
+            var input = JournalInput.Parse(request, null);
+            return await QueueAsync(organisationId, user, key, ledger, repository, history, jobs, worker,
+                new { id, input }, id, [input], null, ct);
+        }
+        catch (JournalProblem problem) { return problem.Result; }
+    }
 
     private static async Task<IResult> AppendAsync(Guid organisationId, Guid id, ClaimsPrincipal user, JournalRequest request,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
@@ -159,10 +178,20 @@ internal static class JournalEndpoints
         return category;
     }
 
-    private static async Task<IResult> CreateAsync(Guid organisationId, ClaimsPrincipal user, CreateJournalGroupRequest request,
+    private static Task<IResult> QueueGroupAsync(Guid organisationId, ClaimsPrincipal user, CreateJournalGroupRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IJournalRepository repository,
+        IPostingRepository posting, CorrectionReplay history, ICorrectionJobRepository jobs, ICorrectionWorker worker, CancellationToken ct) =>
+        SubmitGroupAsync(organisationId, user, request, key, ledger, repository, posting, history, ct, true, (jobs, worker));
+
+    private static Task<IResult> CreateAsync(Guid organisationId, ClaimsPrincipal user, CreateJournalGroupRequest request,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
         IJournalRepository repository, IPostingRepository posting, CorrectionReplay history, CancellationToken ct,
-        bool replay = false)
+        bool replay = false) =>
+        SubmitGroupAsync(organisationId, user, request, key, ledger, repository, posting, history, ct, replay, null);
+
+    private static async Task<IResult> SubmitGroupAsync(Guid organisationId, ClaimsPrincipal user, CreateJournalGroupRequest request,
+        string key, LedgerAdministration ledger, IJournalRepository repository, IPostingRepository posting,
+        CorrectionReplay history, CancellationToken ct, bool replay, (ICorrectionJobRepository Jobs, ICorrectionWorker Worker)? background)
     {
         try
         {
@@ -200,6 +229,9 @@ internal static class JournalEndpoints
                 }
             }).ToArray();
             var payload = new { reference, description, source, externalId, events };
+            if (background is { } dispatch)
+                return await QueueAsync(organisationId, user, key, ledger, repository, history, dispatch.Jobs, dispatch.Worker,
+                    payload, Guid.CreateVersion7(), events, new(reference, request.Journals, description, source, externalId), ct);
             if (replay)
             {
                 var groupId = Guid.CreateVersion7();
@@ -215,6 +247,49 @@ internal static class JournalEndpoints
         {
             return problem.Result;
         }
+    }
+
+    private static async Task<IResult> QueueAsync(Guid org, ClaimsPrincipal user, string key, LedgerAdministration ledger,
+        IJournalRepository repository, CorrectionReplay history, ICorrectionJobRepository jobs, ICorrectionWorker worker,
+        object payload, Guid groupId, JournalInput[] inputs, CreateJournalGroupRequest? group, CancellationToken ct)
+    {
+        Guid? created = null;
+        var result = await ledger.WriteAsync(org, user, key, group is null ? "journal.queued" : "journalGroup.queued", payload,
+            (workspace, revision, _) => worker.Enabled
+                ? history.PrepareInsertionAsync(workspace, revision, groupId, inputs, ct, append: group is null, background: true)
+                : Task.FromResult(new CorrectionReplay.Insertion(new(null, CorrectionEndpoints.Unavailable()), [])),
+            async (cmd, insertion) =>
+            {
+                if (insertion.Prepared.Error is { } error) return error;
+                var progress = insertion.Progress!;
+                if (group?.ExternalId is { } externalId && await repository.GroupExistsAsync(org, group.Source!, externalId, ct))
+                    return Conflict("external_id_exists", "This source already used the group identifier.");
+                var identified = insertion.Journals.Where(x => x.ExternalId is not null).ToArray();
+                if (identified.Length > 0)
+                {
+                    var existing = await repository.ExistingAsync(org, identified.Select(x => x.Source).Distinct().ToArray(),
+                        identified.Select(x => x.ExternalId).Distinct().ToArray(), ct);
+                    if (identified.Any(x => existing.Contains((x.Source, x.ExternalId))))
+                        return Conflict("external_id_exists", "This source already used the journal identifier.");
+                }
+                if (group is not null)
+                    progress.NewGroup = new JournalGroup
+                    {
+                        OrganisationId = org, Id = groupId, Revision = cmd.Revision + 1, Source = group.Source,
+                        Reference = group.Reference, Description = group.Description, ExternalId = group.ExternalId
+                    };
+                var job = new CorrectionJob
+                {
+                    OrganisationId = org, Id = Guid.CreateVersion7(), Actor = cmd.Actor, SourceRevision = cmd.Revision,
+                    CreatedAt = cmd.RecordedAt, DueAt = cmd.RecordedAt, Progress = JsonSerializer.Serialize(progress, JsonSerializerOptions.Web)
+                };
+                jobs.Add(job);
+                created = job.Id;
+                return cmd.Accept(job.Id, new HistoricalPostingReceipt(job.Id, cmd.Revision, groupId,
+                    insertion.Journals.Select(x => x.Id).ToArray()), 202, location: $"/v1/organisations/{org}/correction-jobs/{job.Id}");
+            }, ct);
+        if (created.HasValue) await worker.DispatchAsync(org, created.Value, ct);
+        return result;
     }
 
     private static async Task<IResult> PublishAsync(IJournalRepository repository, IPostingRepository posting, LedgerCommand cmd, string reference,

@@ -27,6 +27,8 @@ internal sealed record ReplayProgress(DateTimeOffset Start, Dictionary<Guid, Jou
     public long LastSequence { get; set; }
     public Dictionary<Guid, ReplayBalance> Balances { get; init; } = [];
     public List<ReplayPrice> Initial { get; init; } = [];
+    public JournalGroup? NewGroup { get; set; }
+    public LedgerJournal[] Insertions { get; init; } = [];
 }
 
 internal sealed record ReplayBalance(decimal Native, decimal Book, DateTimeOffset? Last);
