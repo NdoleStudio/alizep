@@ -13,23 +13,41 @@ const labels = new Map([
   ["key.revoked", "Integration key revoked"],
   ["journalGroup.created", "Transaction group posted"],
   ["journalGroup.inserted", "Historical transaction group posted"],
+  ["journalGroup.queued", "Historical transaction group queued"],
+  ["journal.queued", "Historical journal append queued"],
   ["journal.appended", "Journal appended"],
   ["journal.inserted", "Historical journal appended"],
   ["journals.corrected", "Journals corrected"],
   ["correctionJob.requested", "Background correction requested"],
-  ["correctionJob.resumed", "Background correction resumed"],
+  ["correctionJob.resumed", "Background replay resumed"],
   ["correctionJob.completed", "Background correction completed"],
   ["account.created", "Account created"],
   ["account.archived", "Account archived"],
   ["account.restored", "Account restored"],
   ["rate.previewed", "Exchange rate previewed"],
   ["rate.confirmed", "Exchange rate confirmed"],
+  ["ratePreview.requested", "Background rate preview requested"],
+  ["ratePreview.confirmed", "Background rate preview confirmed"],
+  ["ratePreview.published", "Exchange rate published"],
   ["dailyMovements.published", "Daily report published"],
   ["reportJob.requested", "Report queued"],
   ["reportMonth.requested", "Monthly reports requested"],
   ["reportJob.resumed", "Report resumed"],
   ["reportJob.completed", "Background report completed"],
 ]);
+
+function targetLabel(action: string) {
+  if (action.startsWith("ratePreview.")) return "Rate preview ID";
+  if (action === "correctionJob.resumed") return "Replay job ID";
+  if (
+    action === "journalGroup.queued" ||
+    action === "journal.queued" ||
+    action === "correctionJob.requested" ||
+    action === "correctionJob.completed"
+  )
+    return "Correction job ID";
+  return "Target";
+}
 
 export function AuditHistory() {
   const [open, setOpen] = useState(false);
@@ -103,7 +121,7 @@ export function AuditHistory() {
                   : {event.actorId}
                 </Typography>
                 <Typography variant="body2">
-                  Target: {event.targetId}
+                  {targetLabel(event.action)}: {event.targetId}
                 </Typography>
               </Box>
             ))}

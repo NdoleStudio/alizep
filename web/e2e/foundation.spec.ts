@@ -191,6 +191,19 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
               action: after ? "key.created" : "journalGroup.created",
               targetId: "item",
             },
+            ...(after
+              ? []
+              : [
+                  "ratePreview.requested",
+                  "journalGroup.queued",
+                  "journal.queued",
+                ].map((action, index) => ({
+                  id: `event-${index}`,
+                  recordedAt: "2026-10-01T10:00:00Z",
+                  actorId: "clerk:user_a",
+                  action,
+                  targetId: `job-${index}`,
+                }))),
           ],
           next: after ? null : "newest",
         },
@@ -205,6 +218,15 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     expect(cursors).toEqual([]);
     await open.click();
     await expect(page.getByText("Transaction group posted")).toBeVisible();
+    await expect(page.getByText("Rate preview ID: job-0")).toBeVisible();
+    await expect(page.getByText("Correction job ID: job-1")).toBeVisible();
+    await expect(page.getByText("Correction job ID: job-2")).toBeVisible();
+    await expect(
+      page.getByText("Historical transaction group queued"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Historical journal append queued"),
+    ).toBeVisible();
     const older = page.getByRole("button", { name: "Load older events" });
     await older.click();
     await expect(page.getByText("Integration key created")).toBeVisible();
