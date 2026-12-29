@@ -161,7 +161,7 @@ export function Transactions() {
           group={selected}
           close={() => setSelected(null)}
           act={
-            admin && !unresolved
+            admin && !unresolved && !action
               ? (choice) => {
                   setSelected(null);
                   setAction(choice);

@@ -177,6 +177,11 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
   }) => {
     await fixture(page);
     const group = { id: "order", reference: "Invoice A", journals: ["sale"] };
+    const other = {
+      id: "other",
+      reference: "Invoice B",
+      journals: ["other-sale"],
+    };
     const requests: string[] = [];
     await page.route("https://api.alizep.test/**/groups**", async (route) => {
       const req = route.request();
@@ -184,7 +189,9 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         return route.fulfill({
           json: req.url().endsWith("/groups/order")
             ? group
-            : { items: [group], next: null, revision: 9 },
+            : req.url().endsWith("/groups/other")
+              ? other
+              : { items: [group, other], next: null, revision: 9 },
         });
       expect(req.url()).toContain("/groups/order/journals");
       expect(req.postDataJSON()).toMatchObject({
@@ -194,16 +201,17 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         amount: "4.25",
       });
       requests.push(req.headers()["idempotency-key"]);
+      if (requests.length === 1) return route.abort();
       return route.fulfill({
         status: 201,
         json: { id: "order", revision: 10, journals: ["refund"] },
       });
     });
-    await page.route("https://api.alizep.test/**/journals/sale", (route) =>
+    await page.route("https://api.alizep.test/**/journals/*sale", (route) =>
       route.fulfill({
         json: {
-          id: "sale",
-          groupId: "order",
+          id: route.request().url().endsWith("/sale") ? "sale" : "other-sale",
+          groupId: route.request().url().endsWith("/sale") ? "order" : "other",
           effectiveAt: "2026-10-01T00:00:00Z",
           kind: "collection",
           version: 3,
@@ -266,14 +274,24 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await dialog.getByRole("button", { name: "Review refund" }).click();
     expect(requests).toHaveLength(0);
     await dialog.getByRole("button", { name: "Confirm refund" }).click();
+    await dialog.getByRole("button", { name: "Close for now" }).click();
+    await page.getByRole("button", { name: "Invoice B" }).click();
+    await expect(dialog.getByText("cash", { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Refund|Void journal/ }),
+    ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Resume" }).click();
+    await dialog.getByRole("button", { name: "Retry" }).click();
     await expect(dialog).toHaveCount(0);
+    expect(requests[0]).toBe(requests[1]);
     await page.getByRole("button", { name: "Invoice A" }).click();
     await dialog.getByRole("button", { name: "Void journal" }).click();
     await dialog
       .getByLabel("Reason", { exact: false })
       .fill("Duplicate charge");
     await dialog.getByRole("button", { name: "Review void" }).click();
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
     await dialog.getByRole("button", { name: "Confirm void" }).click();
     await expect(dialog).toHaveCount(0);
     expect(new Set(requests).size).toBe(2);
