@@ -1,5 +1,39 @@
 # Offline migration evidence
 
+## Review a single FCFA sale
+
+`node scripts\migration\legacy-sale.mjs mapping.json group.jsonl` accepts a
+reviewed mapping and one complete, single-instant group from the same source
+backup. It writes a **proposal only** to stdout. Keep this output private:
+it includes account IDs and statement references. It never posts to an API.
+Exit `2` means quarantine the entire original group with the exception code
+from stderr. There is no partial proposal.
+
+The supported shape is deliberately narrow. Verify it against each source
+group rather than assuming every sale has this representation. `mapping.json`
+must contain `approvedParentId` (the specific parent's lower-case ObjectId),
+`organisation_id`, `organisationId` (target UUID), `baseCurrency: "XAF"`,
+and two objects containing distinct account identifiers:
+
+| `roles` key (legacy account ID) | Required posted records | `targets` key (target UUID) |
+| --- | --- | --- |
+| `marker` | Parent deposit and matching withdrawal; grouping only | `revenue` for gross sales income |
+| `collected` | Net collection deposit | `collections` wallet |
+| `processorFee` | Processor expense deposit | `processorFee` category |
+| `principal` | Two withdrawals matching cost and fulfilment fee separately | `provider` wallet |
+| `cost` | Cost deposit | `cost` category |
+| `fulfilmentFee` | Fulfilment expense deposit | `fulfilmentFee` category |
+
+Use the relaxed source format below, including `parent_id` and `reference`.
+The net deposit plus posted processor fee must equal the gross marker.
+Ambiguous equal withdrawals, mismatched timestamps, missing references,
+other currencies or extra records require separate review. Keep the original
+records: `grouping` lists both non-posting markers and `posting` lists the
+net, processor, principal, cost, provider-fee and fulfilment record IDs in
+that order. `body` is the proposed two-journal group with stable external
+IDs, not evidence of accepted writes. Verify target ownership, roles, rates
+and balances independently. The synthetic example is not a real rehearsal.
+
 ## Source coverage across rehearsals
 
 Run this for each organisation and each supported collection (`transactions`,

@@ -20,7 +20,7 @@ function key(...parts) {
   return JSON.stringify(parts);
 }
 
-function instant(value) {
+export function instant(value) {
   check(
     typeof value === "string" &&
       /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value),
@@ -182,7 +182,7 @@ export async function reconcile(wallets, cutoffs, source, target) {
   return differences;
 }
 
-function exactInteger(name, value, context) {
+export function exactInteger(name, value, context) {
   if (
     (name === "amount" || name === "sourceCount") &&
     typeof value === "number"
