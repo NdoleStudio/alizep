@@ -229,8 +229,10 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 wallets.UnionWith(Wallets(Parse(item.Facts)));
             }
         }
-        var suffix = (await history.PreviousMovementsAsync(org.Id, revision, events.Keys.ToArray(), ct))
-            .ToDictionary(x => x.AccountId);
+        var previousLines = await history.PreviousLinesAsync(org.Id, revision, events.Values.Select(x => x.VersionId).ToArray(), ct);
+        var priorByVersion = previousLines.ToLookup(x => x.VersionId);
+        var suffix = previousLines.GroupBy(x => x.AccountId)
+            .ToDictionary(g => g.Key, g => new ReplayMovement(g.Key, g.Sum(x => x.Native), g.Sum(x => x.Book)));
         changed.UnionWith(suffix.Keys);
         foreach (var (id, version) in versions)
         {
@@ -326,6 +328,11 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         }
         changed.UnionWith(wallets);
         var impact = schedule is null ? null : Impact(chart, suffix, valuations, positions);
+        // Count and preview every evaluated event before reusing unchanged published valuations.
+        valuations.RemoveAll(pair => priorByVersion[pair.Item1.VersionId].SequenceEqual(
+            pair.Item2.Select(entry => new ReplayLine(pair.Item1.VersionId, pair.Item1.PolicyVersion,
+                entry.Ordinal, entry.AccountId, entry.Currency, entry.Native, entry.Book, entry.Economic,
+                entry.RatePointId, entry.StatementReference))));
         return new(start, versions.Values.ToArray(), valuations, positions, changed.ToArray(), impact);
     }
 
