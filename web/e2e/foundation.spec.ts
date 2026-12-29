@@ -265,6 +265,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       keys.push(r.headers()["idempotency-key"]);
       if (keys.length === 1) return route.abort();
       if (keys.length === 2)
+        return route.fulfill({ status: 401, json: { title: "Sign in again" } });
+      if (keys.length === 3)
         return route.fulfill({
           status: 201,
           contentType: "application/json",
@@ -305,10 +307,16 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     );
     await expect(dialog.getByRole("button", { name: "Edit" })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Retry posting" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Posting could not be confirmed",
+    );
+    await expect(dialog.getByRole("button", { name: "Edit" })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Retry posting" }).click();
     await expect(dialog).toHaveCount(0);
     expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/);
     expect(keys[0]).toBe(keys[1]);
     expect(keys[0]).toBe(keys[2]);
+    expect(keys[0]).toBe(keys[3]);
     await noOverflow(page);
   });
   test("transaction entries identify both accounts sharing one statement reference", async ({

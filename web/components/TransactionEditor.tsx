@@ -55,6 +55,7 @@ export function TransactionEditor({
   const [reference, setReference] = useState("");
   const [events, setEvents] = useState<JournalRequest[]>(() => [event()]);
   const [review, setReview] = useState<Proposal | null>(null);
+  const [uncertain, setUncertain] = useState(false);
   const chart = useQuery({
     queryKey: ["accounts", id, "posting"],
     refetchOnWindowFocus: false,
@@ -82,10 +83,33 @@ export function TransactionEditor({
     },
   });
   const save = useMutation({
-    mutationFn: async (proposal: Proposal) =>
-      api.journals.createJournalGroup(id, proposal.body, {
-        headers: { "Idempotency-Key": proposal.key },
-      }),
+    mutationFn: async (proposal: Proposal) => {
+      const { data } = await api.journals.createJournalGroup(
+        id,
+        proposal.body,
+        {
+          headers: { "Idempotency-Key": proposal.key },
+        },
+      );
+      if (
+        !data?.id ||
+        !Array.isArray(data.journals) ||
+        data.journals.length !== proposal.body.journals.length ||
+        !data.journals.every((id) => typeof id === "string" && id.length > 0)
+      )
+        throw new Error("Incomplete journal receipt");
+      return data;
+    },
+    onError: (error) => {
+      // A later rejection cannot disprove an earlier commit whose receipt was lost.
+      if (
+        !(error instanceof ApiError) ||
+        error.status < 400 ||
+        error.status >= 500 ||
+        error.status === 408
+      )
+        setUncertain(true);
+    },
     onSuccess: (_, proposal) => {
       for (const name of ["accounts", "transactions", "statement"])
         void client.invalidateQueries({ queryKey: [name, id] });
@@ -94,11 +118,6 @@ export function TransactionEditor({
     },
   });
   const accounts = chart.data ?? [];
-  const uncertain =
-    save.isError &&
-    (!(save.error instanceof ApiError) ||
-      save.error.status < 400 ||
-      save.error.status >= 500);
   const account = (key?: string | null) => accounts.find((x) => x.id === key);
   return (
     <Dialog
