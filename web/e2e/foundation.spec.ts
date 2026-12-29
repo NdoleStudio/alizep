@@ -252,6 +252,16 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
           });
         }
         if (req.url().endsWith("/correction-jobs/groups/order/journals")) {
+          if (attempts.length === 4)
+            return route.fulfill({
+              status: 202,
+              json: {
+                id: "  ",
+                sourceRevision: 3,
+                groupId: "order",
+                journals: ["refund"],
+              },
+            });
           posted.push(body);
           return route.fulfill({
             status: 202,
@@ -358,8 +368,12 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         expect(attempts[1]).toBeTruthy();
         expect(attempts[1]).toBe(attempts[2]);
         await dialog.getByRole("button", { name: "Queue refund" }).click();
+        await dialog
+          .getByRole("button", { name: "Retry", exact: true })
+          .click();
         await expect(page.getByText(/Correction job refund-job/)).toBeVisible();
         expect(attempts[3]).not.toBe(attempts[2]);
+        expect(attempts[4]).toBe(attempts[3]);
       }
       await expect(dialog).toHaveCount(0);
     }
@@ -1562,6 +1576,16 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
           return route.fulfill({
             status: 401,
             json: { title: "Sign in again" },
+          });
+        if (keys.length === 3 && mode === "queued")
+          return route.fulfill({
+            status: 202,
+            json: {
+              id: {},
+              groupId: "group",
+              journals: ["entry"],
+              sourceRevision: 2,
+            },
           });
         if (keys.length === 3)
           return route.fulfill({

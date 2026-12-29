@@ -105,14 +105,16 @@ export function TransactionEditor({
             params,
           );
       if (
-        !data?.id ||
+        typeof data?.id !== "string" ||
+        !data.id.trim() ||
         (proposal.background &&
           (!("sourceRevision" in data) ||
             data.sourceRevision == null ||
-            !data.groupId)) ||
+            typeof data.groupId !== "string" ||
+            !data.groupId.trim())) ||
         !Array.isArray(data.journals) ||
         data.journals.length !== proposal.body.journals.length ||
-        !data.journals.every((id) => typeof id === "string" && id.length > 0)
+        !data.journals.every((id) => typeof id === "string" && id.trim())
       )
         throw new Error("Incomplete journal receipt");
       return data;

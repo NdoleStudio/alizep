@@ -98,12 +98,14 @@ export function JournalActionDialog({
           params,
         );
         if (
-          !data?.id ||
+          typeof data?.id !== "string" ||
+          !data.id.trim() ||
           data.sourceRevision == null ||
           data.groupId !== journal.groupId ||
           !Array.isArray(data.journals) ||
           data.journals.length !== 1 ||
-          !data.journals[0]
+          typeof data.journals[0] !== "string" ||
+          !data.journals[0].trim()
         )
           throw new Error("Incomplete append receipt");
         return data;
@@ -114,7 +116,11 @@ export function JournalActionDialog({
           body,
           params,
         );
-        if (!data?.id || data.sourceRevision == null)
+        if (
+          typeof data?.id !== "string" ||
+          !data.id.trim() ||
+          data.sourceRevision == null
+        )
           throw new Error("Incomplete correction receipt");
         return data;
       }
