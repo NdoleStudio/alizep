@@ -489,6 +489,13 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var saved = await db.JournalValuations.SingleAsync(x => x.OrganisationId == id, Ct);
         await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
         {
+            await db.JournalVersions.Where(x => x.OrganisationId == id && x.Id == saved.VersionId)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.Kind, "void"), Ct);
+            var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync(Ct));
+            Assert.Equal("CK_JournalVersions_Void", error.ConstraintName);
+        }
+        await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
+        {
             var empty = new JournalValuation
             {
                 OrganisationId = id, VersionId = saved.VersionId, Revision = 1

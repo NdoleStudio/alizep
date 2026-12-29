@@ -242,6 +242,38 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal("14.00", movedDay.GetProperty("items").EnumerateArray()
             .Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("bookDebit").GetString());
 
+        var statement = root + $"/accounts/{cost}/statement?from={FirstInstant}&until={NextInstant}";
+        var moved = await ReadAsync(await admin.GetAsync(statement, Ct));
+        Assert.Empty(moved.GetProperty("items").EnumerateArray());
+        Assert.Equal("0.00", moved.GetProperty("closingBook").GetString());
+        var nextRange = root + $"/accounts/{cost}/statement?from={NextInstant}&until=2026-10-03T04:00:00Z";
+        var current = await ReadAsync(await admin.GetAsync(nextRange, Ct));
+        Assert.Equal("0.00", current.GetProperty("openingBook").GetString());
+        Assert.Equal("14.00", current.GetProperty("closingBook").GetString());
+        Assert.Equal("14.00", current.GetProperty("items")[0].GetProperty("runningBook").GetString());
+
+        db.LedgerRevisions.Add(Revision(old + 3, "journal.voided"));
+        db.JournalVersions.Add(new JournalVersion
+        {
+            OrganisationId = id, JournalId = version.JournalId, Revision = old + 3,
+            EffectiveAt = replacement.EffectiveAt, Kind = "void", Facts = "{}"
+        });
+        await db.SaveChangesAsync(Ct);
+        var voided = await ReadAsync(await admin.GetAsync(nextRange, Ct));
+        Assert.Empty(voided.GetProperty("items").EnumerateArray());
+        Assert.Equal("0.00", voided.GetProperty("openingBook").GetString());
+        Assert.Equal("0.00", voided.GetProperty("closingBook").GetString());
+        foreach (var (rev, expected) in new[] { (old, "12.00"), (old + 1, "14.00") })
+        {
+            var pinned = await ReadAsync(await admin.GetAsync(statement + $"&revision={rev}", Ct));
+            Assert.Equal("0.00", pinned.GetProperty("openingBook").GetString());
+            Assert.Equal(expected, pinned.GetProperty("closingBook").GetString());
+            Assert.Equal(expected, Assert.Single(pinned.GetProperty("items").EnumerateArray()).GetProperty("runningBook").GetString());
+            var later = await ReadAsync(await admin.GetAsync(nextRange + $"&revision={rev}", Ct));
+            Assert.Equal(expected, later.GetProperty("openingBook").GetString());
+            Assert.Equal(expected, later.GetProperty("closingBook").GetString());
+        }
+
         LedgerRevision Revision(long number, string operation) => new()
         {
             OrganisationId = id, Number = number, RecordedAt = app.Clock.GetUtcNow(),
