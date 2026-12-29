@@ -3,25 +3,27 @@
 import { useAuth } from "@clerk/react";
 import { Alert, Button, Stack, Typography } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { useApi } from "@/lib/use-api";
 
 export function CorrectionProgress({
   jobId,
+  resumeKeys,
   dismiss,
 }: {
   jobId: string;
+  resumeKeys: Map<string, string>;
   dismiss: () => void;
 }) {
   const { id } = useWorkspace();
   const api = useApi();
   const client = useQueryClient();
   const admin = useAuth().orgRole === "org:admin";
-  const key = useRef<string | null>(null);
   const status = useQuery({
     queryKey: ["correction-job", id, jobId],
     queryFn: async ({ signal }) => {
+      const priorKey = resumeKeys.get(jobId);
       const { data } = await api.journals.getCorrectionJob(id, jobId, {
         signal,
       });
@@ -31,6 +33,13 @@ export function CorrectionProgress({
         (data.state === "completed" && data.publishedRevision == null)
       )
         throw new Error("Invalid correction status");
+      signal.throwIfAborted();
+      if (
+        priorKey &&
+        priorKey === resumeKeys.get(jobId) &&
+        data.state !== "failed"
+      )
+        resumeKeys.delete(jobId);
       return data;
     },
     refetchInterval: ({ state }) =>
@@ -39,9 +48,10 @@ export function CorrectionProgress({
   const job = status.data;
   const resume = useMutation({
     mutationFn: async () => {
-      key.current ??= crypto.randomUUID();
+      const key = resumeKeys.get(jobId) ?? crypto.randomUUID();
+      resumeKeys.set(jobId, key);
       const { data } = await api.journals.resumeCorrectionJob(id, jobId, {
-        headers: { "Idempotency-Key": key.current },
+        headers: { "Idempotency-Key": key },
       });
       if (
         data?.id !== jobId ||
@@ -50,14 +60,13 @@ export function CorrectionProgress({
         throw new Error("Invalid resume receipt");
     },
     onSuccess: () => {
-      key.current = null;
+      resumeKeys.delete(jobId);
     },
     onSettled: async () => {
       await status.refetch();
     },
   });
   useEffect(() => {
-    if (job && job.state !== "failed") key.current = null;
     if (job?.state !== "completed") return;
     for (const name of [
       "accounts",
@@ -72,7 +81,7 @@ export function CorrectionProgress({
       "audit",
     ])
       void client.invalidateQueries({ queryKey: [name, id] });
-  }, [client, id, job?.state, job]);
+  }, [client, id, job?.state]);
   const failed = job?.state === "failed";
   return (
     <Alert

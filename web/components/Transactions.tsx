@@ -46,6 +46,7 @@ export function Transactions() {
   const [posted, setPosted] = useState<string | null>(null);
   const [action, setAction] = useState<JournalAction | null>(null);
   const [jobs, setJobs] = useState<string[]>([]);
+  const [resumeKeys] = useState(() => new Map<string, string>());
   const track = (jobId: string) =>
     setJobs((items) => [jobId, ...items.filter((item) => item !== jobId)]);
   const history = useInfiniteQuery({
@@ -143,6 +144,7 @@ export function Transactions() {
         <CorrectionProgress
           key={job}
           jobId={job}
+          resumeKeys={resumeKeys}
           dismiss={() =>
             setJobs((items) => items.filter((item) => item !== job))
           }

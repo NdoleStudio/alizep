@@ -1065,10 +1065,14 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         }),
       );
       const keys: string[] = [];
-      const job = { id: "queued-correction", sourceRevision: 10 };
+      const job = {
+        id: "11111111-1111-4111-8111-111111111119",
+        sourceRevision: 10,
+      };
+      const resumeKeys: string[] = [];
       let phase = "running";
       await page.route(
-        "https://api.alizep.test/**/correction-jobs/queued-correction",
+        `https://api.alizep.test/**/correction-jobs/${job.id}`,
         (route) =>
           route.fulfill({
             json: {
@@ -1082,9 +1086,11 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
           }),
       );
       await page.route(
-        "https://api.alizep.test/**/correction-jobs/queued-correction/resume",
+        `https://api.alizep.test/**/correction-jobs/${job.id}/resume`,
         (route) => {
           expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+          resumeKeys.push(route.request().headers()["idempotency-key"]);
+          if (resumeKeys.length === 1) return route.abort();
           phase = "completed";
           return route.fulfill({ status: 202, json: job });
         },
@@ -1158,9 +1164,23 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         phase = "failed";
         await page.getByRole("button", { name: "Refresh correction" }).click();
         await page.getByRole("button", { name: "Resume correction" }).click();
+        await expect(page.getByText(/Resume not confirmed/)).toBeVisible();
+        await page
+          .getByRole("alert")
+          .filter({ hasText: job.id })
+          .getByRole("button", { name: "Close" })
+          .click();
+        await page.getByText("Find a background correction").click();
+        await page
+          .getByLabel("Correction job ID", { exact: false })
+          .fill(job.id);
+        await page.getByRole("button", { name: "Check status" }).click();
+        await page.getByRole("button", { name: "Resume correction" }).click();
         await expect(
           page.getByText(/Correction published at revision 11/),
         ).toBeVisible();
+        expect(resumeKeys).toHaveLength(2);
+        expect(resumeKeys[0]).toBe(resumeKeys[1]);
       }
       expect(keys).toHaveLength(2);
       expect(keys[0]).toBeTruthy();
