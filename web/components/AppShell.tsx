@@ -43,6 +43,31 @@ function WorkspaceShell({ children }: { children: ReactNode }) {
     () => window.location.pathname,
     () => "",
   );
+  const picker = (
+    <Box
+      sx={{
+        minWidth: 0,
+        flex: 1,
+        "& .cl-organizationSwitcherTrigger": {
+          maxWidth: "100%",
+          color: "inherit",
+        },
+        "& .cl-organizationPreviewMainIdentifier": {
+          color: "inherit",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+        },
+      }}
+    >
+      <OrganizationSwitcher
+        hidePersonal
+        organizationProfileMode="modal"
+        afterSelectOrganizationUrl="/dashboard/"
+        afterCreateOrganizationUrl="/onboarding/"
+      />
+    </Box>
+  );
   const panel = (
     <Stack
       component="aside"
@@ -69,29 +94,27 @@ function WorkspaceShell({ children }: { children: ReactNode }) {
           borderColor: "divider",
         }}
       >
-        <Box
-          sx={{
-            minWidth: 0,
-            flex: 1,
-            "& .cl-organizationSwitcherTrigger": {
-              maxWidth: "100%",
-              color: "inherit",
-            },
-            "& .cl-organizationPreviewMainIdentifier": {
-              color: "inherit",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            },
-          }}
-        >
-          <OrganizationSwitcher
-            hidePersonal
-            organizationProfileMode="modal"
-            afterSelectOrganizationUrl="/dashboard/"
-            afterCreateOrganizationUrl="/onboarding/"
-          />
-        </Box>
+        {desktop ? (
+          picker
+        ) : (
+          <Link
+            href="/"
+            sx={{
+              mr: "auto",
+              display: "flex",
+              bgcolor: "#fffaf1",
+              p: 0.5,
+              borderRadius: 1.5,
+            }}
+          >
+            <Box
+              component="img"
+              src="/img/04-accounting-mark.svg"
+              alt="Alizep Accounting home"
+              sx={{ height: 38, width: 38 }}
+            />
+          </Link>
+        )}
         {!desktop && (
           <IconButton
             aria-label="Close navigation"
@@ -185,27 +208,27 @@ function WorkspaceShell({ children }: { children: ReactNode }) {
               <Menu />
             </IconButton>
           )}
-          <Link
-            href="/"
-            sx={{
-              display: "flex",
-              mr: "auto",
-              borderRadius: 1.5,
-              p: 0.5,
-              bgcolor: "#fffaf1",
-            }}
-          >
-            <Box
-              component="img"
-              src={
-                desktop
-                  ? "/img/04-accounting.svg"
-                  : "/img/04-accounting-mark.svg"
-              }
-              alt="Alizep Accounting home"
-              sx={{ height: 38, width: "auto" }}
-            />
-          </Link>
+          {desktop ? (
+            <Link
+              href="/"
+              sx={{
+                display: "flex",
+                mr: "auto",
+                borderRadius: 1.5,
+                p: 0.5,
+                bgcolor: "#fffaf1",
+              }}
+            >
+              <Box
+                component="img"
+                src="/img/04-accounting.svg"
+                alt="Alizep Accounting home"
+                sx={{ height: 38, width: "auto" }}
+              />
+            </Link>
+          ) : (
+            picker
+          )}
           <UserButton />
         </Stack>
         <Container

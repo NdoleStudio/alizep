@@ -175,20 +175,21 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await fixture(page);
     await openSettings(page);
     const menu = page.getByRole("button", { name: "Open navigation" });
+    const switcher = page.getByRole("button", {
+      name: "Switch organisation (mock)",
+    });
+    await expect(switcher).toBeVisible();
+    const top = await switcher.boundingBox();
     if (await menu.isVisible()) await menu.click();
     const sidebar = page.getByRole("complementary", {
       name: "Workspace navigation",
     });
     await expect(sidebar).toBeVisible();
-    const switcher = sidebar.getByRole("button", {
-      name: "Switch organisation (mock)",
-    });
     const logout = sidebar.getByRole("button", {
       name: "Sign out",
       exact: true,
     });
     await expect(logout).toBeVisible();
-    const top = await switcher.boundingBox();
     const bottom = await logout.boundingBox();
     expect(top!.x).toBeLessThan(290);
     expect(top!.y).toBeLessThan(160);
@@ -288,7 +289,12 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     backend.switch();
     const menu = page.getByRole("button", { name: "Open navigation" });
     const mobile = await menu.isVisible();
-    if (mobile) await menu.click();
+    if (mobile)
+      await expect(
+        page
+          .getByRole("banner")
+          .getByRole("button", { name: "Switch organisation (mock)" }),
+      ).toBeVisible();
     await page
       .getByRole("button", { name: "Switch organisation (mock)" })
       .click();
