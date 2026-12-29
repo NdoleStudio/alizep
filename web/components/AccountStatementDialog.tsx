@@ -55,7 +55,7 @@ function HistoricalValue({
         sx={{ gap: 1.5 }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (!draft) return;
+          if (!draft || valuation.isFetching) return;
           const instant = `${draft.length === 16 ? draft + ":00" : draft}Z`;
           if (instant === at) void valuation.refetch();
           else setAt(instant);
@@ -73,7 +73,8 @@ function HistoricalValue({
         <Button
           type="submit"
           variant="outlined"
-          disabled={!draft || valuation.isFetching}
+          disabled={!draft}
+          aria-disabled={!draft || valuation.isFetching}
         >
           Value wallet
         </Button>

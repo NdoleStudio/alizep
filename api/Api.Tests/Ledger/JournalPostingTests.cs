@@ -155,6 +155,87 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Rehearsal_wallet_export_uses_pinned_active_entries_and_exclusive_cutoffs()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var wallet = await Account(admin, root, "CASH", "wallet", "asset", "NGN");
+        var cost = await Account(admin, root, "COST", "category", "expense");
+        var opening = new { kind = "openingFunds", effectiveAt = Start, walletId = wallet, amount = "100.25", baseValue = "50.12" };
+        var group = await Read(await Post(admin, root + "/groups", new
+        {
+            reference = "rehearsal",
+            journals = new object[]
+            {
+                opening,
+                new { kind = "expense", effectiveAt = Later, walletId = wallet, categoryId = cost, amount = "10.01", rate = "0.6" }
+            }
+        }), HttpStatusCode.Created);
+        var original = group.GetProperty("revision").GetInt64();
+        var expense = root + "/journals/" + group.GetProperty("journals")[1].GetGuid();
+        var booked = await Read(await admin.GetAsync(expense, Ct));
+        var replay = await Read(await Post(admin, root + "/corrections", new
+        {
+            reason = "Correct opening book value",
+            changes = new[] { new { journalId = group.GetProperty("journals")[0].GetGuid(), expectedVersion = original,
+                replacement = opening with { baseValue = "70.12" } } }
+        }));
+        var revalued = replay.GetProperty("revision").GetInt64();
+        var updated = await Read(await admin.GetAsync(expense, Ct));
+        Assert.Equal(original, updated.GetProperty("version").GetInt64());
+        Assert.Equal(revalued, updated.GetProperty("revision").GetInt64());
+        Assert.NotEqual(booked.GetProperty("entries")[0].GetProperty("book").GetString(),
+            updated.GetProperty("entries")[0].GetProperty("book").GetString());
+        var correction = await Read(await Post(admin, root + "/corrections", new
+        {
+            reason = "duplicate",
+            changes = new[] { new { journalId = group.GetProperty("journals")[1].GetGuid(), expectedVersion = original, @void = true } }
+        }));
+        var current = correction.GetProperty("revision").GetInt64();
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using var readOnly = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
+        await readOnly.ExecuteNonQueryAsync(Ct);
+        var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "target-wallets.sql"), Ct);
+        async Task<List<JsonElement>> Export(Guid organisationId, long revision)
+        {
+            var scope = JsonSerializer.Serialize(new
+            {
+                wallets = new[] { new { organisationId, walletId = wallet, revision = revision.ToString() } },
+                cutoffs = new[] { Later, "2026-10-03T00:00:00.000Z" }
+            });
+            await using var configure = new NpgsqlCommand("SELECT set_config('alizep.scope', @scope, true)", connection, transaction);
+            configure.Parameters.AddWithValue("scope", scope);
+            await configure.ExecuteScalarAsync(Ct);
+            await using var export = new NpgsqlCommand(sql, connection, transaction);
+            await using var reader = await export.ExecuteReaderAsync(Ct);
+            var rows = new List<JsonElement>();
+            while (await reader.ReadAsync(Ct)) rows.Add(JsonSerializer.Deserialize<JsonElement>(reader.GetString(0)));
+            return rows;
+        }
+        var before = await Export(org, original);
+        Assert.Equal(2, before.Count);
+        Assert.Equal(Later, before[0].GetProperty("until").GetString());
+        Assert.Equal("100.25", before[0].GetProperty("balance").GetString());
+        Assert.Equal("10.01", before[1].GetProperty("withdrawals").GetString());
+        Assert.Equal("90.24", before[1].GetProperty("balance").GetString());
+        var repriced = await Export(org, revalued);
+        Assert.Equal("NGN", repriced[1].GetProperty("currency").GetString());
+        Assert.Equal("100.25", repriced[1].GetProperty("deposits").GetString());
+        Assert.Equal("10.01", repriced[1].GetProperty("withdrawals").GetString());
+        Assert.Equal("90.24", repriced[1].GetProperty("balance").GetString());
+        var after = await Export(org, current);
+        Assert.Equal("0.00", after[1].GetProperty("withdrawals").GetString());
+        Assert.Equal("100.25", after[1].GetProperty("deposits").GetString());
+        Assert.Equal(current.ToString(), after[1].GetProperty("revision").GetString());
+        Assert.Empty(await Export(org, current + 1));
+        Assert.Empty(await Export(Guid.NewGuid(), original));
+    }
+
+    [Fact]
     public async Task Order_groups_two_balanced_journals_and_updates_both_wallets()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
