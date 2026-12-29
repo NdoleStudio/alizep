@@ -119,6 +119,26 @@ the same revision string for all wallets and evidence in each workspace:
 {"organisationId":"workspace","walletId":"bank","currency":"XAF","revision":"42","until":"2026-10-02T00:00:00.000Z","deposits":"7210.01","withdrawals":"0.00","balance":"7210.01"}
 ```
 
+To generate target evidence on an authorised **isolated rehearsal copy**, use
+a read-only PostgreSQL connection and actual target UUIDs (the labels above
+are placeholders). In one `REPEATABLE READ, READ ONLY` transaction:
+
+1. Bind the scope JSON as a text parameter to
+   `SELECT set_config('alizep.scope', $1, true)`. Do not interpolate file contents
+   into SQL. Discard that statement's result.
+2. Execute [target-wallets.sql](target-wallets.sql) on the same connection.
+   Write the single text column verbatim, one UTF-8 JSON object per line,
+   without headers, CSV quoting or query diagnostics. Roll back the read-only
+   transaction when complete.
+3. Feed the output and the **unchanged** scope to the comparison command.
+   Unknown accounts, wrong organisations and missing revisions yield missing
+   evidence, not zero balances. Do not accept an export based on row count alone.
+
+The query reads published journal versions and valuations, including wallets
+with no activity. It does not rely on the current balance, checkpoints or
+report aggregates. A void or replacement after the requested revision does
+not alter the selected history.
+
 Exit `0` means these native checks match, `1` reports differences as target
 minus source in hundredths, and `2` indicates incomplete or invalid input.
 Stop on either nonzero result. Keep exceptions for investigation; do not
