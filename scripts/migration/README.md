@@ -156,3 +156,21 @@ minus source in hundredths, and `2` indicates incomplete or invalid input.
 Stop on either nonzero result. Keep exceptions for investigation; do not
 edit evidence to force a match. Independent source coverage, journal integrity,
 book values, FX, permissions and recovery rehearsals remain separate gates.
+
+### Checkpoint evidence
+
+In the same authorised read-only snapshot with `alizep.scope` bound, run
+[target-checkpoints.sql](target-checkpoints.sql) separately from the native
+export. Save its JSON lines as a separate artifact. For each scoped wallet,
+the query checks every stored checkpoint through the pinned revision, not
+just those near the native cutoffs. It independently sums active published
+entries and finds their last effective instant at **each checkpoint's own
+revision**. Later corrections and voids must not change earlier evidence.
+
+Compare the returned wallet IDs and checkpoint revisions with the rehearsal
+inventory. Require `match` for each expected checkpoint. Stop on `mismatch`,
+`invalid_scope`, missing rows or unexpected duplicates. `no_checkpoint`
+requires an explanation, such as a wallet with no activity. This comparison
+cannot detect an omitted intermediate checkpoint without an independent
+inventory, or prove the underlying postings were valued correctly. Partition
+large runs by wallet: the query reads historical entries for each checkpoint.
