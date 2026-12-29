@@ -312,6 +312,10 @@ API enables background reporting, Admins can queue a day or resume a failed
 job. Members can follow progress by selecting the same day. The last published
 report stays visible until the replacement is ready.
 
+Admins can open **Show audit history** in Settings to browse workspace
+events, including integration-key administration and report activity. Times
+use the workspace time zone. Members cannot request this history.
+
 ## Environment and presentation
 
 Environment placeholders are provided in `.env.example`. From the worktree

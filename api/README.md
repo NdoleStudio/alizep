@@ -467,6 +467,11 @@ tests real authentication. Configure the Cloud Run container port as `8080`.
   `409 workspace_conflict`. Supported currencies: `XAF`, `NGN`, `USD`, `EUR`
   (not `FCFA`). Timezones must be IANA identifiers or `UTC`, not Windows IDs.
   Settings are immutable in this phase.
+- `GET /v1/organisations/{organisationId}/audit-events` is Clerk Admin only.
+  It returns recorded action, actor and target identifiers, timestamp and event
+  ID, newest first. Use `limit` (1–100, default 25) and the returned `next`
+  event ID as `after`. A cursor from another workspace is invalid. No key
+  material or request bodies are returned.
 - `GET /v1/organisations/current` requires Clerk Admin/Member; a live Clerk
   organisation with no workspace returns `404 workspace_not_initialised`.
 - `GET /v1/organisations/{organisationId}` requires financial read permission

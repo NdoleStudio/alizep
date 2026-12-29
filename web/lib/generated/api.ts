@@ -78,6 +78,22 @@ export interface ApiKeySummary {
   revokedAt: string | null;
 }
 
+export interface AuditItem {
+  /** @format uuid */
+  id: string;
+  /** @format date-time */
+  recordedAt: string;
+  action: string;
+  actorId: string;
+  targetId: string;
+}
+
+export interface AuditPage {
+  items: AuditItem[];
+  /** @format uuid */
+  next: string | null;
+}
+
 export interface ConfirmRateRequest {
   /** @format uuid */
   previewId: string;
@@ -1259,6 +1275,37 @@ export class Api<
       }),
   };
   organisations = {
+    /**
+     * No description
+     *
+     * @tags Organisations
+     * @name ListAuditEvents
+     * @request GET:/v1/organisations/{organisationId}/audit-events
+     * @secure
+     */
+    listAuditEvents: (
+      organisationId: string,
+      query?: {
+        /** @format uuid */
+        after?: string;
+        /**
+         * @format int32
+         * @default 25
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        limit?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<AuditPage, HttpValidationProblemDetails | ProblemDetails>({
+        path: `/v1/organisations/${organisationId}/audit-events`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
     /**
      * No description
      *

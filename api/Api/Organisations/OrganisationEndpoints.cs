@@ -4,11 +4,18 @@ using Api.Identity;
 
 namespace Api.Organisations;
 
+public sealed record AuditItem(Guid Id, DateTimeOffset RecordedAt, string Action, string ActorId, string TargetId);
+public sealed record AuditPage(AuditItem[] Items, Guid? Next);
+
 public static class OrganisationEndpoints
 {
     public static void MapOrganisationEndpoints(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/v1/organisations").WithTags("Organisations");
+        group.MapGet("/{organisationId:guid}/audit-events", AuditAsync).WithName("ListAuditEvents")
+            .RequireAuthorization(AuthConstants.ClerkAdmin)
+            .Produces<AuditPage>().ProducesValidationProblem().ProducesProblem(401)
+            .ProducesProblem(403).ProducesProblem(404).ProducesProblem(503);
         group.MapPost("/current", CreateAsync).WithName("CreateCurrentOrganisation")
             .RequireAuthorization(AuthConstants.ClerkAdmin)
             .Produces<OrganisationResponse>(201).Produces<OrganisationResponse>()
@@ -22,6 +29,20 @@ public static class OrganisationEndpoints
             .RequireAuthorization(AuthConstants.FinancialRead)
             .Produces<OrganisationResponse>().ProducesProblem(400).ProducesProblem(401)
             .ProducesProblem(403).ProducesProblem(404).ProducesProblem(503);
+    }
+
+    private static async Task<IResult> AuditAsync(Guid organisationId, ClaimsPrincipal user, OrganisationAccess access,
+        IOrganisationRepository db, CancellationToken ct, Guid? after = null, int limit = 25)
+    {
+        if (await access.FindAsync(organisationId, user, ct) is null) return Results.NotFound();
+        if (limit is < 1 or > 100)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["limit"] = ["Use a page size from 1 to 100."] });
+        var rows = await db.AuditAsync(organisationId, after, limit + 1, ct);
+        if (rows is null)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["after"] = ["Use a cursor from this workspace."] });
+        return Results.Ok(new AuditPage(rows.Take(limit)
+            .Select(x => new AuditItem(x.Id, x.RecordedAt, x.Action, x.ActorId, x.TargetId)).ToArray(),
+            rows.Length > limit ? rows[limit - 1].Id : null));
     }
 
     private static async Task<IResult> CreateAsync(CreateOrganisationRequest request, ClaimsPrincipal user,

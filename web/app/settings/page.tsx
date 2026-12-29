@@ -8,6 +8,7 @@ import {
 } from "@/components/WorkspaceBoundary";
 import { WorkspaceDetails } from "@/components/WorkspaceDetails";
 import { ApiKeyManager } from "@/components/ApiKeyManager";
+import { AuditHistory } from "@/components/AuditHistory";
 
 function WorkspaceKeys() {
   const workspace = useWorkspace();
@@ -31,6 +32,7 @@ export default function SettingsPage() {
         </Box>
         <Typography variant="h2">Integration keys</Typography>
         <WorkspaceKeys />
+        <AuditHistory />
       </WorkspaceBoundary>
     </Stack>
   );

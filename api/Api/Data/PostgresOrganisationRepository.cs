@@ -8,6 +8,19 @@ internal sealed class PostgresOrganisationRepository(AlizepDbContext db) : IOrga
     public Task<Organisation?> FindAsync(Guid id, CancellationToken ct) =>
         db.Organisations.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
 
+    public async Task<AuditEvent[]?> AuditAsync(Guid organisationId, Guid? after, int take, CancellationToken ct)
+    {
+        var rows = db.AuditEvents.AsNoTracking().Where(x => x.OrganisationId == organisationId);
+        if (after is { } cursor)
+        {
+            var boundary = await rows.SingleOrDefaultAsync(x => x.Id == cursor, ct);
+            if (boundary is null) return null;
+            rows = rows.Where(x => x.RecordedAt < boundary.RecordedAt ||
+                x.RecordedAt == boundary.RecordedAt && x.Id.CompareTo(cursor) < 0);
+        }
+        return await rows.OrderByDescending(x => x.RecordedAt).ThenByDescending(x => x.Id).Take(take).ToArrayAsync(ct);
+    }
+
     public Task<Organisation?> FindByClerkIdAsync(string clerkId, CancellationToken ct) =>
         db.Organisations.AsNoTracking().SingleOrDefaultAsync(x => x.ClerkOrganisationId == clerkId, ct);
 

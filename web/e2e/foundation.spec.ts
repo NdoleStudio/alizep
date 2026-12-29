@@ -173,6 +173,45 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("only admins can open and page workspace audit history", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const cursors: (string | null)[] = [];
+    await page.route("https://api.alizep.test/**/audit-events**", (route) => {
+      const after = new URL(route.request().url()).searchParams.get("after");
+      cursors.push(after);
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              id: after ? "older" : "newest",
+              recordedAt: "2026-10-01T11:00:00Z",
+              actorId: after ? "clerk:user_a" : "api-key:integration",
+              action: after ? "key.created" : "journalGroup.created",
+              targetId: "item",
+            },
+          ],
+          next: after ? null : "newest",
+        },
+      });
+    });
+    await openSettings(page, "member");
+    await expect(page.getByText("Workspace configuration")).toBeVisible();
+    const open = page.getByRole("button", { name: "Show audit history" });
+    await expect(open).toHaveCount(0);
+    await openSettings(page, "admin");
+    await expect(open).toBeVisible();
+    expect(cursors).toEqual([]);
+    await open.click();
+    await expect(page.getByText("Transaction group posted")).toBeVisible();
+    const older = page.getByRole("button", { name: "Load older events" });
+    await older.click();
+    await expect(page.getByText("Integration key created")).toBeVisible();
+    await expect(older).toHaveCount(0);
+    expect(cursors).toEqual([null, "newest"]);
+    await noOverflow(page);
+  });
   test("expense refunds and selected fee recoveries retain the original journal", async ({
     page,
   }) => {
