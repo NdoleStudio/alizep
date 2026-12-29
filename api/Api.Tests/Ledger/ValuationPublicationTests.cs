@@ -56,6 +56,20 @@ public sealed class ValuationPublicationTests(PostgresFixture database)
             }
             db.ValuationBatches.Add(batch);
             await db.SaveChangesAsync(Ct);
+            var preview = new CorrectionJob
+            {
+                OrganisationId = org.Id, Id = batch.Id, Actor = "clerk:test", SourceRevision = 1,
+                CreatedAt = org.CreatedAt, DueAt = org.CreatedAt, Progress = "{}", RatePreview = true,
+                State = "failed", Failure = "stale_revision"
+            };
+            db.CorrectionJobs.Add(preview);
+            await db.SaveChangesAsync(Ct);
+            var lostIdentity = await Assert.ThrowsAsync<PostgresException>(() =>
+                migrator.MigrateAsync("20261229180908_StagedRatePreview", Ct));
+            Assert.Contains("Cannot discard rate preview identities", lostIdentity.MessageText);
+            Assert.True(await db.CorrectionJobs.AnyAsync(x => x.Id == batch.Id && x.RatePreview, Ct));
+            db.CorrectionJobs.Remove(preview);
+            await db.SaveChangesAsync(Ct);
             await using var writer = new AlizepDbContext(options);
             async Task Stage()
             {
