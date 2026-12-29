@@ -177,8 +177,15 @@ review a fresh command instead of blindly retrying. No partial result becomes
 visible. Recovery removes abandoned private valuations in batches of up to
 128. Only `delivery_exhausted` jobs on the current revision can be resumed via
 `POST /correction-jobs/{id}/resume` by an Admin with a new command key.
-This route handles corrections and voids, not new groups, appends or repricing
-an exchange-rate schedule. Linked-refund validation remains bounded.
+For historical inserts, an Admin can explicitly submit a group body to
+`POST /correction-jobs/groups` or one journal to
+`POST /correction-jobs/groups/{groupId}/journals` using a new command key.
+These share the worker, status and resume routes. The returned group and
+journal IDs are reserved in private progress, not published until completion.
+A competing ledger change invalidates the job, including its proposed IDs.
+External IDs are checked against published data, not reserved across queued
+requests. Only one job at a source revision can publish. Rate changes and
+synchronous linked-refund validation remain bounded.
 
 ### Staged valuation visibility
 

@@ -131,6 +131,6 @@ internal static class CorrectionEndpoints
         cmd.Accept(job.Id, new CorrectionJobReceipt(job.Id, job.SourceRevision), 202,
             location: $"/v1/organisations/{job.OrganisationId}/correction-jobs/{job.Id}");
 
-    private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Correction jobs are not configured.",
+    internal static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Correction jobs are not configured.",
         extensions: new Dictionary<string, object?> { ["code"] = "jobs_unavailable" });
 }
