@@ -574,6 +574,14 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       page.getByText(/2 of 28 days published.*25 pending.*Revision 7/),
     ).toBeVisible();
     await expect(page.getByText(/Failed days: 2026-02-13/)).toBeVisible();
+    await page.getByLabel("Report month").fill("2026-01");
+    await page.getByRole("button", { name: "View month" }).click();
+    await expect(
+      page.getByText(/No complete report for 2026-01/),
+    ).toBeVisible();
+    await page.getByLabel("Report month").fill(month);
+    await page.getByRole("button", { name: "View month" }).click();
+    await expect(page.getByText(/Failed days: 2026-02-13/)).toBeVisible();
     await expect(page.getByText(/Report queued/)).toBeVisible();
     await expect(dailyAction).toHaveCount(0);
     const resume = page.getByRole("button", { name: "Resume 2026-02-13" });

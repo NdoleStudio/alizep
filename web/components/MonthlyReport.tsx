@@ -10,7 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { OperatingSummary } from "@/components/OperatingSummary";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { ApiError } from "@/lib/api";
@@ -26,6 +26,14 @@ export function MonthlyReport() {
   const [selected, setSelected] = useState("");
   const client = useQueryClient();
   const [commands] = useState(() => new Map<string, Pending>());
+  const [pins, setPins] = useState<Record<string, string | number>>({});
+  const pin = useCallback((month: string, revision: string | number) => {
+    setPins((previous) =>
+      previous[month] === revision
+        ? previous
+        : { ...previous, [month]: revision },
+    );
+  }, []);
   const query = useQuery({
     queryKey: ["monthly", id, selected],
     enabled: !!selected,
@@ -77,7 +85,13 @@ export function MonthlyReport() {
         </Button>
       </Stack>
       {selected && (
-        <MonthDispatch key={selected} month={selected} commands={commands} />
+        <MonthDispatch
+          key={selected}
+          month={selected}
+          commands={commands}
+          revision={pins[selected]}
+          pin={pin}
+        />
       )}
       {query.isFetching && (
         <Typography role="status">Loading monthly results…</Typography>
@@ -159,15 +173,18 @@ export function MonthlyReport() {
 function MonthDispatch({
   month,
   commands,
+  revision,
+  pin,
 }: {
   month: string;
   commands: Map<string, Pending>;
+  revision?: string | number;
+  pin: (month: string, revision: string | number) => void;
 }) {
   const { id } = useWorkspace();
   const admin = useAuth().orgRole === "org:admin";
   const client = useQueryClient();
   const api = useApi();
-  const [revision, setRevision] = useState<string | number>();
   const status = useQuery({
     queryKey: ["month-jobs", id, month, revision],
     queryFn: async ({ signal }) => {
@@ -222,7 +239,7 @@ function MonthDispatch({
     },
     onSuccess: async (receipt) => {
       commands.delete(month);
-      setRevision(receipt.sourceRevision);
+      pin(month, receipt.sourceRevision);
       await Promise.all([
         client.invalidateQueries({ queryKey: ["month-jobs", id, month] }),
         client.invalidateQueries({
@@ -249,12 +266,14 @@ function MonthDispatch({
       } else command.uncertain = true;
     },
   });
-  if (
-    revision === undefined &&
-    current &&
-    (Number(current.pending) > 0 || current.failed.length > 0)
-  )
-    setRevision(current.sourceRevision);
+  useEffect(() => {
+    if (
+      revision === undefined &&
+      current &&
+      (Number(current.pending) > 0 || current.failed.length > 0)
+    )
+      pin(month, current.sourceRevision);
+  }, [current, month, pin, revision]);
   const retry = commands.has(month);
   if (status.isError)
     return (
