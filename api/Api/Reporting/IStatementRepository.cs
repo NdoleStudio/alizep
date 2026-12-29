@@ -1,3 +1,5 @@
+using Api.Ledger;
+
 namespace Api.Reporting;
 
 public sealed record StatementLine(Guid JournalId, DateTimeOffset EffectiveAt, long Sequence, int Ordinal,
@@ -7,6 +9,7 @@ public sealed record StatementSlice(decimal OpeningNative, decimal OpeningBook, 
 
 public interface IStatementRepository
 {
+    Task<WalletPosition> PositionAtAsync(Guid org, Guid wallet, long revision, DateTimeOffset at, CancellationToken ct);
     Task<StatementSlice?> ReadAsync(Guid org, Guid account, long revision, DateTimeOffset from, DateTimeOffset until,
         Guid? afterJournal, int? afterOrdinal, int take, CancellationToken ct);
 }

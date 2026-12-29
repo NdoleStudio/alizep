@@ -11,12 +11,55 @@ public sealed record StatementItem(Guid JournalId, DateTimeOffset EffectiveAt, l
 public sealed record AccountStatement(Guid AccountId, string Currency, string BaseCurrency, string TimeZone,
     DateTimeOffset From, DateTimeOffset Until, long Revision, DateTimeOffset? RecordedAt, string OpeningNative,
     string OpeningBook, string ClosingNative, string ClosingBook, StatementItem[] Items, string? Next);
+public sealed record WalletValuation(Guid AccountId, string Currency, string BaseCurrency, DateTimeOffset At,
+    long Revision, DateTimeOffset? RecordedAt, string Native, string Book, Guid? RatePointId, string? Rate,
+    string MarketValue, string UnrealisedFx);
 
 internal static class StatementEndpoints
 {
-    public static void MapStatementEndpoints(this IEndpointRouteBuilder routes) =>
+    public static void MapStatementEndpoints(this IEndpointRouteBuilder routes)
+    {
         Describe<AccountStatement>(routes.MapGet("/v1/organisations/{organisationId:guid}/accounts/{id:guid}/statement",
             GetAsync).WithTags("Reports"), "GetAccountStatement", AuthConstants.FinancialRead);
+        Describe<WalletValuation>(routes.MapGet("/v1/organisations/{organisationId:guid}/accounts/{id:guid}/valuation",
+            ValueAsync).WithTags("Reports"), "GetWalletValuation", AuthConstants.FinancialRead);
+    }
+
+    private static Task<IResult> ValueAsync(Guid organisationId, Guid id, string at, ClaimsPrincipal user,
+        LedgerAdministration ledger, IAccountRepository accounts, IStatementRepository statements, IRateRepository rates,
+        IDailyMovementRepository reports, TimeProvider clock, CancellationToken ct, long? revision = null) =>
+        ledger.ReadAsync(organisationId, user, async (org, current) =>
+        {
+            if (!RateEndpoints.TryInstant(at, out var instant) || instant > clock.GetUtcNow())
+                return Invalid("at", "Supply a non-future timestamp with an explicit offset.");
+            var selected = revision ?? current;
+            if (selected < 0 || selected > current)
+                return Invalid("revision", "Select an existing ledger revision.");
+            var account = await accounts.FindAsync(organisationId, id, ct);
+            if (account is null)
+                return Results.NotFound();
+            if (account.Kind != "wallet" || account.Currency is not { } currency)
+                return Invalid("id", "Select a wallet account.");
+            var balance = await statements.PositionAtAsync(organisationId, id, selected, instant, ct);
+            var quote = currency == org.BaseCurrency ? null
+                : await rates.QuoteAsync(organisationId, selected, currency, instant, ct);
+            var rate = currency == org.BaseCurrency ? 1m : quote?.Rate;
+            if (rate is null && balance.Native != 0)
+                return Conflict("missing_rate", "No reporting quote is available at this instant.");
+            decimal market;
+            try
+            {
+                market = rate is null ? 0 : Math.Sign(balance.Native) *
+                    LedgerMath.ConvertToBase(Math.Abs(balance.Native), rate.Value);
+            }
+            catch (OverflowException)
+            {
+                return Conflict("valuation_overflow", "This valuation exceeds the supported money range.");
+            }
+            return Results.Ok(new WalletValuation(id, currency, org.BaseCurrency, instant, selected,
+                await reports.RecordedAtAsync(organisationId, selected, ct), Money(balance.Native), Money(balance.Book),
+                quote?.Id, rate?.ToString("0.############", CultureInfo.InvariantCulture), Money(market), Money(market - balance.Book)));
+        }, ct);
 
     private static Task<IResult> GetAsync(Guid organisationId, Guid id, string from, string until, ClaimsPrincipal user,
         LedgerAdministration ledger, IAccountRepository accounts, IStatementRepository statements,

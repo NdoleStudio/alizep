@@ -1,10 +1,29 @@
 using Api.Reporting;
+using Api.Ledger;
 using Microsoft.EntityFrameworkCore;
 
 namespace Api.Data;
 
 internal sealed class PostgresStatementRepository(AlizepDbContext db) : IStatementRepository
 {
+    public async Task<WalletPosition> PositionAtAsync(Guid org, Guid wallet, long revision, DateTimeOffset at, CancellationToken ct)
+    {
+        var versions = db.JournalVersions.Where(x => x.OrganisationId == org && x.Revision <= revision);
+        var valuations = db.JournalValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
+        var entries =
+            from entry in db.JournalEntries
+            join valuation in valuations on entry.ValuationId equals valuation.Id
+            join version in versions on valuation.VersionId equals version.Id
+            where entry.OrganisationId == org && entry.AccountId == wallet && version.EffectiveAt <= at
+                && version.Kind != "void"
+                && !versions.Any(n => n.JournalId == version.JournalId && n.Revision > version.Revision)
+                && !valuations.Any(n => n.VersionId == version.Id && n.Revision > valuation.Revision)
+            select entry;
+        var sums = await entries.GroupBy(x => x.AccountId)
+            .Select(g => new { Native = g.Sum(x => x.Native), Book = g.Sum(x => x.Book) }).SingleOrDefaultAsync(ct);
+        return sums is null ? default : new WalletPosition(sums.Native, sums.Book);
+    }
+
     public async Task<StatementSlice?> ReadAsync(Guid org, Guid account, long revision, DateTimeOffset from, DateTimeOffset until,
         Guid? afterJournal, int? afterOrdinal, int take, CancellationToken ct)
     {

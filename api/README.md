@@ -133,6 +133,13 @@ pin `revision` to the value on the first page. `limit` is 1 to 100. New
 postings do not change a pinned statement. `recordedAt` identifies the ledger
 revision's recording time, not a live exchange quote or a report publication.
 
+`GET /accounts/{id}/valuation?at=2026-10-01T00:00:00Z` values a wallet up to
+and including the given instant. Optional `revision` pins both balances and
+rate history. `marketValue` is the signed base equivalent and `unrealisedFx`
+is its difference from the carrying value. This read never posts FX. An
+unpriced nonzero foreign balance returns `409 missing_rate`; an empty one
+is worth zero even if no quote exists.
+
 ## Daily movement reports
 
 - A Clerk Admin sends `POST /reports/daily-movements` with `{"date":"2026-10-01"}`
