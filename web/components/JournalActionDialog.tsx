@@ -60,7 +60,17 @@ export function JournalActionDialog({
         "changes" in body
           ? await api.journals.correctJournals(id, body, params)
           : await api.journals.appendJournal(id, journal.groupId, body, params);
-      if (!result.data?.revision || !result.data.journals?.length)
+      const ids = result.data?.journals;
+      if (
+        !result.data?.revision ||
+        !Array.isArray(ids) ||
+        ids.length !== 1 ||
+        typeof ids[0] !== "string" ||
+        !ids[0].trim() ||
+        ("changes" in body
+          ? ids[0] !== journal.id
+          : !("id" in result.data) || result.data.id !== journal.groupId)
+      )
         throw new Error("Incomplete receipt");
       return result.data.revision;
     },
@@ -195,7 +205,7 @@ export function JournalActionDialog({
             <TextField
               label="Reason"
               required
-              multiline
+              slotProps={{ htmlInput: { maxLength: 512 } }}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />

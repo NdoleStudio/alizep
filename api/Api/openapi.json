@@ -4098,6 +4098,41 @@
           }
         }
       },
+      "RateImpact": {
+        "required": [
+          "journalCount",
+          "operatingProfitChange",
+          "realisedFxChange",
+          "wallets"
+        ],
+        "type": "object",
+        "properties": {
+          "journalCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int32"
+          },
+          "operatingProfitChange": {
+            "type": "string"
+          },
+          "realisedFxChange": {
+            "type": "string"
+          },
+          "wallets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RateWalletChange"
+            }
+          }
+        }
+      },
       "RatePage": {
         "required": [
           "revision",
@@ -4140,7 +4175,8 @@
           "effectiveUntil",
           "before",
           "after",
-          "rate"
+          "rate",
+          "impact"
         ],
         "type": "object",
         "properties": {
@@ -4183,6 +4219,19 @@
           "rate": {
             "type": "string",
             "nullable": true
+          },
+          "impact": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/RateImpact"
+              }
+            ]
           }
         }
       },
@@ -4222,6 +4271,30 @@
               }
             ],
             "format": "int64"
+          }
+        }
+      },
+      "RateWalletChange": {
+        "required": [
+          "accountId",
+          "currency",
+          "nativeChange",
+          "bookChange"
+        ],
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "nativeChange": {
+            "type": "string"
+          },
+          "bookChange": {
+            "type": "string"
           }
         }
       },

@@ -4,12 +4,12 @@ using Api.Data;
 namespace Api.Ledger;
 
 internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository journals, IPostingRepository posting,
-    IReplayRepository history, TimeProvider clock)
+    IReplayRepository history, TimeProvider clock, IRateRepository rates)
 {
     internal sealed record Change(long ExpectedVersion, JournalInput? Replacement);
     internal sealed record Position(WalletPosition Value, DateTimeOffset? Last);
     internal sealed record Plan(DateTimeOffset Start, JournalVersion[] Versions, List<(JournalValuation, JournalEntry[])> Valuations,
-        Dictionary<Guid, Position> Positions, Guid[] Changed);
+        Dictionary<Guid, Position> Positions, Guid[] Changed, RateImpact? Impact);
     internal sealed record Preparation(Plan? Plan, IResult? Error);
     private sealed class MissingReference : Exception;
 
@@ -92,6 +92,41 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             });
         }
 
+        return await RecalculateAsync(org, revision, start, wallets, versions, originalAccounts, changed, evaluated, null, ct);
+    }
+
+    internal sealed record ScheduleChange(RatePoint Point, DateTimeOffset? Until, RatePoint? Effective);
+
+    public async Task<Preparation> PrepareRateAsync(Organisation org, long revision, RatePoint point, DateTimeOffset? until,
+        CancellationToken ct)
+    {
+        await using var snapshot = await store.BeginSnapshotAsync(ct);
+        if (await store.RevisionAsync(org.Id, ct) != revision)
+            return new(null, LedgerAdministration.Stale());
+        var seeds = await rates.DependenciesAsync(org.Id, revision, point.Currency, point.EffectiveFrom, until, 1001, ct);
+        if (seeds.Length == 0) return new(null, null);
+        if (seeds.Length > 1000)
+            return new(null, LedgerAdministration.Conflict("replay_requires_background", "Too many affected journals."));
+        var effective = point.Rate.HasValue ? point : point.EffectiveFrom == DateTimeOffset.MinValue ? null
+            : await rates.QuoteAsync(org.Id, revision, point.Currency, point.EffectiveFrom.AddTicks(-10), ct);
+        if (effective is null)
+            return new(null, LedgerAdministration.Conflict("missing_rate", "Retirement leaves a posted event without a quote."));
+        try
+        {
+            var wallets = seeds.SelectMany(x => Wallets(Parse(x.Facts))).ToHashSet();
+            return new(await RecalculateAsync(org, revision, seeds.Min(x => x.EffectiveAt), wallets, [], [], [],
+                seeds.Select(x => x.JournalId).ToHashSet(), new(point, until, effective), ct), null);
+        }
+        catch (JournalProblem error)
+        {
+            return new(null, error.Result);
+        }
+    }
+
+    private async Task<Plan> RecalculateAsync(Organisation org, long revision, DateTimeOffset start, HashSet<Guid> wallets,
+        Dictionary<Guid, JournalVersion> versions, Dictionary<Guid, HashSet<Guid>> originalAccounts, HashSet<Guid> changed,
+        HashSet<Guid> evaluated, ScheduleChange? schedule, CancellationToken ct)
+    {
         var events = new Dictionary<Guid, ReplayEvent>();
         var scanned = new HashSet<Guid>();
         while (wallets.Count > scanned.Count)
@@ -124,6 +159,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         var ordered = events.Values.OrderBy(x => x.EffectiveAt).ThenBy(x => x.Sequence)
             .Select(x => (Event: x, Input: Parse(x.Facts))).ToArray();
         var ids = new HashSet<Guid>(wallets);
+        if (schedule is not null) ids.UnionWith(suffix.Keys);
         foreach (var (_, input) in ordered)
         {
             if (input.CategoryId is { } category) ids.Add(category);
@@ -140,6 +176,13 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             Classification = x.Classification, Currency = x.Currency, Role = x.Role, ParentId = x.ParentId
         });
         var system = await posting.SystemAccountsAsync(org.Id, ct);
+        if (schedule is not null)
+        {
+            var missing = system.Values.Except(chart.Keys).ToArray();
+            if (missing.Length > 0)
+                foreach (var pair in await posting.AccountsAsync(org.Id, missing, ct))
+                    chart.Add(pair.Key, pair.Value);
+        }
         var priorActivity = await history.LastBeforeAsync(org.Id, revision, wallets.ToArray(), start, ct);
         foreach (var wallet in wallets)
         {
@@ -162,7 +205,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             }
             var wallet = accounts[input.WalletId];
             var calc = await JournalEndpoints.CalculateAsync(posting, org.Id, revision, org.BaseCurrency, input,
-                wallet, accounts, system, null, ct);
+                wallet, accounts, system, null, ct, schedule);
             wallet.SetPosition(calc.Position, input.EffectiveAt);
             if (input.DestinationWalletId is { } target)
                 accounts[target].SetPosition(calc.DestinationPosition!.Value, input.EffectiveAt);
@@ -187,7 +230,27 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             positions.Add(id, new(value, account.LastEffectiveAt));
         }
         changed.UnionWith(wallets);
-        return new(start, versions.Values.ToArray(), valuations, positions, changed.ToArray());
+        var impact = schedule is null ? null : Impact(chart, suffix, valuations, positions);
+        return new(start, versions.Values.ToArray(), valuations, positions, changed.ToArray(), impact);
+    }
+
+    private static RateImpact Impact(Dictionary<Guid, LedgerAccount> chart, Dictionary<Guid, ReplayMovement> before,
+        List<(JournalValuation, JournalEntry[])> valuations, Dictionary<Guid, Position> positions)
+    {
+        static string Format(decimal amount) => amount.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        var delta = before.ToDictionary(x => x.Key, x => -x.Value.Book);
+        foreach (var entry in valuations.SelectMany(x => x.Item2))
+            delta[entry.AccountId] = delta.GetValueOrDefault(entry.AccountId) + entry.Book;
+        decimal operating = 0, fx = 0;
+        foreach (var (id, amount) in delta)
+        {
+            var account = chart[id];
+            if (account.Role is "realisedFxGain" or "realisedFxLoss") fx -= amount;
+            else if (account.Classification is "income" or "expense") operating -= amount;
+        }
+        var changes = positions.OrderBy(x => x.Key).Select(x => new RateWalletChange(x.Key, chart[x.Key].Currency!,
+            Format(x.Value.Value.Native - chart[x.Key].Native!.Value), Format(x.Value.Value.Book - chart[x.Key].Book!.Value))).ToArray();
+        return new(valuations.Count, Format(operating), Format(fx), changes);
     }
 
     private async Task ValidateLinksAsync(Guid org, long revision, Dictionary<Guid, PublishedJournal> originals,
@@ -247,6 +310,13 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
     {
         if (prepared.Error is not null) return prepared.Error;
         var plan = prepared.Plan!;
+        await StageAsync(command, plan, ct);
+        return command.Accept(command.Key, new CorrectionReceipt(command.Revision + 1,
+            plan.Versions.Select(x => x.JournalId).ToArray()), changedIds: plan.Changed, effectiveFrom: plan.Start);
+    }
+
+    public async Task StageAsync(LedgerCommand command, Plan plan, CancellationToken ct)
+    {
         var accounts = await posting.AccountsAsync(command.Organisation.Id, plan.Positions.Keys.ToArray(), ct);
         foreach (var (id, position) in plan.Positions)
         {
@@ -255,8 +325,6 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         }
         foreach (var version in plan.Versions) history.AddVersion(version);
         foreach (var (valuation, entries) in plan.Valuations) history.AddValuation(valuation, entries);
-        return command.Accept(command.Key, new CorrectionReceipt(command.Revision + 1,
-            plan.Versions.Select(x => x.JournalId).ToArray()), changedIds: plan.Changed, effectiveFrom: plan.Start);
     }
 
     private static JournalInput Parse(string facts) => JsonSerializer.Deserialize<JournalInput>(facts, JsonSerializerOptions.Web)

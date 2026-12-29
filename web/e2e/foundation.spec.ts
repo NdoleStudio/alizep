@@ -22,6 +22,7 @@ test.describe("static export (no live authentication claim)", () => {
     ["/accounts/", "Accounts"],
     ["/rates/", "Exchange rates"],
     ["/transactions/", "Transactions"],
+    ["/reports/", "Daily movements"],
     ["/onboarding/", "Set up workspace"],
     ["/settings/", "Settings"],
   ]) {
@@ -202,6 +203,11 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       });
       requests.push(req.headers()["idempotency-key"]);
       if (requests.length === 1) return route.abort();
+      if (requests.length === 2)
+        return route.fulfill({
+          status: 201,
+          json: { id: "order", revision: 10, journals: [""] },
+        });
       return route.fulfill({
         status: 201,
         json: { id: "order", revision: 10, journals: ["refund"] },
@@ -248,12 +254,29 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     );
     await page.route("https://api.alizep.test/**/corrections", (route) => {
       const req = route.request();
+      const linked = req.postDataJSON().changes[0].journalId === "sale";
       expect(req.postDataJSON()).toEqual({
         reason: "Duplicate charge",
-        changes: [{ journalId: "sale", expectedVersion: 3, void: true }],
+        changes: [
+          {
+            journalId: linked ? "sale" : "other-sale",
+            expectedVersion: 3,
+            void: true,
+          },
+        ],
       });
       requests.push(req.headers()["idempotency-key"]);
-      return route.fulfill({ json: { revision: 11, journals: ["sale"] } });
+      if (linked)
+        return route.fulfill({
+          status: 409,
+          json: {
+            code: "linked_refunds",
+            title: "Correct linked refunds together",
+          },
+        });
+      return route.fulfill({
+        json: { revision: 11, journals: ["other-sale"] },
+      });
     });
     const dialog = page.getByRole("dialog");
     for (const scenario of ["member", "admin"]) {
@@ -283,18 +306,141 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await dialog.getByRole("button", { name: "Close" }).click();
     await page.getByRole("button", { name: "Resume" }).click();
     await dialog.getByRole("button", { name: "Retry" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Posting could not be confirmed",
+    );
+    await dialog.getByRole("button", { name: "Retry" }).click();
     await expect(dialog).toHaveCount(0);
-    expect(requests[0]).toBe(requests[1]);
-    await page.getByRole("button", { name: "Invoice A" }).click();
-    await dialog.getByRole("button", { name: "Void journal" }).click();
-    await dialog
-      .getByLabel("Reason", { exact: false })
-      .fill("Duplicate charge");
-    await dialog.getByRole("button", { name: "Review void" }).click();
-    expect(requests).toHaveLength(2);
-    await dialog.getByRole("button", { name: "Confirm void" }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(new Set(requests).size).toBe(2);
+    expect(new Set(requests).size).toBe(1);
+    for (const invoice of ["Invoice A", "Invoice B"]) {
+      await page.getByRole("button", { name: invoice }).click();
+      await dialog.getByRole("button", { name: "Void journal" }).click();
+      await expect(
+        dialog.getByLabel("Reason", { exact: false }),
+      ).toHaveAttribute("maxlength", "512");
+      await dialog
+        .getByLabel("Reason", { exact: false })
+        .fill("Duplicate charge");
+      await dialog.getByRole("button", { name: "Review void" }).click();
+      expect(requests).toHaveLength(invoice === "Invoice A" ? 3 : 4);
+      await dialog.getByRole("button", { name: "Confirm void" }).click();
+      if (invoice === "Invoice A") {
+        await expect(
+          dialog.getByText("Correct linked refunds together"),
+        ).toBeVisible();
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+      }
+      await expect(dialog).toHaveCount(0);
+    }
+    expect(new Set(requests).size).toBe(3);
+  });
+  test("daily reports keep the selected publication across pages and restrict publication", async ({
+    page,
+  }) => {
+    await fixture(page);
+    let published = false;
+    const publicationKeys: string[] = [];
+    await page.route("https://api.alizep.test/**/accounts**", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            { id: "a", code: "CASH", name: "Cash wallet" },
+            { id: "b", code: "FEES", name: "Fees" },
+          ],
+          revision: 3,
+          next: null,
+        },
+      }),
+    );
+    await page.route(
+      "https://api.alizep.test/**/reports/daily-movements**",
+      async (route) => {
+        const req = route.request();
+        if (req.method() === "POST") {
+          expect(req.headers()["idempotency-key"]).toMatch(/^[a-f0-9-]{36}$/);
+          expect(req.postDataJSON()).toEqual({ date: "2026-10-01" });
+          publicationKeys.push(req.headers()["idempotency-key"]);
+          if (publicationKeys.length === 1)
+            return route.fulfill({
+              status: 201,
+              contentType: "application/json",
+              body: "{",
+            });
+          if (publicationKeys.length === 2)
+            return route.fulfill({
+              status: 408,
+              json: { title: "Request timeout" },
+            });
+          published = true;
+          return route.fulfill({
+            status: 201,
+            json: { id: "report", date: "2026-10-01", sourceRevision: 2 },
+          });
+        }
+        const params = new URL(req.url()).searchParams;
+        if (!published)
+          return route.fulfill({
+            status: 404,
+            json: { title: "Not found", code: "not_found" },
+          });
+        const second = params.has("after");
+        if (second) expect(params.get("publicationId")).toBe("report");
+        await route.fulfill({
+          json: {
+            id: "report",
+            date: "2026-10-01",
+            baseCurrency: "XAF",
+            sourceRevision: 2,
+            ledgerRevision: second ? 3 : 2,
+            timeZone: "Africa/Douala",
+            publicationRecordedAt: "2026-10-02T08:00:00Z",
+            sourceRecordedAt: "2026-10-02T07:00:00Z",
+            items: [
+              {
+                accountId: second ? "b" : "a",
+                currency: "NGN",
+                nativeDebit: "0.00",
+                nativeCredit: "20.00",
+                nativeNet: "-20.00",
+                bookDebit: "0.00",
+                bookCredit: "10.00",
+                bookNet: "-10.00",
+              },
+            ],
+            next: second ? null : "a",
+          },
+        });
+      },
+    );
+    for (const scenario of ["member", "admin"]) {
+      await page.goto(
+        `/tests/browser/index.html?page=reports&scenario=${scenario}`,
+      );
+      await page.getByLabel("Report date").fill("2026-10-01");
+      await page.getByRole("button", { name: "View day" }).click();
+      await expect(
+        page.getByText("No report published for this day."),
+      ).toBeVisible();
+      const publish = page.getByRole("button", { name: "Publish day" });
+      if (scenario === "member") await expect(publish).toHaveCount(0);
+      else {
+        await publish.click();
+        await expect(page.getByRole("alert")).toBeVisible();
+        await publish.click();
+        await expect(page.getByRole("alert")).toContainText("Request timeout");
+        await publish.click();
+      }
+    }
+    await expect(page.getByText("Cash wallet")).toBeVisible();
+    expect(new Set(publicationKeys).size).toBe(1);
+    await expect(page.getByText(/Ledger revision 2/)).toBeVisible();
+    await page.getByRole("button", { name: "Load more movements" }).click();
+    await expect(page.getByText("Fees", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Ledger revision 3/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Publish day" }),
+    ).toBeVisible();
+    await noOverflow(page);
   });
   test("replacement preserves a microsecond effective instant", async ({
     page,
@@ -514,6 +660,19 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
           json: {
             ...input,
             previewId: `preview-${previews}`,
+            impact: {
+              journalCount: 2,
+              operatingProfitChange: "-15.00",
+              realisedFxChange: "10.00",
+              wallets: [
+                {
+                  accountId: "wallet",
+                  currency: "NGN",
+                  nativeChange: "0.00",
+                  bookChange: "-5.00",
+                },
+              ],
+            },
             revision: previews,
             before: null,
             after: input.rate,
@@ -538,6 +697,13 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await dialog.getByLabel("Rate in XAF", { exact: false }).fill(input.rate);
     await dialog.getByRole("button", { name: "Preview rate" }).click();
     await expect(dialog.getByText(`After: ${input.rate} XAF`)).toBeVisible();
+    await expect(
+      dialog.getByText("Operating profit change: -15.00 XAF"),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText("Realised FX change: 10.00 XAF"),
+    ).toBeVisible();
+    await expect(dialog.getByText(/Book change: -5.00 XAF/)).toBeVisible();
     await dialog.getByRole("button", { name: "Confirm rate" }).click();
     await dialog.getByRole("button", { name: "Preview again" }).click();
     await expect(dialog.getByRole("alert")).toContainText(
