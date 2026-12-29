@@ -15,20 +15,24 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { useApi } from "@/lib/use-api";
 import { ApiError } from "@/lib/api";
 
 type Cursor = { after: string; publicationId: string };
+type Command = {
+  key: string;
+  uncertain: boolean;
+  background: boolean;
+  resume?: string;
+};
 
 export function DailyReport() {
   const { timeZone } = useWorkspace();
   const [date, setDate] = useState("");
   const [selected, setSelected] = useState("");
-  const [commands] = useState(
-    () => new Map<string, { key: string; uncertain: boolean }>(),
-  );
+  const [commands] = useState(() => new Map<string, Command>());
   return (
     <Stack spacing={3}>
       <Typography color="text.secondary">
@@ -69,7 +73,7 @@ function Snapshot({
   commands,
 }: {
   date: string;
-  commands: Map<string, { key: string; uncertain: boolean }>;
+  commands: Map<string, Command>;
 }) {
   const { id } = useWorkspace();
   const admin = useAuth().orgRole === "org:admin";
@@ -93,6 +97,32 @@ function Snapshot({
     refetchOnReconnect: false,
   });
   const first = query.data?.pages[0];
+  const status = useQuery({
+    queryKey: ["report-job", id, date],
+    queryFn: async ({ signal }) =>
+      (await api.reports.getReportJobDay(id, { date }, { signal })).data,
+    refetchInterval: ({ state }) =>
+      state.data?.enabled &&
+      ["queued", "running"].includes(state.data.job?.state ?? "")
+        ? 3000
+        : false,
+  });
+  const job = status.data?.job;
+  const active = job?.state === "queued" || job?.state === "running";
+  const resume =
+    job?.state === "failed" && status.data?.enabled ? job.id : undefined;
+  const refreshed = useRef<string | null>(null);
+  useEffect(() => {
+    const publication = job?.publicationId;
+    if (publication && refreshed.current !== publication) {
+      refreshed.current = publication;
+      if (first?.id !== publication)
+        void client.resetQueries({
+          queryKey: ["daily", id, date],
+          exact: true,
+        });
+    }
+  }, [client, date, first?.id, id, job?.publicationId]);
   const ledgerRevision = query.data?.pages.at(-1)?.ledgerRevision;
   const names = useQuery({
     queryKey: ["accounts", id, "names"],
@@ -120,17 +150,19 @@ function Snapshot({
       const command = commands.get(date) ?? {
         key: crypto.randomUUID(),
         uncertain: false,
+        background: !!status.data?.enabled,
+        resume,
       };
       commands.set(date, command);
-      const receipt = (
-        await api.reports.publishDailyMovements(
-          id,
-          { date },
-          { headers: { "Idempotency-Key": command.key } },
-        )
-      ).data;
+      const params = { headers: { "Idempotency-Key": command.key } };
+      const { data: receipt } = command.resume
+        ? await api.reports.resumeReportJob(id, command.resume, params)
+        : command.background
+          ? await api.reports.startReportJob(id, { date }, params)
+          : await api.reports.publishDailyMovements(id, { date }, params);
       if (
         !receipt?.id ||
+        (command.resume && receipt.id !== command.resume) ||
         receipt.date !== date ||
         receipt.sourceRevision == null
       )
@@ -138,8 +170,11 @@ function Snapshot({
       return receipt;
     },
     onSuccess: async () => {
+      const background = commands.get(date)?.background;
       commands.delete(date);
-      await client.resetQueries({ queryKey: key, exact: true });
+      if (background)
+        await client.invalidateQueries({ queryKey: ["report-job", id, date] });
+      else await client.resetQueries({ queryKey: key, exact: true });
     },
     onError: async (error) => {
       const command = commands.get(date);
@@ -158,6 +193,11 @@ function Snapshot({
         error.code === "report_already_published"
       )
         await client.resetQueries({ queryKey: key, exact: true });
+      if (
+        error instanceof ApiError &&
+        (error.code === "report_job_exists" || error.code === "job_not_failed")
+      )
+        await status.refetch();
     },
   });
   const missing =
@@ -175,22 +215,57 @@ function Snapshot({
         </Typography>
         <Button
           disabled={query.isFetching || publish.isPending}
-          onClick={() =>
-            void client.resetQueries({ queryKey: key, exact: true })
-          }
+          onClick={() => {
+            void status.refetch();
+            void client.resetQueries({ queryKey: key, exact: true });
+          }}
         >
           Refresh
         </Button>
-        {admin && (missing || behind) && (
-          <Button
-            disabled={publish.isPending || query.isFetching}
-            variant="contained"
-            onClick={() => publish.mutate()}
-          >
-            Publish day
-          </Button>
-        )}
+        {admin &&
+          status.data &&
+          !status.isError &&
+          (!active || !status.data.enabled) &&
+          (missing || behind || resume) && (
+            <Button
+              disabled={publish.isPending || query.isFetching}
+              variant="contained"
+              onClick={() => publish.mutate()}
+            >
+              {resume
+                ? "Resume report"
+                : status.data.enabled
+                  ? "Queue report"
+                  : "Publish day"}
+            </Button>
+          )}
       </Stack>
+      {status.isError && (
+        <Alert severity="warning">
+          Could not load report status. Refresh to retry.
+        </Alert>
+      )}
+      {job && active && (
+        <Typography role="status">
+          {status.data?.enabled
+            ? job.state === "queued"
+              ? "Report queued"
+              : "Preparing report"
+            : "Report processing paused"}
+          {" · "}
+          {job.completedChunks}{" "}
+          {job.completedChunks === 1 ? "batch" : "batches"} complete · Revision{" "}
+          {job.sourceRevision}
+        </Typography>
+      )}
+      {job?.state === "failed" && (
+        <Alert severity="warning">
+          Report job failed at revision {job.sourceRevision}.{" "}
+          {resume && admin
+            ? "Resume to continue from the last completed batch."
+            : "Contact a workspace administrator."}
+        </Alert>
+      )}
       {publish.isError && (
         <Alert severity="error">
           {publish.error instanceof ApiError

@@ -30,7 +30,7 @@ public sealed class OpenApiTests
             var security = operation.GetProperty("security");
             var acceptsApiKey = name is "GetOrganisation" or "GetAccount" or "GetAccountStatement" or "ListAccounts" or "ListRates"
                 or "CreateJournalGroup" or "AppendJournal" or "GetJournal" or "GetJournalGroup" or "ListJournalGroups" or "GetDailyMovements"
-                or "GetWalletValuation" or "CorrectJournals" or "GetReportJob";
+                or "GetWalletValuation" or "CorrectJournals" or "GetReportJob" or "GetReportJobDay";
             Assert.Equal(acceptsApiKey ? 2 : 1, security.GetArrayLength());
             Assert.Single(security[0].EnumerateObject());
             Assert.True(security[0].TryGetProperty("ClerkBearer", out _));
@@ -52,7 +52,7 @@ public sealed class OpenApiTests
         }
         Assert.Equal(new[] { "AppendJournal", "ArchiveAccount", "ConfirmRate", "CorrectJournals", "CreateAccount", "CreateApiKey",
             "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetAccountStatement", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
-            "GetJournalGroup", "GetMe", "GetOrganisation", "GetReportJob", "GetWalletValuation", "ListAccounts", "ListApiKeys", "ListJournalGroups",
+            "GetJournalGroup", "GetMe", "GetOrganisation", "GetReportJob", "GetReportJobDay", "GetWalletValuation", "ListAccounts", "ListApiKeys", "ListJournalGroups",
             "ListRates", "PreviewRate", "PublishDailyMovements", "RestoreAccount", "ResumeReportJob", "RevokeApiKey", "StartReportJob" },
             names.Order(StringComparer.Ordinal).ToArray());
         var components = root.GetProperty("components");

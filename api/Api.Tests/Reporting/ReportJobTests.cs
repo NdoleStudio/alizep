@@ -29,6 +29,9 @@ public sealed class ReportJobTests(PostgresFixture database)
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
         var org = await ApiKeyTests.Workspace(admin);
         var path = $"/v1/organisations/{org}/reports/jobs";
+        var day = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-10-01", Ct);
+        Assert.False(day.GetProperty("enabled").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"{path}?date=not-a-date", Ct)).StatusCode);
         await AuthenticationTests.AssertProblem(await Start(admin, path, Guid.NewGuid()), HttpStatusCode.ServiceUnavailable,
             "jobs_unavailable");
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync("/internal/reports/recover", new { }, Ct)).StatusCode);
@@ -277,6 +280,11 @@ public sealed class ReportJobTests(PostgresFixture database)
             await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().DispatchAsync(org, id, Ct);
         }
         var failed = await admin.GetFromJsonAsync<JsonElement>($"{path}/{id}", Ct);
+        var day = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-10-01", Ct);
+        Assert.True(day.GetProperty("enabled").GetBoolean());
+        Assert.Equal(failed.GetRawText(), day.GetProperty("job").GetRawText());
+        var other = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-09-30", Ct);
+        Assert.True(!other.TryGetProperty("job", out var absent) || absent.ValueKind == JsonValueKind.Null);
         Assert.Equal("failed", failed.GetProperty("state").GetString());
         Assert.Equal("delivery_exhausted", failed.GetProperty("failure").GetString());
         Assert.Equal(8, queue.Attempts);
@@ -288,6 +296,8 @@ public sealed class ReportJobTests(PostgresFixture database)
         await worker.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(delivery, Ct);
         var completed = await admin.GetFromJsonAsync<JsonElement>($"{path}/{id}", Ct);
         Assert.Equal("completed", completed.GetProperty("state").GetString());
+        var refreshed = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-10-01", Ct);
+        Assert.Equal(completed.GetRawText(), refreshed.GetProperty("job").GetRawText());
     }
 
     [Fact]

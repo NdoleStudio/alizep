@@ -436,12 +436,76 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     }
     expect(new Set(requests).size).toBe(3);
   });
+  test("daily reports recover a failed job and refresh the completed publication", async ({
+    page,
+  }) => {
+    await fixture(page);
+    let state = "failed";
+    const date = "2026-10-01";
+    const receipt = { id: "job", date, sourceRevision: 2 };
+    await page.route("https://api.alizep.test/**/reports/jobs**", (route) => {
+      const req = route.request();
+      if (req.method() === "POST") {
+        expect(req.url()).toMatch(/\/jobs\/job\/resume$/);
+        expect(req.headers()["idempotency-key"]).toMatch(/^[a-f0-9-]{36}$/);
+        state = "running";
+        return route.fulfill({ status: 202, json: receipt });
+      }
+      expect(new URL(req.url()).searchParams.get("date")).toBe(date);
+      return route.fulfill({
+        json: {
+          enabled: true,
+          ledgerRevision: 2,
+          job: {
+            ...receipt,
+            state,
+            completedChunks: 3,
+            publicationId: state === "completed" ? "report" : null,
+          },
+        },
+      });
+    });
+    await page.route(
+      "https://api.alizep.test/**/reports/daily-movements**",
+      (route) =>
+        state === "completed"
+          ? route.fulfill({
+              json: {
+                ...receipt,
+                id: "report",
+                ledgerRevision: 2,
+                items: [],
+                next: null,
+              },
+            })
+          : route.fulfill({ status: 404, json: { title: "Not found" } }),
+    );
+    for (const scenario of ["member", "admin"]) {
+      await page.goto(
+        `/tests/browser/index.html?page=reports&scenario=${scenario}`,
+      );
+      await page.getByLabel("Report date").fill(date);
+      await page.getByRole("button", { name: "View day" }).click();
+      await expect(page.getByText(/Report job failed/)).toBeVisible();
+      const resume = page.getByRole("button", { name: "Resume report" });
+      if (scenario === "member") await expect(resume).toHaveCount(0);
+      else await resume.click();
+    }
+    await expect(page.getByText(/Preparing report.*3 batches/)).toBeVisible();
+    state = "completed";
+    await expect(page.getByText("No movements on this day.")).toBeVisible({
+      timeout: 10000,
+    });
+  });
   test("daily reports keep the selected publication across pages and restrict publication", async ({
     page,
   }) => {
     await fixture(page);
     let published = false;
     const publicationKeys: string[] = [];
+    await page.route("https://api.alizep.test/**/reports/jobs**", (route) =>
+      route.fulfill({ json: { enabled: false, ledgerRevision: 2, job: null } }),
+    );
     await page.route("https://api.alizep.test/**/accounts**", (route) =>
       route.fulfill({
         json: {
