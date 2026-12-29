@@ -190,6 +190,7 @@ export interface JournalFactsResponse {
   fees: JournalFeeRequest[];
   /** @format uuid */
   destinationWalletId: string | null;
+  destinationAmount: string | null;
 }
 
 export interface JournalFeeRequest {
@@ -278,6 +279,7 @@ export interface JournalRequest {
   externalId?: string | null;
   /** @format uuid */
   destinationWalletId?: string | null;
+  destinationAmount?: string | null;
 }
 
 export interface MeResponse {

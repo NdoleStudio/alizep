@@ -2867,7 +2867,8 @@
           "rate",
           "statementReference",
           "fees",
-          "destinationWalletId"
+          "destinationWalletId",
+          "destinationAmount"
         ],
         "type": "object",
         "properties": {
@@ -2904,6 +2905,10 @@
           "destinationWalletId": {
             "type": "string",
             "format": "uuid",
+            "nullable": true
+          },
+          "destinationAmount": {
+            "type": "string",
             "nullable": true
           }
         }
@@ -3185,6 +3190,10 @@
           "destinationWalletId": {
             "type": "string",
             "format": "uuid",
+            "nullable": true
+          },
+          "destinationAmount": {
+            "type": "string",
             "nullable": true
           }
         },

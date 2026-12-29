@@ -88,7 +88,7 @@ internal static class JournalEndpoints
                 input.BaseValue is { } value ? Money(value) : null,
                 input.Rate?.ToString("0.############", CultureInfo.InvariantCulture), input.StatementReference,
                 input.Fees.Select(x => new JournalFeeRequest(x.CategoryId, Money(x.Amount), x.StatementReference)).ToArray(),
-                input.DestinationWalletId);
+                input.DestinationWalletId, input.DestinationAmount is { } received ? Money(received) : null);
             return Results.Ok(new JournalPostingResponse(id, journal.GroupId, journal.Sequence, valuation.Revision,
                 version.EffectiveAt, version.Kind, journal.Source, journal.ExternalId, facts,
                 entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,
@@ -232,16 +232,32 @@ internal static class JournalEndpoints
             var baseCurrency = cmd.Organisation.BaseCurrency;
             var currency = ValidateWallet(wallet, input.EffectiveAt, "walletId");
             var destination = input.DestinationWalletId is { } target ? accounts[target] : null;
-            if (destination is not null && ValidateWallet(destination, input.EffectiveAt, "destinationWalletId") != currency)
-                throw JournalProblem.Invalid("destinationWalletId", "A transfer requires wallets with the same currency.");
+            if (destination is not null)
+            {
+                var receiving = ValidateWallet(destination, input.EffectiveAt, "destinationWalletId");
+                if ((input.Kind == "transfer") != (receiving == currency))
+                    throw JournalProblem.Invalid("destinationWalletId", "Use transfer for the same currency and exchange for different currencies.");
+            }
             if (input.CategoryId is { } category)
-                ValidateCategory(accounts[category], input.Kind == "collection" ? "income" : "expense", "categoryId");
+            {
+                var classification = input.Kind switch
+                {
+                    "collection" => "income",
+                    "funding" when accounts[category].Classification == "equity" => "equity",
+                    "funding" or "repayment" => "liability",
+                    _ => "expense"
+                };
+                ValidateCategory(accounts[category], classification, "categoryId");
+            }
             for (var i = 0; i < input.Fees.Length; i++)
                 ValidateCategory(accounts[input.Fees[i].CategoryId], "expense", $"fees[{i}].categoryId");
-            var (rate, ratePoint) = await ResolveQuoteAsync(db, cmd, input, wallet, currency, baseCurrency, ct);
+            var (rate, ratePoint) = input.Kind == "exchange"
+                ? (input.Rate ?? 1m, (Guid?)null)
+                : await ResolveQuoteAsync(db, cmd, input, wallet, currency, baseCurrency, ct);
             var position = new WalletPosition(wallet.Native!.Value, wallet.Book!.Value);
             var calc = new JournalCalculator(wallet.Id, currency, baseCurrency, position, system, rate, ratePoint);
-            calc.Post(input, destination is null ? null : (destination.Id, new WalletPosition(destination.Native!.Value, destination.Book!.Value)));
+            calc.Post(input, destination is null ? null : (destination.Id, destination.Currency!,
+                new WalletPosition(destination.Native!.Value, destination.Book!.Value)));
             if (calc.Lines.Count == 0)
                 throw JournalProblem.Invalid("amount", "The event has no wallet movement or representable base amount.");
             if (calc.Lines.Sum(x => x.Book) != 0 || calc.Lines.Sum(x => x.Economic) != 0)
