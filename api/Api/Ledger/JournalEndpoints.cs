@@ -82,11 +82,24 @@ internal static class JournalEndpoints
 
     private static async Task<IResult> AppendAsync(Guid organisationId, Guid id, ClaimsPrincipal user, JournalRequest request,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
-        IJournalRepository repository, IPostingRepository posting, CancellationToken ct)
+        IJournalRepository repository, IPostingRepository posting, CorrectionReplay history, CancellationToken ct,
+        bool replay = false)
     {
         try
         {
             var input = JournalInput.Parse(request, null);
+            if (replay)
+                return await ledger.WriteAsync(organisationId, user, key, "journal.inserted", new { id, input },
+                    (org, revision, _) => history.PrepareInsertionAsync(org, revision, id, [input], ct, append: true),
+                    (cmd, insertion) =>
+                    {
+                        if (insertion.Prepared.Error is { } error) return Task.FromResult(error);
+                        var group = insertion.ExistingGroup!;
+                        var resolved = insertion.Appended!;
+                        return PublishAsync(repository, posting, cmd, group.Reference, group.Description, group.Source, null,
+                            [resolved], resolved.ExternalId is null ? [] : [(resolved.Source, resolved.ExternalId)],
+                            ct, group, (history, id, insertion));
+                    }, ct);
             return await ledger.WriteAsync(organisationId, user, key, "journal.appended", new { id, input }, async cmd =>
             {
                 var group = await repository.FindGroupAsync(organisationId, id, ct);
@@ -95,7 +108,7 @@ internal static class JournalEndpoints
                 var resolved = input with { Source = input.Source ?? group.Source };
                 if (input.RefundOf is { } original)
                 {
-                    var category = await RefundCategoryAsync(repository, posting, cmd, id, original, input, ct);
+                    var category = await RefundCategoryAsync(repository, posting, organisationId, cmd.Revision, id, original, input, ct);
                     if (category is null)
                         return Results.NotFound();
                     resolved = resolved with { CategoryId = category };
@@ -117,11 +130,10 @@ internal static class JournalEndpoints
         }
     }
 
-    private static async Task<Guid?> RefundCategoryAsync(IJournalRepository repository, IPostingRepository posting, LedgerCommand cmd, Guid groupId,
+    internal static async Task<Guid?> RefundCategoryAsync(IJournalRepository repository, IPostingRepository posting, Guid org, long revision, Guid groupId,
         Guid original, JournalInput input, CancellationToken ct)
     {
-        var org = cmd.Organisation.Id;
-        var version = await repository.OriginalAsync(org, groupId, original, cmd.Revision, ct);
+        var version = await repository.OriginalAsync(org, groupId, original, revision, ct);
         if (version is null)
             return null;
         if (version.EffectiveAt > input.EffectiveAt || version.Kind == "void")
@@ -141,7 +153,7 @@ internal static class JournalEndpoints
             return null;
         if (wallet.Currency != wallets[facts.WalletId].Currency)
             throw JournalProblem.Invalid("walletId", "Refund in the original transaction currency.");
-        var refunded = await repository.RefundedAsync(org, original, input.FeeIndex, cmd.Revision, ct);
+        var refunded = await repository.RefundedAsync(org, original, input.FeeIndex, revision, ct);
         if (input.Amount > limit - refunded)
             throw JournalProblem.Conflict("refund_exceeds_original", "Amount exceeds the remaining refundable quantity.", "amount");
         return category;
@@ -232,16 +244,18 @@ internal static class JournalEndpoints
         {
             if (prepared.Insertion.Prepared.Error is { } error) return error;
             var plan = prepared.Insertion.Prepared.Plan!;
-            repository.AddGroup(new JournalGroup
+            if (existingGroup is null) repository.AddGroup(new JournalGroup
             {
                 Id = prepared.GroupId, OrganisationId = orgId, Revision = cmd.Revision + 1,
                 Reference = reference, Description = description, Source = source, ExternalId = externalId
             });
             foreach (var item in prepared.Insertion.Journals) repository.AddJournal(item);
             await prepared.Replay.StageAsync(cmd, plan, ct);
-            return cmd.Accept(prepared.GroupId,
+            var targetId = existingGroup is null ? prepared.GroupId : prepared.Insertion.Journals.Single().Id;
+            var route = existingGroup is null ? $"groups/{targetId}" : $"journals/{targetId}";
+            return cmd.Accept(targetId,
                 new JournalGroupReceipt(prepared.GroupId, cmd.Revision + 1, prepared.Insertion.Journals.Select(x => x.Id).ToArray()),
-                201, plan.Changed, plan.Start, $"/v1/organisations/{orgId}/groups/{prepared.GroupId}");
+                201, plan.Changed, plan.Start, $"/v1/organisations/{orgId}/{route}");
         }
 
         var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)

@@ -1023,6 +1023,10 @@ export class Api<
       organisationId: string,
       id: string,
       data: JournalRequest,
+      query?: {
+        /** @default false */
+        replay?: boolean;
+      },
       params: RequestParams = {},
     ) =>
       this.request<
@@ -1031,6 +1035,7 @@ export class Api<
       >({
         path: `/v1/organisations/${organisationId}/groups/${id}/journals`,
         method: "POST",
+        query: query,
         body: data,
         secure: true,
         type: ContentType.Json,

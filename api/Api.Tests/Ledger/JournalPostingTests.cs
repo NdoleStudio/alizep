@@ -79,6 +79,43 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Backdated_refund_preserves_group_identity_and_consumes_the_refundable_quantity_once()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var wallet = await Account(admin, root, "BANK", "wallet", "asset", "XAF");
+        var income = await Account(admin, root, "SALES", "category", "income");
+        var sale = new { kind = "collection", effectiveAt = Start, walletId = wallet, categoryId = income, amount = "10" };
+        var group = await Read(await Post(admin, root + "/groups", new
+        {
+            reference = "sale", source = "bank", journals = new[] { sale, sale with { effectiveAt = Later } }
+        }), HttpStatusCode.Created);
+        var groupId = group.GetProperty("id").GetGuid();
+        var original = group.GetProperty("journals")[0].GetGuid();
+        var path = $"{root}/groups/{groupId}/journals";
+        var refund = new { kind = "customerRefund", effectiveAt = "2026-10-01T12:00:00Z",
+            walletId = wallet, amount = "6", refundOf = original, externalId = "refund-1" };
+        await AuthenticationTests.AssertProblem(await Post(admin, path, refund), HttpStatusCode.Conflict, "replay_required");
+        var key = Guid.NewGuid();
+        var replay = path + "?replay=true";
+        var response = await Post(admin, replay, refund, key);
+        var location = response.Headers.Location;
+        var receipt = await Read(response, HttpStatusCode.Created);
+        Assert.Equal(groupId, receipt.GetProperty("id").GetGuid());
+        var inserted = Assert.Single(receipt.GetProperty("journals").EnumerateArray()).GetGuid();
+        Assert.Equal($"{root}/journals/{inserted}", location?.ToString());
+        Assert.Equal(receipt.GetRawText(), (await Read(await Post(admin, replay, refund, key), HttpStatusCode.Created)).GetRawText());
+        var detail = await Read(await admin.GetAsync($"{root}/journals/{inserted}", Ct));
+        Assert.Equal("bank", detail.GetProperty("source").GetString());
+        Assert.Equal(original, detail.GetProperty("facts").GetProperty("refundOf").GetGuid());
+        await AuthenticationTests.AssertProblem(await Post(admin, replay, refund with { externalId = "refund-2", amount = "5" }),
+            HttpStatusCode.Conflict, "refund_exceeds_original");
+        Assert.Equal("14.00", (await Read(await admin.GetAsync(root + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
+    }
+
+    [Fact]
     public async Task Historical_group_revalues_later_spending_once_and_preserves_original_revision()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

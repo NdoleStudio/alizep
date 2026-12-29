@@ -11,17 +11,37 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
     internal sealed record Plan(DateTimeOffset Start, JournalVersion[] Versions, List<(JournalValuation, JournalEntry[])> Valuations,
         Dictionary<Guid, Position> Positions, Guid[] Changed, RateImpact? Impact);
     internal sealed record Preparation(Plan? Plan, IResult? Error);
-    internal sealed record Insertion(Preparation Prepared, LedgerJournal[] Journals);
+    internal sealed record Insertion(Preparation Prepared, LedgerJournal[] Journals,
+        JournalGroup? ExistingGroup = null, JournalInput? Appended = null);
     private sealed class MissingReference : Exception;
 
     public async Task<Insertion> PrepareInsertionAsync(Organisation org, long revision, Guid groupId,
-        JournalInput[] inputs, CancellationToken ct)
+        JournalInput[] inputs, CancellationToken ct, bool append = false)
     {
         await using var snapshot = await store.BeginSnapshotAsync(ct);
         try
         {
             if (await store.RevisionAsync(org.Id, ct) != revision)
                 return new(new(null, LedgerAdministration.Stale()), []);
+            JournalGroup? group = null;
+            var evaluated = new HashSet<Guid>();
+            if (append)
+            {
+                group = await journals.FindGroupAsync(org.Id, groupId, ct) ?? throw new MissingReference();
+                var input = inputs.Single();
+                input = input with { Source = input.Source ?? group.Source };
+                if (input.ExternalId is not null && input.Source is null)
+                    throw JournalProblem.Invalid("source", "Supply a source for external identifiers.");
+                if (input.RefundOf is { } original)
+                {
+                    var category = await JournalEndpoints.RefundCategoryAsync(journals, posting, org.Id, revision,
+                        groupId, original, input, ct) ?? throw new MissingReference();
+                    input = input with { CategoryId = category };
+                    evaluated.Add(original);
+                    evaluated.UnionWith((await history.RefundsAsync(org.Id, revision, original, ct)).Select(x => x.JournalId));
+                }
+                inputs = [input];
+            }
             var wallets = inputs.SelectMany(Wallets).ToHashSet();
             var accounts = await posting.AccountsAsync(org.Id, wallets.ToArray(), ct);
             if (accounts.Count != wallets.Count) throw new MissingReference();
@@ -41,7 +61,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 }
                 catch (JournalProblem error)
                 {
-                    throw error.At(added.Count);
+                    throw error.At(append ? null : added.Count);
                 }
                 var journal = new LedgerJournal
                 {
@@ -53,14 +73,21 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 {
                     OrganisationId = org.Id, JournalId = journal.Id, Revision = revision + 1,
                     EffectiveAt = input.EffectiveAt, Kind = input.Kind,
+                    RefundOf = input.RefundOf, FeeIndex = input.FeeIndex, RefundAmount = input.RefundOf.HasValue ? input.Amount : null,
                     Facts = JsonSerializer.Serialize(input, JsonSerializerOptions.Web)
                 });
             }
+            evaluated.UnionWith(versions.Keys);
+            if (evaluated.Count > 1000)
+                throw JournalProblem.Conflict("replay_requires_background", "Too many linked events.");
+            var allowed = versions.Keys.ToDictionary(id => id, _ => new HashSet<Guid>());
+            if (append && inputs[0].RefundOf.HasValue)
+                allowed[added[0].Id].Add(inputs[0].CategoryId!.Value);
             var plan = await RecalculateAsync(org, revision, inputs.Min(x => x.EffectiveAt),
-                wallets, versions, versions.Keys.ToDictionary(id => id, _ => new HashSet<Guid>()),
-                [groupId], versions.Keys.ToHashSet(), null, ct,
-                added.Select((journal, index) => (journal, index)).ToDictionary(x => x.journal.Id, x => (x.journal.Sequence, x.index)));
-            return new(new(plan, null), added.ToArray());
+                wallets, versions, allowed, [groupId], evaluated, null, ct,
+                added.Select((journal, index) => (journal, index)).ToDictionary(x => x.journal.Id,
+                    x => (x.journal.Sequence, append ? (int?)null : x.index)));
+            return new(new(plan, null), added.ToArray(), group, append ? inputs[0] : null);
         }
         catch (MissingReference)
         {
@@ -185,7 +212,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
     private async Task<Plan> RecalculateAsync(Organisation org, long revision, DateTimeOffset start, HashSet<Guid> wallets,
         Dictionary<Guid, JournalVersion> versions, Dictionary<Guid, HashSet<Guid>> originalAccounts, HashSet<Guid> changed,
         HashSet<Guid> evaluated, ScheduleChange? schedule, CancellationToken ct,
-        Dictionary<Guid, (long Sequence, int Index)>? insertions = null)
+        Dictionary<Guid, (long Sequence, int? Index)>? insertions = null)
     {
         var events = new Dictionary<Guid, ReplayEvent>();
         var scanned = new HashSet<Guid>();
