@@ -300,7 +300,11 @@ proposal requires a new preview. All effective timestamps on this screen are UTC
 
 Use Transactions to search by exact reference and inspect posted entries.
 Admins can review a group of events, post it and retry an uncertain submission
-with the same command key while the review remains open. Reports shows
+with the same command key while the review remains open. For a collection or
+expense, **Correct amount** replaces only the amount after a reason and review.
+The original effective instant, accounts, fees, rate settings and provider
+references are preserved. The API checks the journal version and linked refunds.
+Reports shows
 the last published daily movements for a workspace-local day, with the
 source and ledger revisions displayed separately. Admins can publish a
 completed day. Subsequent pages use the same publication identifier. When the

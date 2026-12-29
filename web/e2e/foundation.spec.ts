@@ -601,6 +601,105 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       timeout: 10000,
     });
   });
+  test("correct amount preserves the original journal facts and retries the reviewed replacement", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const group = { id: "order", reference: "Order 32", journals: ["sale"] };
+    const facts = {
+      amount: "7210.00",
+      walletId: "cash",
+      categoryId: "sales",
+      rate: "0.6",
+      statementReference: "bank-1",
+      fees: [
+        { categoryId: "fee", amount: "72.00", statementReference: "fee-1" },
+      ],
+    };
+    const identity = {
+      kind: "collection",
+      effectiveAt: "2026-10-01T04:00:00.123456Z",
+      source: "pos",
+      externalId: "32",
+    };
+    await page.route("https://api.alizep.test/**/groups**", (route) =>
+      route.fulfill({
+        json: route.request().url().endsWith("/groups/order")
+          ? group
+          : { items: [group], next: null, revision: 10 },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/journals/sale", (route) =>
+      route.fulfill({
+        json: {
+          ...identity,
+          id: "sale",
+          groupId: "order",
+          version: 3,
+          revision: 10,
+          facts,
+          entries: [],
+        },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/accounts/cash", (route) =>
+      route.fulfill({
+        json: {
+          id: "cash",
+          code: "BANK",
+          name: "Cash",
+          currency: "NGN",
+          archived: false,
+        },
+      }),
+    );
+    const keys: string[] = [];
+    await page.route("https://api.alizep.test/**/corrections", (route) => {
+      const req = route.request();
+      keys.push(req.headers()["idempotency-key"]);
+      expect(req.postDataJSON()).toEqual({
+        reason: "Invoice correction",
+        changes: [
+          {
+            journalId: "sale",
+            expectedVersion: 3,
+            replacement: { ...identity, ...facts, amount: "7120.50" },
+          },
+        ],
+      });
+      if (keys.length === 1) return route.abort();
+      return route.fulfill({ json: { revision: 11, journals: ["sale"] } });
+    });
+    const dialog = page.getByRole("dialog");
+    for (const scenario of ["member", "admin"]) {
+      await page.goto(
+        `/tests/browser/index.html?page=transactions&scenario=${scenario}`,
+      );
+      await page.getByRole("button", { name: group.reference }).click();
+      await expect(dialog.getByText(/collection ·/)).toBeVisible();
+      const edit = dialog.getByRole("button", { name: "Correct amount" });
+      if (scenario === "member") await expect(edit).toHaveCount(0);
+      else await edit.click();
+    }
+    const amount = dialog.getByLabel("Corrected amount", { exact: false });
+    await expect(amount).toHaveValue("7210.00");
+    await amount.fill("7120.50");
+    const review = dialog.getByRole("button", { name: "Review correction" });
+    await expect(review).toBeDisabled();
+    await dialog
+      .getByLabel("Reason", { exact: false })
+      .fill("Invoice correction");
+    await review.click();
+    await expect(dialog.getByText("7210.00 NGN to 7120.50 NGN")).toBeVisible();
+    expect(keys).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Confirm correction" }).click();
+    await dialog.getByRole("button", { name: "Retry" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    await noOverflow(page);
+  });
   test("daily reports keep the selected publication across pages and restrict publication", async ({
     page,
   }) => {

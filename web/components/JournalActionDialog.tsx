@@ -25,7 +25,10 @@ import type {
 export type JournalAction = {
   journal: JournalPostingResponse;
   reference: string;
-} & ({ kind: "refund" | "void" } | { kind: "recovery"; feeIndex: number });
+} & (
+  | { kind: "refund" | "void" | "correction" }
+  | { kind: "recovery"; feeIndex: number }
+);
 type Command = { key: string; body: JournalRequest | CorrectionRequest };
 
 export function JournalActionDialog({
@@ -42,7 +45,8 @@ export function JournalActionDialog({
   const api = useApi();
   const client = useQueryClient();
   const [reason, setReason] = useState("");
-  const [amount, setAmount] = useState("");
+  const correcting = kind === "correction";
+  const [amount, setAmount] = useState(correcting ? journal.facts.amount : "");
   const [rate, setRate] = useState("");
   const [review, setReview] = useState<Command | null>(null);
   const [uncertain, setUncertain] = useState(false);
@@ -115,7 +119,7 @@ export function JournalActionDialog({
     }
   };
   function propose() {
-    if (voiding) {
+    if (voiding || correcting) {
       setReview({
         key: crypto.randomUUID(),
         body: {
@@ -124,7 +128,18 @@ export function JournalActionDialog({
             {
               journalId: journal.id,
               expectedVersion: journal.version,
-              void: true,
+              ...(voiding
+                ? { void: true }
+                : {
+                    replacement: {
+                      ...journal.facts,
+                      kind: journal.kind,
+                      effectiveAt: journal.effectiveAt,
+                      source: journal.source,
+                      externalId: journal.externalId,
+                      amount: amount.trim(),
+                    },
+                  }),
             },
           ],
         },
@@ -185,6 +200,43 @@ export function JournalActionDialog({
               later postings. Earlier revisions remain available.
             </Alert>
           )}
+          {correcting && (
+            <>
+              {wallet.data?.archived && (
+                <Alert severity="warning">
+                  Restore the wallet before correcting the amount.
+                </Alert>
+              )}
+              <Alert severity="warning">
+                This replaces the amount and can change later balances. Fees,
+                rate settings and the original date stay unchanged.
+              </Alert>
+              {wallet.isError && (
+                <Alert
+                  severity="error"
+                  action={
+                    <Button onClick={() => void wallet.refetch()}>Retry</Button>
+                  }
+                >
+                  Wallet unavailable.
+                </Alert>
+              )}
+              {review ? (
+                <Typography>
+                  {journal.facts.amount} {wallet.data?.currency} to{" "}
+                  {amount.trim()} {wallet.data?.currency}
+                </Typography>
+              ) : (
+                <TextField
+                  required
+                  label="Corrected amount"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  slotProps={{ htmlInput: { inputMode: "decimal" } }}
+                />
+              )}
+            </>
+          )}
           {review ? (
             "changes" in review.body ? (
               <Typography>Reason: {review.body.reason}</Typography>
@@ -201,7 +253,7 @@ export function JournalActionDialog({
                 )}
               </>
             )
-          ) : voiding ? (
+          ) : voiding || correcting ? (
             <TextField
               label="Reason"
               required
@@ -271,9 +323,15 @@ export function JournalActionDialog({
           <Button
             variant="contained"
             disabled={
-              voiding
-                ? !reason.trim()
-                : !amount.trim() || !wallet.data || wallet.data.archived
+              correcting
+                ? !reason.trim() ||
+                  !amount.trim() ||
+                  amount.trim() === journal.facts.amount ||
+                  !wallet.data ||
+                  wallet.data.archived
+                : voiding
+                  ? !reason.trim()
+                  : !amount.trim() || !wallet.data || wallet.data.archived
             }
             onClick={propose}
           >

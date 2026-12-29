@@ -232,17 +232,30 @@ function GroupDetails({
             {act && detail.data.facts && (
               <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
                 {["expense", "collection"].includes(detail.data.kind) && (
-                  <Button
-                    onClick={() =>
-                      act({
-                        kind: "refund",
-                        journal: detail.data,
-                        reference: group.reference,
-                      })
-                    }
-                  >
-                    Refund
-                  </Button>
+                  <>
+                    <Button
+                      onClick={() =>
+                        act({
+                          kind: "correction",
+                          journal: detail.data,
+                          reference: group.reference,
+                        })
+                      }
+                    >
+                      Correct amount
+                    </Button>
+                    <Button
+                      onClick={() =>
+                        act({
+                          kind: "refund",
+                          journal: detail.data,
+                          reference: group.reference,
+                        })
+                      }
+                    >
+                      Refund
+                    </Button>
+                  </>
                 )}
                 {detail.data.facts.fees.map((fee, i) => (
                   <Button
