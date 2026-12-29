@@ -265,6 +265,35 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Overview_rounds_each_wallet_before_aggregating_across_batches()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var preview = await Read(await Post(admin, root + "/rates/preview", new { currency = "NGN", effectiveFrom = Start, rate = "0.5" }));
+        await Read(await Post(admin, root + "/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() }));
+        await using var db = database.CreateContext();
+        for (var i = 0; i < 513; i++)
+        {
+            var wallet = new LedgerAccount
+            {
+                OrganisationId = org, Code = $"W{i}", Name = $"Wallet {i}", Currency = "NGN",
+                Classification = "asset", Kind = "wallet"
+            };
+            wallet.SetPosition(new WalletPosition(0.01m, 0.01m));
+            db.LedgerAccounts.Add(wallet);
+        }
+        await db.SaveChangesAsync(Ct);
+        var result = await Read(await admin.GetAsync(root + "/reports/wallet-overview", Ct));
+        var currency = Assert.Single(result.GetProperty("currencies").EnumerateArray());
+        Assert.Equal(513, currency.GetProperty("wallets").GetInt32());
+        Assert.Equal("5.13", currency.GetProperty("native").GetString());
+        Assert.Equal("0.00", result.GetProperty("marketValue").GetString());
+        Assert.Equal("-5.13", result.GetProperty("unrealisedFx").GetString());
+    }
+
+    [Fact]
     public async Task Reporting_quote_values_the_wallet_without_changing_its_book_or_posting_fx()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
@@ -285,6 +314,11 @@ public sealed class JournalPostingTests(PostgresFixture database)
             }
         }), HttpStatusCode.Created);
         var route = path + $"/accounts/{wallet}/valuation?at={Later}";
+        var overview = path + "/reports/wallet-overview";
+        var incomplete = await Read(await member.GetAsync(overview, Ct));
+        Assert.Equal("228.00", incomplete.GetProperty("book").GetString());
+        Assert.Equal(JsonValueKind.Null, incomplete.GetProperty("marketValue").ValueKind);
+        Assert.Equal("NGN", Assert.Single(incomplete.GetProperty("currencies").EnumerateArray()).GetProperty("currency").GetString());
         await AuthenticationTests.AssertProblem(await member.GetAsync(route, Ct), HttpStatusCode.Conflict, "missing_rate");
         var preview = await Read(await Post(admin, path + "/rates/preview", new { currency = "NGN", effectiveFrom = Later, rate = "0.6" }));
         var quote = await Read(await Post(admin, path + "/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() }));
@@ -295,6 +329,12 @@ public sealed class JournalPostingTests(PostgresFixture database)
         Assert.Equal("228.00", result.GetProperty("book").GetString());
         Assert.Equal("273.60", result.GetProperty("marketValue").GetString());
         Assert.Equal("45.60", result.GetProperty("unrealisedFx").GetString());
+        var current = await Read(await member.GetAsync(overview, Ct));
+        Assert.Equal("273.60", current.GetProperty("marketValue").GetString());
+        Assert.Equal("45.60", current.GetProperty("unrealisedFx").GetString());
+        Assert.Equal("456.00", current.GetProperty("currencies")[0].GetProperty("native").GetString());
+        using var outsider = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(overview, Ct)).StatusCode);
         Assert.Equal(quote.GetProperty("id").GetGuid(), result.GetProperty("ratePointId").GetGuid());
         Assert.Equal(before.GetRawText(), (await Read(await admin.GetAsync(account, Ct))).GetRawText());
         await AuthenticationTests.AssertProblem(await member.GetAsync(route + "&revision=" + group.GetProperty("revision").GetInt64(), Ct),

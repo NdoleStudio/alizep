@@ -8,7 +8,11 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { Api, OrganisationResponse } from "@/lib/generated/api";
+import type {
+  Api,
+  OrganisationResponse,
+  WalletOverview,
+} from "@/lib/generated/api";
 import { ApiError } from "@/lib/api";
 import { Providers } from "@/components/Providers";
 import DashboardPage from "@/app/dashboard/page";
@@ -41,6 +45,19 @@ vi.mock("@clerk/react", () => ({
 }));
 vi.mock("@/lib/use-api", () => ({
   useApi: () => ({
+    reports: {
+      getWalletOverview: async () => ({
+        data: {
+          at: "2026-10-01T12:00:00Z",
+          revision: 1,
+          baseCurrency: "XAF",
+          book: "0.00",
+          marketValue: "0.00",
+          unrealisedFx: "0.00",
+          currencies: [],
+        } satisfies WalletOverview,
+      }),
+    },
     organisations: {
       getCurrentOrganisation: getCurrent,
       createCurrentOrganisation: createCurrent,
@@ -296,7 +313,14 @@ describe("identity isolation", () => {
     previous
       .getMutationCache()
       .build(previous, { mutationKey: ["sensitive-mutation"] });
-    expect(previous.getQueryCache().getAll()).toHaveLength(1);
+    expect(
+      await screen.findByText("No active wallets in this workspace."),
+    ).toBeInTheDocument();
+    expect(previous.getQueryCache().getAll()).toHaveLength(2);
+    expect(
+      previous.getQueryState(["accounts", workspace.id, "wallet-overview"])
+        ?.status,
+    ).toBe("success");
     expect(previous.getMutationCache().getAll()).toHaveLength(1);
     auth.isSignedIn = false;
     view.rerender(
