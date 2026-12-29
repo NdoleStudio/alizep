@@ -287,10 +287,17 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(page.getByLabel("New API key")).toHaveValue(created.token);
     backend.switch();
     const menu = page.getByRole("button", { name: "Open navigation" });
-    if (await menu.isVisible()) await menu.click();
+    const mobile = await menu.isVisible();
+    if (mobile) await menu.click();
     await page
       .getByRole("button", { name: "Switch organisation (mock)" })
       .click();
+    if (mobile) {
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await expect(
+        page.getByRole("complementary", { name: "Workspace navigation" }),
+      ).toHaveCount(0);
+    }
     await expect(page.getByLabel("New API key")).toHaveCount(0);
     await expect(page.getByText("No integration keys yet.")).toBeVisible();
     await createKey(page);
