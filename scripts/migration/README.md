@@ -1,4 +1,42 @@
-# Offline native-wallet reconciliation
+# Offline migration evidence
+
+## Source coverage across rehearsals
+
+Run this for each organisation and each supported collection (`transactions`,
+`accounts`, `currency_pairs`, `account_statements`). Use an independent count
+and a complete source inventory from the same frozen backup. Check every
+organisation, including any with zero rows. Identity mappings require separate
+Clerk ownership review.
+
+```powershell
+node scripts\migration\source-coverage.mjs C:\rehearsal\inventory.json C:\rehearsal\source.jsonl C:\rehearsal\first.jsonl C:\rehearsal\repeat.jsonl
+```
+
+Example `inventory.json`:
+
+```json
+{"snapshot":"rehearsal-1","collection":"transactions","organisation_id":"legacy-org","organisationId":"workspace","count":1}
+```
+
+Sort all three JSONL files by the lowercase source ObjectId in ascending
+order. Source rows require `_id: {"$oid":"..."}` and `organisation_id`.
+Each independently generated rehearsal result needs exactly one disposition
+per source row, with the same snapshot, collection and target workspace:
+
+```json
+{"snapshot":"rehearsal-1","collection":"transactions","sourceId":"000000000000000000000001","organisationId":"workspace","disposition":"mapped","targetId":"journal-1"}
+```
+
+Use `mapped` with a stable target identifier, or `non-posting` or `exception`
+with a nonempty `reason` instead. Preserve the full mapping evidence separately.
+The command streams the three files in lockstep and prints only counts. Exit
+`0` means stable coverage, `1` means explicit exceptions remain, and `2` means
+invalid or inconsistent evidence. Both nonzero outcomes block acceptance.
+The check cannot establish independent provenance, verify that mapped targets
+exist or confirm accounting correctness. Never treat two copies of a run as
+two rehearsals.
+
+## Native-wallet reconciliation
 
 This read-only check compares **already mapped money wallets**, not category
 or grouping records. It does not import, infer mappings, call either API or

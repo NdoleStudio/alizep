@@ -1,6 +1,5 @@
-import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createInterface } from "node:readline";
+import { records } from "./records.mjs";
 
 const currencies = new Map([
   ["FCFA", "XAF"],
@@ -192,21 +191,6 @@ function exactInteger(name, value, context) {
   return value;
 }
 
-async function* records(path) {
-  const input = createReadStream(path, { encoding: "utf8" });
-  try {
-    for await (const line of createInterface({ input, crlfDelay: Infinity })) {
-      try {
-        yield JSON.parse(line, exactInteger);
-      } catch {
-        throw new Error("Invalid JSON record");
-      }
-    }
-  } finally {
-    input.destroy();
-  }
-}
-
 if (import.meta.main) {
   try {
     const [config, source, target] = process.argv.slice(2);
@@ -221,8 +205,8 @@ if (import.meta.main) {
     const differences = await reconcile(
       wallets,
       cutoffs,
-      records(source),
-      records(target),
+      records(source, exactInteger),
+      records(target, exactInteger),
     );
     console.log(JSON.stringify({ differences }));
     if (differences.length) process.exitCode = 1;
