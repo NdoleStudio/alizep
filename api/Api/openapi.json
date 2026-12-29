@@ -2866,7 +2866,8 @@
           "baseValue",
           "rate",
           "statementReference",
-          "fees"
+          "fees",
+          "destinationWalletId"
         ],
         "type": "object",
         "properties": {
@@ -2899,6 +2900,11 @@
             "items": {
               "$ref": "#/components/schemas/JournalFeeRequest"
             }
+          },
+          "destinationWalletId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
           }
         }
       },
@@ -3174,6 +3180,11 @@
           },
           "externalId": {
             "type": "string",
+            "nullable": true
+          },
+          "destinationWalletId": {
+            "type": "string",
+            "format": "uuid",
             "nullable": true
           }
         },

@@ -188,6 +188,8 @@ export interface JournalFactsResponse {
   rate: string | null;
   statementReference: string | null;
   fees: JournalFeeRequest[];
+  /** @format uuid */
+  destinationWalletId: string | null;
 }
 
 export interface JournalFeeRequest {
@@ -274,6 +276,8 @@ export interface JournalRequest {
   statementReference?: string | null;
   source?: string | null;
   externalId?: string | null;
+  /** @format uuid */
+  destinationWalletId?: string | null;
 }
 
 export interface MeResponse {

@@ -10,8 +10,9 @@ internal sealed class JournalCalculator(Guid walletId, string currency, string b
     private readonly List<PostingLine> fxLines = [];
     public IReadOnlyList<PostingLine> Lines => lines;
     public WalletPosition Position { get; private set; } = position;
+    public WalletPosition? DestinationPosition { get; private set; }
 
-    public void Post(JournalInput input)
+    public void Post(JournalInput input, (Guid Id, WalletPosition Position)? destination)
     {
         switch (input.Kind)
         {
@@ -46,6 +47,11 @@ internal sealed class JournalCalculator(Guid walletId, string currency, string b
                 foreach (var fee in input.Fees)
                     Deduct(fee.CategoryId, fee.Amount, fee.StatementReference);
                 break;
+            case "transfer" when destination is { } target:
+                Transfer(input, target.Id, target.Position);
+                foreach (var fee in input.Fees)
+                    Deduct(fee.CategoryId, fee.Amount, fee.StatementReference);
+                break;
             default:
                 throw new InvalidOperationException("An unsupported event reached the journal calculator.");
         }
@@ -54,6 +60,22 @@ internal sealed class JournalCalculator(Guid walletId, string currency, string b
 
     private decimal Convert(decimal amount) => LedgerMath.ConvertToBase(amount, rate);
 
+    private void Transfer(JournalInput input, Guid destinationId, WalletPosition destination)
+    {
+        var owned = Math.Min(input.Amount, Math.Max(0m, Position.Native));
+        var borrowed = input.Amount - owned;
+        var ownedValue = owned == 0 ? 0m : LedgerMath.Allocate(Position.Book, owned, Position.Native);
+        var borrowedValue = Convert(borrowed);
+        // The owned and borrowed portions are separate source movements, not one blended-rate withdrawal.
+        if (owned != 0)
+            Position = MoveWallet(walletId, Position, -owned, -ownedValue, null, input.StatementReference);
+        if (borrowed != 0)
+            Move(-borrowed, -borrowedValue, input.StatementReference);
+        var destinationValue = LedgerMath.Money(LedgerMath.Units(ownedValue) + LedgerMath.Units(borrowedValue));
+        DestinationPosition = MoveWallet(destinationId, destination, input.Amount, destinationValue,
+            borrowed != 0 ? ratePointId : null, input.StatementReference);
+    }
+
     private void Deduct(Guid category, decimal amount, string? statementReference)
     {
         var value = Convert(amount);
@@ -61,21 +83,25 @@ internal sealed class JournalCalculator(Guid walletId, string currency, string b
         Category(category, value, statementReference);
     }
 
-    private void Move(decimal native, decimal economic, string? statementReference)
+    private void Move(decimal native, decimal economic, string? statementReference) =>
+        Position = MoveWallet(walletId, Position, native, economic, ratePointId, statementReference);
+
+    private WalletPosition MoveWallet(Guid id, WalletPosition before, decimal native, decimal economic,
+        Guid? pointId, string? statementReference)
     {
-        var move = Position.Apply(native, economic);
+        var move = before.Apply(native, economic);
         if (move.ClosingNative != 0)
-            lines.Add(new(walletId, currency, move.ClosingNative, move.ClosingBook,
-                move.ClosingBook + move.RealisedFx, ratePointId, statementReference));
+            lines.Add(new(id, currency, move.ClosingNative, move.ClosingBook,
+                move.ClosingBook + move.RealisedFx, pointId, statementReference));
         if (move.OpeningNative != 0)
-            lines.Add(new(walletId, currency, move.OpeningNative, move.OpeningBook, move.OpeningBook,
-                ratePointId, statementReference));
+            lines.Add(new(id, currency, move.OpeningNative, move.OpeningBook, move.OpeningBook,
+                pointId, statementReference));
         if (move.RealisedFx != 0)
         {
             var account = system[move.RealisedFx > 0 ? "realisedFxLoss" : "realisedFxGain"];
-            fxLines.Add(new(account, baseCurrency, move.RealisedFx, move.RealisedFx, 0m, ratePointId, statementReference));
+            fxLines.Add(new(account, baseCurrency, move.RealisedFx, move.RealisedFx, 0m, pointId, statementReference));
         }
-        Position = move.After;
+        return move.After;
     }
 
     private void Category(Guid account, decimal amount, string? statementReference)

@@ -51,6 +51,112 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Same_currency_transfer_moves_owned_cost_and_prices_only_new_debt_before_fees()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var source = await Account(admin, path, "SOURCE", "wallet", "asset", "NGN");
+        var destination = await Account(admin, path, "DESTINATION", "wallet", "asset", "NGN");
+        var fees = await Account(admin, path, "FEES", "category", "expense");
+        var preview = await Read(await Post(admin, path + "/rates/preview",
+            new { currency = "NGN", effectiveFrom = Start, rate = "0.6" }));
+        var rate = await Read(await Post(admin, path + "/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() }));
+        var opening = new { kind = "openingFunds", effectiveAt = Start, walletId = source, amount = "100", baseValue = "50" };
+        var transfer = new
+        {
+            kind = "transfer", effectiveAt = Later, walletId = source, destinationWalletId = destination, amount = "150",
+            fees = new[] { new { categoryId = fees, amount = "10", statementReference = "separate-fee" } }
+        };
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "crossing-transfer", journals = new object[] { opening, transfer }
+        }), HttpStatusCode.Created);
+        var detail = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[1].GetGuid(), Ct));
+        AssertEntries(detail, ["-50.00", "-30.00", "80.00", "-6.00", "6.00"]);
+        Assert.Equal(destination, detail.GetProperty("facts").GetProperty("destinationWalletId").GetGuid());
+        var entries = detail.GetProperty("entries");
+        Assert.Equal(JsonValueKind.Null, entries[0].GetProperty("ratePointId").ValueKind);
+        Assert.Equal(rate.GetProperty("id").GetGuid(), entries[1].GetProperty("ratePointId").GetGuid());
+        Assert.Equal("separate-fee", entries[3].GetProperty("statementReference").GetString());
+        var from = await Read(await admin.GetAsync(path + "/accounts/" + source, Ct));
+        var to = await Read(await admin.GetAsync(path + "/accounts/" + destination, Ct));
+        Assert.Equal("-60.00", from.GetProperty("native").GetString());
+        Assert.Equal("-36.00", from.GetProperty("book").GetString());
+        Assert.Equal("150.00", to.GetProperty("native").GetString());
+        Assert.Equal("80.00", to.GetProperty("book").GetString());
+    }
+
+    [Fact]
+    public async Task Failed_event_after_transfer_rolls_back_both_positions_and_all_publication_records()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var source = await Account(admin, path, "SOURCE", "wallet", "asset", "XAF");
+        var destination = await Account(admin, path, "DEST", "wallet", "asset", "XAF");
+        var transfer = new { kind = "transfer", effectiveAt = Start, walletId = source, destinationWalletId = destination, amount = "10" };
+        var key = Guid.NewGuid();
+        await using var db = database.CreateContext();
+        var before = await db.LedgerRevisions.CountAsync(x => x.OrganisationId == id, Ct);
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups", new
+        {
+            reference = "transaction",
+            journals = new object[] { transfer, new { kind = "openingFunds", effectiveAt = Later, walletId = destination, amount = "3" } }
+        }, key), HttpStatusCode.Conflict, "opening_not_first");
+        var wallets = await db.LedgerAccounts.AsNoTracking().Where(x => x.OrganisationId == id && x.Kind == "wallet").ToArrayAsync(Ct);
+        Assert.Equal(2, wallets.Length);
+        Assert.All(wallets, x =>
+        {
+            Assert.Equal(0m, x.Native);
+            Assert.Equal(0m, x.Book);
+            Assert.Null(x.LastEffectiveAt);
+        });
+        Assert.False(await db.JournalGroups.AnyAsync(x => x.OrganisationId == id, Ct));
+        Assert.False(await db.Journals.AnyAsync(x => x.OrganisationId == id, Ct));
+        Assert.False(await db.JournalEntries.AnyAsync(x => x.OrganisationId == id, Ct));
+        Assert.Equal(before, await db.LedgerRevisions.CountAsync(x => x.OrganisationId == id, Ct));
+        Assert.False(await db.LedgerReceipts.AnyAsync(x => x.OrganisationId == id && x.Key == key, Ct));
+        await Read(await Post(admin, path + "/groups", new { reference = "transaction", journals = new[] { transfer } }, key),
+            HttpStatusCode.Created);
+        Assert.Equal(-10m, (await db.LedgerAccounts.SingleAsync(x => x.OrganisationId == id && x.Id == source, Ct)).Native);
+        Assert.Equal(10m, (await db.LedgerAccounts.SingleAsync(x => x.OrganisationId == id && x.Id == destination, Ct)).Native);
+    }
+
+    [Fact]
+    public async Task Fully_owned_transfer_needs_no_quote_and_settles_destination_debt_at_book_cost()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var source = await Account(admin, path, "SOURCE", "wallet", "asset", "NGN");
+        var destination = await Account(admin, path, "DESTINATION", "wallet", "asset", "NGN");
+        var opening = new { kind = "openingFunds", effectiveAt = Start, walletId = source, amount = "100", baseValue = "50" };
+        var loan = new { kind = "openingDebt", effectiveAt = Start, walletId = destination, amount = "20", baseValue = "14" };
+        var transfer = new { kind = "transfer", effectiveAt = Later, walletId = source, destinationWalletId = destination, amount = "40" };
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "owned-transfer", journals = new object[] { opening, loan, transfer }
+        }), HttpStatusCode.Created);
+        var detail = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[2].GetGuid(), Ct));
+        AssertEntries(detail, ["-20.00", "14.00", "10.00", "-4.00"]);
+        var from = await Read(await admin.GetAsync(path + "/accounts/" + source, Ct));
+        var to = await Read(await admin.GetAsync(path + "/accounts/" + destination, Ct));
+        Assert.Equal("30.00", from.GetProperty("book").GetString());
+        Assert.Equal("20.00", to.GetProperty("native").GetString());
+        Assert.Equal("10.00", to.GetProperty("book").GetString());
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups",
+            new { reference = "would-borrow", journals = new[] { transfer with { amount = "61" } } }),
+            HttpStatusCode.Conflict, "missing_rate");
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups",
+            new { reference = "same-wallet", journals = new[] { transfer with { destinationWalletId = source } } }),
+            HttpStatusCode.BadRequest, "validation_failed");
+    }
+
+    [Fact]
     public async Task Future_events_do_not_publish_or_move_the_wallet()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

@@ -87,7 +87,8 @@ internal static class JournalEndpoints
             var facts = new JournalFactsResponse(input.WalletId, Money(input.Amount), input.CategoryId,
                 input.BaseValue is { } value ? Money(value) : null,
                 input.Rate?.ToString("0.############", CultureInfo.InvariantCulture), input.StatementReference,
-                input.Fees.Select(x => new JournalFeeRequest(x.CategoryId, Money(x.Amount), x.StatementReference)).ToArray());
+                input.Fees.Select(x => new JournalFeeRequest(x.CategoryId, Money(x.Amount), x.StatementReference)).ToArray(),
+                input.DestinationWalletId);
             return Results.Ok(new JournalPostingResponse(id, journal.GroupId, journal.Sequence, valuation.Revision,
                 version.EffectiveAt, version.Kind, journal.Source, journal.ExternalId, facts,
                 entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,
@@ -168,7 +169,8 @@ internal static class JournalEndpoints
         }
 
         var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)
-            .Concat(x.CategoryId.HasValue ? [x.CategoryId.Value] : Array.Empty<Guid>())).Distinct().ToArray();
+            .Concat(x.CategoryId is { } category ? [category] : Array.Empty<Guid>())
+            .Concat(x.DestinationWalletId is { } destination ? [destination] : Array.Empty<Guid>())).Distinct().ToArray();
         var accounts = await db.LedgerAccounts.Where(x => x.OrganisationId == orgId && ids.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, ct);
         if (accounts.Count != ids.Length)
@@ -210,6 +212,9 @@ internal static class JournalEndpoints
                 RatePointId = x.RatePointId, StatementReference = x.StatementReference
             }));
             wallet.SetPosition(calc.Position, input.EffectiveAt);
+            if (input.DestinationWalletId is { } target)
+                accounts[target].SetPosition(calc.DestinationPosition
+                    ?? throw new InvalidOperationException("The transfer did not return a destination position."), input.EffectiveAt);
             journals.Add(journal.Id);
             changed.Add(journal.Id);
             changed.Add(wallet.Id);
@@ -225,12 +230,10 @@ internal static class JournalEndpoints
         try
         {
             var baseCurrency = cmd.Organisation.BaseCurrency;
-            if (wallet.Kind != "wallet" || wallet.Currency is not { } currency)
-                throw JournalProblem.Invalid("walletId", "Use a wallet account.");
-            if (wallet.Archived)
-                throw JournalProblem.Conflict("account_archived", "Restore the wallet before posting.", "walletId");
-            if (wallet.LastEffectiveAt > input.EffectiveAt)
-                throw JournalProblem.Conflict("replay_required", "Posting before existing wallet activity requires historical replay.", "effectiveAt");
+            var currency = ValidateWallet(wallet, input.EffectiveAt, "walletId");
+            var destination = input.DestinationWalletId is { } target ? accounts[target] : null;
+            if (destination is not null && ValidateWallet(destination, input.EffectiveAt, "destinationWalletId") != currency)
+                throw JournalProblem.Invalid("destinationWalletId", "A transfer requires wallets with the same currency.");
             if (input.CategoryId is { } category)
                 ValidateCategory(accounts[category], input.Kind == "collection" ? "income" : "expense", "categoryId");
             for (var i = 0; i < input.Fees.Length; i++)
@@ -238,7 +241,7 @@ internal static class JournalEndpoints
             var (rate, ratePoint) = await ResolveQuoteAsync(db, cmd, input, wallet, currency, baseCurrency, ct);
             var position = new WalletPosition(wallet.Native!.Value, wallet.Book!.Value);
             var calc = new JournalCalculator(wallet.Id, currency, baseCurrency, position, system, rate, ratePoint);
-            calc.Post(input);
+            calc.Post(input, destination is null ? null : (destination.Id, new WalletPosition(destination.Native!.Value, destination.Book!.Value)));
             if (calc.Lines.Count == 0)
                 throw JournalProblem.Invalid("amount", "The event has no wallet movement or representable base amount.");
             if (calc.Lines.Sum(x => x.Book) != 0 || calc.Lines.Sum(x => x.Economic) != 0)
@@ -253,6 +256,17 @@ internal static class JournalEndpoints
         {
             throw JournalProblem.Invalid("amount", "The resulting money amount exceeds the supported range.").At(index);
         }
+    }
+
+    private static string ValidateWallet(LedgerAccount wallet, DateTimeOffset effectiveAt, string field)
+    {
+        if (wallet.Kind != "wallet" || wallet.Currency is not { } currency)
+            throw JournalProblem.Invalid(field, "Use a wallet account.");
+        if (wallet.Archived)
+            throw JournalProblem.Conflict("account_archived", "Restore the wallet before posting.", field);
+        if (wallet.LastEffectiveAt > effectiveAt)
+            throw JournalProblem.Conflict("replay_required", "Posting before existing wallet activity requires historical replay.", "effectiveAt");
+        return currency;
     }
 
     private static void ValidateCategory(LedgerAccount account, string classification, string field)
@@ -284,6 +298,8 @@ internal static class JournalEndpoints
         }
         if (input.Rate is { } dealRate)
             return (dealRate, null);
+        if (input.Kind == "transfer" && input.Fees.Length == 0 && wallet.Native >= input.Amount)
+            return (1m, null);
         var quote = await RateEndpoints.Versions(db, cmd.Organisation.Id, cmd.Revision)
             .Where(x => x.Currency == currency && x.Rate != null && x.EffectiveFrom <= input.EffectiveAt)
             .OrderByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(ct);
