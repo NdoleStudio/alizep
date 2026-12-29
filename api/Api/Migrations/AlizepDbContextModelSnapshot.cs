@@ -551,6 +551,89 @@ namespace Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Api.Reporting.DailyMovementReport", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BaseCurrency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("SourceRecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("SourceRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TimeZone")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("OrganisationId", "Date", "SourceRevision")
+                        .IsUnique();
+
+                    b.ToTable("DailyMovementReports", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DailyMovementReports_Source", "(\"SourceRevision\" = 0 AND \"SourceRecordedAt\" IS NULL)\nOR (\"SourceRevision\" > 0 AND \"SourceRecordedAt\" IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Api.Reporting.DailyMovementRow", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ReportId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("BookCredit")
+                        .HasPrecision(28, 2)
+                        .HasColumnType("numeric(28,2)");
+
+                    b.Property<decimal>("BookDebit")
+                        .HasPrecision(28, 2)
+                        .HasColumnType("numeric(28,2)");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<decimal>("NativeCredit")
+                        .HasPrecision(28, 2)
+                        .HasColumnType("numeric(28,2)");
+
+                    b.Property<decimal>("NativeDebit")
+                        .HasPrecision(28, 2)
+                        .HasColumnType("numeric(28,2)");
+
+                    b.HasKey("OrganisationId", "ReportId", "AccountId");
+
+                    b.HasIndex("OrganisationId", "AccountId");
+
+                    b.ToTable("DailyMovementRows", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DailyMovementRows_Amounts", "\"NativeDebit\" >= 0 AND \"NativeDebit\" <> 'NaN'::numeric\nAND \"NativeCredit\" >= 0 AND \"NativeCredit\" <> 'NaN'::numeric\nAND \"BookDebit\" >= 0 AND \"BookDebit\" <> 'NaN'::numeric\nAND \"BookCredit\" >= 0 AND \"BookCredit\" <> 'NaN'::numeric");
+                        });
+                });
+
             modelBuilder.Entity("Api.Data.ApiKey", b =>
                 {
                     b.HasOne("Api.Data.Organisation", null)
@@ -682,6 +765,30 @@ namespace Api.Migrations
                         .HasForeignKey("OrganisationId", "Currency", "EffectiveFrom", "PreviousId")
                         .HasPrincipalKey("OrganisationId", "Currency", "EffectiveFrom", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Api.Reporting.DailyMovementReport", b =>
+                {
+                    b.HasOne("Api.Data.Organisation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Reporting.DailyMovementRow", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Reporting.DailyMovementReport", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "ReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

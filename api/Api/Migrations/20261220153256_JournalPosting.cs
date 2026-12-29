@@ -268,7 +268,7 @@ namespace Api.Migrations
                 $$;
 
                 CREATE CONSTRAINT TRIGGER "CK_JournalValuations_Balanced"
-                AFTER INSERT ON "JournalValuations" DEFERRABLE INITIALLY DEFERRED
+                AFTER INSERT OR UPDATE OF "OrganisationId", "Id" ON "JournalValuations" DEFERRABLE INITIALLY DEFERRED
                 FOR EACH ROW EXECUTE FUNCTION alizep_check_journal_valuation();
 
                 CREATE CONSTRAINT TRIGGER "CK_JournalEntries_Balanced"
@@ -309,7 +309,7 @@ namespace Api.Migrations
                 $$;
 
                 CREATE CONSTRAINT TRIGGER "CK_JournalVersions_Valuation"
-                AFTER INSERT OR UPDATE OF "Revision" ON "JournalVersions" DEFERRABLE INITIALLY DEFERRED
+                AFTER INSERT OR UPDATE OF "OrganisationId", "Id", "Revision" ON "JournalVersions" DEFERRABLE INITIALLY DEFERRED
                 FOR EACH ROW EXECUTE FUNCTION alizep_check_new_journal_version();
 
                 CREATE CONSTRAINT TRIGGER "CK_JournalValuations_Initial"

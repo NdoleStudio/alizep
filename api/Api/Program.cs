@@ -3,6 +3,7 @@ using Api.Data;
 using Api.Http;
 using Api.Identity;
 using Api.Ledger;
+using Api.Reporting;
 using Api.Organisations;
 using System.Net.Http.Headers;
 using Microsoft.AspNetCore.Authentication;
@@ -72,6 +73,7 @@ app.MapApiKeyEndpoints();
 app.MapAccountEndpoints();
 app.MapRateEndpoints();
 app.MapJournalEndpoints();
+app.MapDailyMovementEndpoints();
 app.MapClerkWebhookEndpoint();
 app.MapGet("/health/live", () => Results.Ok(new { status = "ok" }))
     .AllowAnonymous().ExcludeFromDescription();
