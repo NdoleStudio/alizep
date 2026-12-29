@@ -191,6 +191,13 @@ export interface JournalFactsResponse {
   /** @format uuid */
   destinationWalletId: string | null;
   destinationAmount: string | null;
+  /** @format uuid */
+  refundOf: string | null;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  feeIndex: number | string | null;
 }
 
 export interface JournalFeeRequest {
@@ -280,6 +287,13 @@ export interface JournalRequest {
   /** @format uuid */
   destinationWalletId?: string | null;
   destinationAmount?: string | null;
+  /** @format uuid */
+  refundOf?: string | null;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  feeIndex?: number | string | null;
 }
 
 export interface MeResponse {
@@ -1056,6 +1070,33 @@ export class Api<
         method: "GET",
         query: query,
         secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name AppendJournal
+     * @request POST:/v1/organisations/{organisationId}/groups/{id}/journals
+     * @secure
+     */
+    appendJournal: (
+      organisationId: string,
+      id: string,
+      data: JournalRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalGroupReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/groups/${id}/journals`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),

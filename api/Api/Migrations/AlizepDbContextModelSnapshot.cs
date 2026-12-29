@@ -297,6 +297,9 @@ namespace Api.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb");
 
+                    b.Property<int?>("FeeIndex")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("JournalId")
                         .HasColumnType("uuid");
 
@@ -304,6 +307,13 @@ namespace Api.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<decimal?>("RefundAmount")
+                        .HasPrecision(22, 2)
+                        .HasColumnType("numeric(22,2)");
+
+                    b.Property<Guid?>("RefundOf")
+                        .HasColumnType("uuid");
 
                     b.Property<long>("Revision")
                         .HasColumnType("bigint");
@@ -317,7 +327,12 @@ namespace Api.Migrations
                     b.HasIndex("OrganisationId", "JournalId", "Revision")
                         .IsUnique();
 
-                    b.ToTable("JournalVersions", (string)null);
+                    b.HasIndex("OrganisationId", "RefundOf", "FeeIndex");
+
+                    b.ToTable("JournalVersions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_JournalVersions_Refund", "(\"RefundOf\" IS NULL AND \"RefundAmount\" IS NULL AND \"FeeIndex\" IS NULL\n    AND \"Kind\" NOT IN ('customerRefund', 'providerRefund', 'feeRecovery'))\nOR (\"RefundOf\" IS NOT NULL AND \"RefundOf\" <> \"JournalId\" AND \"RefundAmount\" IS NOT NULL\n    AND \"RefundAmount\" > 0 AND \"RefundAmount\" <> 'NaN'::numeric\n    AND ((\"Kind\" IN ('customerRefund', 'providerRefund') AND \"FeeIndex\" IS NULL)\n        OR (\"Kind\" = 'feeRecovery' AND \"FeeIndex\" IS NOT NULL AND \"FeeIndex\" BETWEEN 0 AND 15)))");
+                        });
                 });
 
             modelBuilder.Entity("Api.Ledger.LedgerAccount", b =>
@@ -703,6 +718,11 @@ namespace Api.Migrations
                         .HasForeignKey("OrganisationId", "JournalId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Api.Ledger.LedgerJournal", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "RefundOf")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Api.Ledger.LedgerRevision", null)
                         .WithMany()

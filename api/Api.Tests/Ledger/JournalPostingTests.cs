@@ -51,6 +51,104 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Refunds_bound_principal_and_actual_fee_recoveries_separately_after_category_archive()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var wallet = await Account(admin, path, "CASH", "wallet", "asset", "XAF");
+        var sales = await Account(admin, path, "SALES", "category", "income");
+        var fee = await Account(admin, path, "FEE", "category", "expense");
+        var order = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "sale", journals = new[] { new { kind = "collection", effectiveAt = Start, walletId = wallet,
+                categoryId = sales, amount = "100", fees = new[] { new { categoryId = fee, amount = "4" } } } }
+        }), HttpStatusCode.Created);
+        var original = order.GetProperty("journals")[0].GetGuid();
+        var route = path + "/groups/" + order.GetProperty("id").GetGuid() + "/journals";
+        var foreign = await Account(admin, path, "FOREIGN", "wallet", "asset", "NGN");
+        var before = await Read(await admin.GetAsync(path + "/accounts/" + foreign, Ct));
+        var invalid = await Read(await Post(admin, route, new
+        {
+            kind = "customerRefund", effectiveAt = Later, walletId = foreign, amount = "60", refundOf = original, rate = "0.5"
+        }), HttpStatusCode.BadRequest);
+        Assert.True(invalid.GetProperty("errors").TryGetProperty("walletId", out _));
+        var after = await Read(await admin.GetAsync(path + "/accounts/" + foreign, Ct));
+        Assert.Equal(before.GetProperty("revision").GetInt64(), after.GetProperty("revision").GetInt64());
+        Assert.Equal("0.00", after.GetProperty("native").GetString());
+        Assert.Equal("0.00", after.GetProperty("book").GetString());
+        foreach (var category in new[] { sales, fee })
+            await Read(await Post(admin, path + $"/accounts/{category}/archive", new { }));
+        var refund = new { kind = "customerRefund", effectiveAt = Later, walletId = wallet, amount = "60", refundOf = original };
+        var first = await Read(await Post(admin, route, refund), HttpStatusCode.Created);
+        var detail = await Read(await admin.GetAsync(path + "/journals/" + first.GetProperty("journals")[0].GetGuid(), Ct));
+        AssertEntries(detail, ["-60.00", "60.00"]);
+        Assert.Equal(sales, detail.GetProperty("entries")[1].GetProperty("accountId").GetGuid());
+        Assert.Equal(original, detail.GetProperty("facts").GetProperty("refundOf").GetGuid());
+        await AuthenticationTests.AssertProblem(await Post(admin, route, refund), HttpStatusCode.Conflict, "refund_exceeds_original");
+        var recovery = new { kind = "feeRecovery", effectiveAt = Later, walletId = wallet, amount = "4", refundOf = original, feeIndex = 0 };
+        await Read(await Post(admin, route, recovery), HttpStatusCode.Created);
+        await AuthenticationTests.AssertProblem(await Post(admin, route, recovery), HttpStatusCode.Conflict, "refund_exceeds_original");
+        await Read(await Post(admin, route, refund with { amount = "40" }), HttpStatusCode.Created);
+        Assert.Equal("0.00", (await Read(await admin.GetAsync(path + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
+    }
+
+    [Fact]
+    public async Task Concurrent_provider_refunds_cannot_exceed_the_original_expense()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var wallet = await Account(admin, path, "CASH", "wallet", "asset", "XAF");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        var order = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "purchase", journals = new[] { new { kind = "expense", effectiveAt = Start, walletId = wallet,
+                categoryId = cost, amount = "100" } }
+        }), HttpStatusCode.Created);
+        var route = path + "/groups/" + order.GetProperty("id").GetGuid() + "/journals";
+        var refund = new { kind = "providerRefund", effectiveAt = Later, walletId = wallet, amount = "60",
+            refundOf = order.GetProperty("journals")[0].GetGuid() };
+        var responses = await Task.WhenAll(Post(admin, route, refund), Post(admin, route, refund));
+        Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Created);
+        Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Conflict);
+        Assert.Equal("-40.00", (await Read(await admin.GetAsync(path + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
+    }
+
+    [Fact]
+    public async Task Appended_event_has_a_new_publication_revision_but_keeps_group_identity()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        var first = new { kind = "expense", effectiveAt = Start, walletId = wallet, categoryId = cost, amount = "10" };
+        var group = await Read(await Post(admin, path + "/groups", new { reference = "order", source = "provider", journals = new[] { first } }), HttpStatusCode.Created);
+        var route = path + "/groups/" + group.GetProperty("id").GetGuid();
+        var second = new { first.kind, effectiveAt = Later, first.walletId, first.categoryId, amount = "2", externalId = "extra" };
+        var future = await Read(await Post(admin, route + "/journals", second with { effectiveAt = "9999-01-01T00:00:00Z" }),
+            HttpStatusCode.BadRequest);
+        Assert.True(future.GetProperty("errors").TryGetProperty("effectiveAt", out _));
+        var badFee = await Read(await Post(admin, route + "/journals", new
+        {
+            first.kind, first.effectiveAt, first.walletId, first.categoryId, first.amount,
+            fees = new[] { new { categoryId = wallet, amount = "1" } }
+        }), HttpStatusCode.BadRequest);
+        Assert.True(badFee.GetProperty("errors").TryGetProperty("fees[0].categoryId", out _));
+        var key = Guid.NewGuid();
+        var appended = await Read(await Post(admin, route + "/journals", second, key), HttpStatusCode.Created);
+        Assert.Equal(appended.GetRawText(), (await Read(await Post(admin, route + "/journals", second, key), HttpStatusCode.Created)).GetRawText());
+        var prior = group.GetProperty("revision").GetInt64();
+        Assert.Equal(prior + 1, appended.GetProperty("revision").GetInt64());
+        var journal = path + "/journals/" + appended.GetProperty("journals")[0].GetGuid();
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(journal + "?revision=" + prior, Ct)).StatusCode);
+        Assert.Equal("provider", (await Read(await admin.GetAsync(journal, Ct))).GetProperty("source").GetString());
+        Assert.Equal(2, (await Read(await admin.GetAsync(route, Ct))).GetProperty("journals").GetArrayLength());
+        await AuthenticationTests.AssertProblem(await Post(admin, route + "/journals", second), HttpStatusCode.Conflict, "external_id_exists");
+    }
+
+    [Fact]
     public async Task Exchange_clears_debt_and_preserves_actual_quantities()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

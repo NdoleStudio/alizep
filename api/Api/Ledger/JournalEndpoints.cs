@@ -15,6 +15,7 @@ internal static class JournalEndpoints
     {
         var root = routes.MapGroup("/v1/organisations/{organisationId:guid}").WithTags("Journals");
         Describe<JournalGroupReceipt>(root.MapPost("/groups", CreateAsync), "CreateJournalGroup", AuthConstants.FinancialWrite, 201);
+        Describe<JournalGroupReceipt>(root.MapPost("/groups/{id:guid}/journals", AppendAsync), "AppendJournal", AuthConstants.FinancialWrite, 201);
         Describe<JournalGroupPage>(root.MapGet("/groups", ListAsync), "ListJournalGroups", AuthConstants.FinancialRead);
         Describe<JournalGroupResponse>(root.MapGet("/groups/{id:guid}", GetGroupAsync), "GetJournalGroup", AuthConstants.FinancialRead);
         Describe<JournalPostingResponse>(root.MapGet("/journals/{id:guid}", GetJournalAsync), "GetJournal", AuthConstants.FinancialRead);
@@ -88,12 +89,85 @@ internal static class JournalEndpoints
                 input.BaseValue is { } value ? Money(value) : null,
                 input.Rate?.ToString("0.############", CultureInfo.InvariantCulture), input.StatementReference,
                 input.Fees.Select(x => new JournalFeeRequest(x.CategoryId, Money(x.Amount), x.StatementReference)).ToArray(),
-                input.DestinationWalletId, input.DestinationAmount is { } received ? Money(received) : null);
+                input.DestinationWalletId, input.DestinationAmount is { } received ? Money(received) : null,
+                input.RefundOf, input.FeeIndex);
             return Results.Ok(new JournalPostingResponse(id, journal.GroupId, journal.Sequence, valuation.Revision,
                 version.EffectiveAt, version.Kind, journal.Source, journal.ExternalId, facts,
                 entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,
                     x.Currency, Money(x.Native), Money(x.Book), Money(x.Economic), x.RatePointId, x.StatementReference)).ToArray()));
         }, ct);
+
+    private static async Task<IResult> AppendAsync(Guid organisationId, Guid id, ClaimsPrincipal user, JournalRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
+        AlizepDbContext db, CancellationToken ct)
+    {
+        try
+        {
+            var input = JournalInput.Parse(request, null);
+            return await ledger.WriteAsync(organisationId, user, key, "journal.appended", new { id, input }, async cmd =>
+            {
+                var group = await db.JournalGroups.FindAsync([organisationId, id], ct);
+                if (group is null)
+                    return Results.NotFound();
+                var resolved = input with { Source = input.Source ?? group.Source };
+                if (input.RefundOf is { } original)
+                {
+                    var category = await RefundCategoryAsync(db, cmd, id, original, input, ct);
+                    if (category is null)
+                        return Results.NotFound();
+                    resolved = resolved with { CategoryId = category };
+                }
+                HashSet<(string? Source, string? ExternalId)> identities = [];
+                if (resolved.ExternalId is not null)
+                {
+                    if (resolved.Source is null)
+                        return Invalid("source", "Supply a source for external identifiers.");
+                    identities.Add((resolved.Source, resolved.ExternalId));
+                }
+                return await PublishAsync(db, cmd, group.Reference, group.Description, group.Source, null,
+                    [resolved], identities, ct, group);
+            }, ct);
+        }
+        catch (JournalProblem problem)
+        {
+            return problem.Result;
+        }
+    }
+
+    private static async Task<Guid?> RefundCategoryAsync(AlizepDbContext db, LedgerCommand cmd, Guid groupId,
+        Guid original, JournalInput input, CancellationToken ct)
+    {
+        var org = cmd.Organisation.Id;
+        if (!await db.Journals.AnyAsync(x => x.OrganisationId == org && x.Id == original && x.GroupId == groupId, ct))
+            return null;
+        var history = db.JournalVersions.AsNoTracking().Where(x => x.OrganisationId == org && x.Revision <= cmd.Revision);
+        var version = await history.Where(x => x.JournalId == original).OrderByDescending(x => x.Revision).FirstAsync(ct);
+        if (version.EffectiveAt > input.EffectiveAt || version.Kind == "void")
+            throw JournalProblem.Invalid("refundOf", "Select an active journal preceding this refund.");
+        var facts = JsonSerializer.Deserialize<JournalInput>(version.Facts, JsonSerializerOptions.Web)
+            ?? throw new InvalidOperationException("Invalid original journal facts.");
+        var (category, limit) = input.Kind switch
+        {
+            "customerRefund" when version.Kind == "collection" => (facts.CategoryId!.Value, facts.Amount),
+            "providerRefund" when version.Kind == "expense" => (facts.CategoryId!.Value, facts.Amount),
+            "feeRecovery" when input.FeeIndex is { } index && index < facts.Fees.Length =>
+                (facts.Fees[index].CategoryId, facts.Fees[index].Amount),
+            _ => throw JournalProblem.Invalid("refundOf", "Select the matching original event or fee.")
+        };
+        var currency = await db.LedgerAccounts.Where(x => x.OrganisationId == org && x.Id == facts.WalletId)
+            .Select(x => x.Currency).SingleAsync(ct);
+        var wallet = await db.LedgerAccounts.FindAsync([org, input.WalletId], ct);
+        if (wallet is null)
+            return null;
+        if (wallet.Currency != currency)
+            throw JournalProblem.Invalid("walletId", "Refund in the original transaction currency.");
+        var refunded = await history.Where(x => x.RefundOf == original && x.FeeIndex == input.FeeIndex
+            && !history.Any(newer => newer.JournalId == x.JournalId && newer.Revision > x.Revision))
+            .SumAsync(x => x.RefundAmount, ct) ?? 0m;
+        if (input.Amount > limit - refunded)
+            throw JournalProblem.Conflict("refund_exceeds_original", "Amount exceeds the remaining refundable quantity.", "amount");
+        return category;
+    }
 
     private static async Task<IResult> CreateAsync(Guid organisationId, ClaimsPrincipal user, CreateJournalGroupRequest request,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
@@ -118,6 +192,8 @@ internal static class JournalEndpoints
                     if (x is null)
                         throw JournalProblem.Invalid(null, "Supply an event object.");
                     var input = JournalInput.Parse(x, source);
+                    if (input.RefundOf.HasValue)
+                        throw JournalProblem.Invalid("refundOf", "Append a refund to its original group.");
                     if (input.ExternalId is not null)
                     {
                         if (input.Source is null)
@@ -145,12 +221,12 @@ internal static class JournalEndpoints
     private static async Task<IResult> PublishAsync(AlizepDbContext db, LedgerCommand cmd, string reference,
         string? description, string? source, string? externalId, JournalInput[] events,
         HashSet<(string? Source, string? ExternalId)> identities,
-        CancellationToken ct)
+        CancellationToken ct, JournalGroup? existingGroup = null)
     {
         var orgId = cmd.Organisation.Id;
         var future = Array.FindIndex(events, x => x.EffectiveAt > cmd.RecordedAt);
         if (future >= 0)
-            throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.").At(future);
+            throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.").At(existingGroup is null ? future : null);
         if (externalId is not null && await db.JournalGroups.AnyAsync(
                 x => x.OrganisationId == orgId && x.Source == source && x.ExternalId == externalId, ct))
             return Conflict("external_id_exists", "This source already used one of the external identifiers.");
@@ -165,7 +241,7 @@ internal static class JournalEndpoints
             var duplicate = Array.FindIndex(events, x => existing.Contains((x.Source, x.ExternalId)));
             if (duplicate >= 0)
                 throw JournalProblem.Conflict("external_id_exists", "This source already used the external identifier.",
-                    "externalId").At(duplicate);
+                    "externalId").At(existingGroup is null ? duplicate : null);
         }
 
         var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)
@@ -177,12 +253,14 @@ internal static class JournalEndpoints
             return Results.NotFound();
         var system = await db.LedgerAccounts.Where(x => x.OrganisationId == orgId && x.Code.StartsWith("SYS-"))
             .ToDictionaryAsync(x => x.Role!, x => x.Id, ct);
-        var group = new JournalGroup
+        var revision = cmd.Revision + 1;
+        var group = existingGroup ?? new JournalGroup
         {
-            OrganisationId = orgId, Revision = cmd.Revision + 1, Reference = reference,
+            OrganisationId = orgId, Revision = revision, Reference = reference,
             Description = description, Source = source, ExternalId = externalId
         };
-        db.JournalGroups.Add(group);
+        if (existingGroup is null)
+            db.JournalGroups.Add(group);
         var sequence = await db.Journals.Where(x => x.OrganisationId == orgId).MaxAsync(x => (long?)x.Sequence, ct) ?? 0;
         var journals = new List<Guid>(events.Length);
         var changed = new HashSet<Guid> { group.Id };
@@ -190,7 +268,7 @@ internal static class JournalEndpoints
         {
             var input = events[index];
             var wallet = accounts[input.WalletId];
-            var calc = await CalculateAsync(db, cmd, input, wallet, accounts, system, index, ct);
+            var calc = await CalculateAsync(db, cmd, input, wallet, accounts, system, existingGroup is null ? index : null, ct);
             var journal = new LedgerJournal
             {
                 OrganisationId = orgId, GroupId = group.Id, Sequence = ++sequence,
@@ -198,10 +276,11 @@ internal static class JournalEndpoints
             };
             var version = new JournalVersion
             {
-                OrganisationId = orgId, JournalId = journal.Id, Revision = group.Revision,
+                OrganisationId = orgId, JournalId = journal.Id, Revision = revision,
+                RefundOf = input.RefundOf, FeeIndex = input.FeeIndex, RefundAmount = input.RefundOf.HasValue ? input.Amount : null,
                 EffectiveAt = input.EffectiveAt, Kind = input.Kind, Facts = JsonSerializer.Serialize(input, JsonSerializerOptions.Web)
             };
-            var valuation = new JournalValuation { OrganisationId = orgId, VersionId = version.Id, Revision = group.Revision };
+            var valuation = new JournalValuation { OrganisationId = orgId, VersionId = version.Id, Revision = revision };
             db.Journals.Add(journal);
             db.JournalVersions.Add(version);
             db.JournalValuations.Add(valuation);
@@ -220,12 +299,14 @@ internal static class JournalEndpoints
             changed.Add(wallet.Id);
             changed.UnionWith(calc.Lines.Select(x => x.AccountId));
         }
-        return cmd.Accept(group.Id, new JournalGroupReceipt(group.Id, group.Revision, journals.ToArray()), 201,
-            changed.ToArray(), events.Min(x => x.EffectiveAt), $"/v1/organisations/{orgId}/groups/{group.Id}");
+        var location = existingGroup is null ? $"groups/{group.Id}" : $"journals/{journals[0]}";
+        return cmd.Accept(existingGroup is null ? group.Id : journals[0],
+            new JournalGroupReceipt(group.Id, revision, journals.ToArray()), 201,
+            changed.ToArray(), events.Min(x => x.EffectiveAt), $"/v1/organisations/{orgId}/{location}");
     }
 
     private static async Task<JournalCalculator> CalculateAsync(AlizepDbContext db, LedgerCommand cmd, JournalInput input,
-        LedgerAccount wallet, Dictionary<Guid, LedgerAccount> accounts, Dictionary<string, Guid> system, int index, CancellationToken ct)
+        LedgerAccount wallet, Dictionary<Guid, LedgerAccount> accounts, Dictionary<string, Guid> system, int? index, CancellationToken ct)
     {
         try
         {
@@ -238,7 +319,8 @@ internal static class JournalEndpoints
                 if ((input.Kind == "transfer") != (receiving == currency))
                     throw JournalProblem.Invalid("destinationWalletId", "Use transfer for the same currency and exchange for different currencies.");
             }
-            if (input.CategoryId is { } category)
+            // Linked refunds use the verified original category even if it has since been archived.
+            if (input.RefundOf is null && input.CategoryId is { } category)
             {
                 var classification = input.Kind switch
                 {

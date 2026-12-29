@@ -23,6 +23,9 @@ public sealed class LedgerJournal
 
 public sealed class JournalVersion
 {
+    public Guid? RefundOf { get; init; }
+    public int? FeeIndex { get; init; }
+    public decimal? RefundAmount { get; init; }
     public required Guid OrganisationId { get; init; }
     public Guid Id { get; init; } = Guid.CreateVersion7();
     public required Guid JournalId { get; init; }

@@ -73,6 +73,17 @@ same workspace. Optionally pair a `source` with an `externalId` on the group
 or on individual events to reject duplicate provider identities. An event
 without its own `source` inherits the group's source.
 
+`POST /groups/{id}/journals` accepts one journal object and a new idempotency
+key to append a confirmed event to an existing group. The receipt identifies
+the existing group, the new revision and only the new journal.
+
+For a `customerRefund` of a collection or `providerRefund` of an expense, append
+`refundOf` (the original journal ID in this group), `walletId`, `effectiveAt`
+and the returned `amount`. Use the original currency. The API derives the
+original category, even if archived. A separate `feeRecovery` needs `refundOf`
+and the original zero-based `feeIndex`. Each principal and fee has its own
+remaining refundable quantity. The refund uses its own effective quote.
+
 - `openingFunds` and `openingDebt` require `walletId`, `effectiveAt` with an
   explicit offset, and a positive decimal-string `amount`. A foreign opening
   needs an explicit base-currency `baseValue`. Opening must be the first event
@@ -104,7 +115,7 @@ without its own `source` inherits the group's source.
   `native` and `economic` values are preserved separately.
 
 Future-effective events are rejected. Posting before existing activity in the same wallet returns
-`409 replay_required`. Refunds, corrections and historical replay
+`409 replay_required`. Corrections and historical replay
 are not available in this slice.
 
 ## Daily movement reports

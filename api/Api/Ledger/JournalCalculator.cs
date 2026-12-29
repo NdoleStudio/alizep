@@ -43,11 +43,14 @@ internal sealed class JournalCalculator(Guid walletId, string currency, string b
                 Category(system["rounding"], gross - roundedTotal, null);
                 break;
             case "funding":
+            case "providerRefund":
+            case "feeRecovery":
                 var funding = Convert(input.Amount);
                 Move(input.Amount, funding, input.StatementReference);
                 Category(input.CategoryId!.Value, -funding, input.StatementReference);
                 break;
             case "repayment":
+            case "customerRefund":
             case "expense":
                 Deduct(input.CategoryId!.Value, input.Amount, input.StatementReference);
                 break;

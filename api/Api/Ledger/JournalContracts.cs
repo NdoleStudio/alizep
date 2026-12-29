@@ -11,7 +11,8 @@ public sealed record CreateJournalGroupRequest(string Reference, JournalRequest[
 public sealed record JournalRequest(string Kind, string EffectiveAt, Guid WalletId, string Amount,
     Guid? CategoryId = null, string? BaseValue = null, string? Rate = null,
     JournalFeeRequest[]? Fees = null, string? StatementReference = null, string? Source = null,
-    string? ExternalId = null, Guid? DestinationWalletId = null, string? DestinationAmount = null);
+    string? ExternalId = null, Guid? DestinationWalletId = null, string? DestinationAmount = null,
+    Guid? RefundOf = null, int? FeeIndex = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record JournalFeeRequest(Guid CategoryId, string Amount, string? StatementReference = null);
@@ -25,7 +26,8 @@ public sealed record JournalPostingResponse(Guid Id, Guid GroupId, long Sequence
     DateTimeOffset EffectiveAt, string Kind, string? Source, string? ExternalId, JournalFactsResponse Facts,
     JournalEntryResponse[] Entries);
 public sealed record JournalFactsResponse(Guid WalletId, string Amount, Guid? CategoryId, string? BaseValue,
-    string? Rate, string? StatementReference, JournalFeeRequest[] Fees, Guid? DestinationWalletId, string? DestinationAmount);
+    string? Rate, string? StatementReference, JournalFeeRequest[] Fees, Guid? DestinationWalletId, string? DestinationAmount,
+    Guid? RefundOf, int? FeeIndex);
 public sealed record JournalEntryResponse(Guid AccountId, int Ordinal, string Currency, string Native,
     string Book, string Economic, Guid? RatePointId, string? StatementReference);
 
@@ -33,7 +35,9 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
     Guid? CategoryId, decimal? BaseValue, decimal? Rate, JournalFee[] Fees,
     string? StatementReference, string? Source, string? ExternalId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? DestinationWalletId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? DestinationAmount)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? DestinationAmount,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? RefundOf,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? FeeIndex)
 {
     public static JournalInput Parse(JournalRequest request, string? groupSource)
     {
@@ -42,7 +46,7 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
         if (request.Fees is { Length: > 16 })
             throw JournalProblem.Invalid("fees", "Use at most 16 fee lines.");
         if (request.Kind is not ("openingFunds" or "openingDebt" or "collection" or "expense" or "transfer"
-            or "exchange" or "funding" or "repayment"))
+            or "exchange" or "funding" or "repayment" or "customerRefund" or "providerRefund" or "feeRecovery"))
             throw JournalProblem.Invalid("kind", "Use a supported economic event kind.");
         if (request.WalletId == Guid.Empty)
             throw JournalProblem.Invalid("walletId", "Supply a nonempty wallet identifier.");
@@ -61,6 +65,13 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
                 Text(fee.StatementReference, 128, path + ".statementReference"));
         }).ToArray();
         var opening = request.Kind is "openingFunds" or "openingDebt";
+        var linked = request.Kind is "customerRefund" or "providerRefund" or "feeRecovery";
+        if (linked != request.RefundOf.HasValue || request.RefundOf == Guid.Empty)
+            throw JournalProblem.Invalid("refundOf", "Supply an original journal only for a refund or fee recovery.");
+        if ((request.Kind == "feeRecovery") != request.FeeIndex.HasValue || request.FeeIndex is < 0 or > 15)
+            throw JournalProblem.Invalid("feeIndex", "Supply the zero-based original fee index only for a fee recovery.");
+        if (linked && fees.Length != 0)
+            throw JournalProblem.Invalid("fees", "Record each returned fee separately.");
         if ((request.Kind is "collection" or "expense" or "funding" or "repayment") != request.CategoryId.HasValue
             || (request.Kind is "transfer" or "exchange") != request.DestinationWalletId.HasValue
             || (request.Kind == "exchange") != (request.DestinationAmount is not null)
@@ -76,7 +87,8 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
             Text(request.StatementReference, 128, "statementReference"),
             Text(request.Source, 128, "source") ?? groupSource,
             Text(request.ExternalId, 128, "externalId"), request.DestinationWalletId,
-            request.DestinationAmount is null ? null : PositiveMoney(request.DestinationAmount, "destinationAmount"));
+            request.DestinationAmount is null ? null : PositiveMoney(request.DestinationAmount, "destinationAmount"),
+            request.RefundOf, request.FeeIndex);
     }
 
     public static string? Text(string? value, int limit, string field)
@@ -122,7 +134,7 @@ internal sealed class JournalProblem(string? path, string message, string? code)
         : Results.Problem(statusCode: 409, title: Message, detail: path is null ? null : $"Event field: {path}.",
             extensions: new Dictionary<string, object?> { ["code"] = code });
 
-    public JournalProblem At(int eventIndex) =>
+    public JournalProblem At(int? eventIndex) => eventIndex is null ? this :
         new(path is null ? $"journals[{eventIndex}]" : $"journals[{eventIndex}].{path}", Message, code);
 
     public static JournalProblem Invalid(string? field, string message) => new(field, message, null);
