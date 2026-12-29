@@ -126,6 +126,27 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Capital_funding_credits_equity_without_income_and_cannot_be_repaid_as_a_loan()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var wallet = await Account(admin, path, "BANK", "wallet", "asset", "XAF");
+        var capital = await Account(admin, path, "CAPITAL", "category", "equity");
+        var funding = new { kind = "funding", effectiveAt = Start, walletId = wallet, categoryId = capital, amount = "100" };
+        var group = await Read(await Post(admin, path + "/groups", new { reference = "capital", journals = new[] { funding } }),
+            HttpStatusCode.Created);
+        var journal = await Read(await admin.GetAsync(path + "/journals/" + group.GetProperty("journals")[0].GetGuid(), Ct));
+        AssertEntries(journal, ["100.00", "-100.00"]);
+        Assert.Equal(wallet, journal.GetProperty("entries")[0].GetProperty("accountId").GetGuid());
+        Assert.Equal(capital, journal.GetProperty("entries")[1].GetProperty("accountId").GetGuid());
+        await AuthenticationTests.AssertProblem(await Post(admin, path + "/groups",
+            new { reference = "wrong", journals = new[] { funding with { kind = "repayment", effectiveAt = Later } } }),
+            HttpStatusCode.BadRequest, "validation_failed");
+        Assert.Equal("100.00", (await Read(await admin.GetAsync(path + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
+    }
+
+    [Fact]
     public async Task Loan_funding_and_repayment_keep_principal_out_of_profit()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
