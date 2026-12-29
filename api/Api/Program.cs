@@ -21,9 +21,11 @@ builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = ApiExceptionHandler.CustomizeProblemDetails);
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddClerkAuthentication();
+var reportWorkersEnabled = builder.Configuration.GetValue<bool>("ReportJobs:Enabled");
 builder.Services.AddAuthentication(AuthConstants.DefaultScheme)
     .AddPolicyScheme(AuthConstants.DefaultScheme, null, options =>
-        options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey("X-Api-Key")
+        options.ForwardDefaultSelector = context => reportWorkersEnabled && context.Request.Path.StartsWithSegments("/internal/reports")
+            ? ReportQueueRegistration.Scheme : context.Request.Headers.ContainsKey("X-Api-Key")
             ? AuthConstants.ApiKeyScheme : AuthConstants.ClerkScheme)
     .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(AuthConstants.ApiKeyScheme, null);
 builder.Services.AddScoped<ApiKeyService>();
@@ -32,6 +34,8 @@ builder.Services.AddSingleton<ClerkDirectoryCache>();
 builder.Services.AddScoped<OrganisationAccess>();
 builder.Services.AddScoped<LedgerAdministration>();
 builder.Services.AddScoped<CorrectionReplay>();
+builder.Services.AddScoped<ReportJobRunner>();
+builder.Services.AddReportQueue(builder.Configuration);
 builder.Services.AddHttpClient<ClerkDirectory>("ClerkDirectory", (services, client) =>
 {
     var options = services.GetRequiredService<IOptions<ClerkOptions>>().Value;
@@ -73,6 +77,8 @@ app.MapRateEndpoints();
 app.MapJournalEndpoints();
 app.MapCorrections();
 app.MapDailyMovementEndpoints();
+app.MapReportJobs();
+app.MapReportWorkers();
 app.MapStatementEndpoints();
 app.MapClerkWebhookEndpoint();
 app.MapGet("/health/live", () => Results.Ok(new { status = "ok" }))

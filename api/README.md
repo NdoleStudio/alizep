@@ -8,8 +8,9 @@ revocation. The sibling `web` is the static Next.js/Clerk React foundation.
 The API also exposes the ledger's account chart, versioned rate schedule, and
 forward journal posting for opening balances, collections and expenses.
 The API publishes daily movements and supports bounded journal corrections,
-account statements and wallet valuations. Legacy financial imports and
-background jobs are not implemented. This is not a production-ready deployment.
+account statements and wallet valuations. Daily publication can optionally use
+Cloud Tasks. Legacy financial imports and large background journal restatements
+are not implemented. This is not a production-ready deployment.
 
 ## Accounts and exchange rates
 
@@ -185,8 +186,45 @@ is worth zero even if no quote exists.
   signed net amounts, in the account's currency and in the workspace's base
   currency. A published day with no movements returns an empty page.
 
-These are movements, not running balances or market valuations. Publication is
-currently explicit; background refresh and checkpoints are separate work.
+These are movements, not running balances or market valuations.
+
+## Optional asynchronous daily publication
+
+`POST /reports/jobs` accepts the same day as synchronous publication and an
+`Idempotency-Key`. A Clerk Admin receives a `202` job receipt only when
+dispatch is enabled. `GET /reports/jobs/{id}` uses financial read access.
+`POST /reports/jobs/{id}/resume` allows an Admin to retry an exhausted job
+with a new command UUID. Job receipts are not report publications.
+
+The database job row is also the dispatch outbox. The API attempts enqueue
+after commit. Each worker reads up to 512 journal candidates at the original
+source revision and commits only if both the chunk and dispatch generation
+still match. Subtotals stay private until the final transaction. Later ledger
+changes are reflected by the report's distinct ledger and source revisions.
+Recovery scans at most 20 due jobs per invocation. A missing dispatch is
+retried after five minutes. A delayed delivery may still claim the current
+chunk; the separate three-minute execution lease starts at worker claim.
+Only rejected enqueues and expired worker leases count toward the eight
+attempts per chunk. Waiting in the queue does not count. Completed rows are
+published by reference, not copied under the organisation lock. If explicit
+publication wins the race, recovery removes redundant private rows in batches
+of at most 512.
+
+Disabled by default. Only configure these for an approved deployment:
+
+- `ReportJobs__Enabled=true`, `ReportJobs__Queue=projects/PROJECT/locations/REGION/queues/QUEUE`
+  and `ReportJobs__Origin` set to the exact HTTPS service origin without a trailing slash.
+- `ReportJobs__TaskIdentity` and `ReportJobs__RecoveryIdentity` are distinct
+  Google service-account emails. The API uses Application Default Credentials
+  to create tasks; grant enqueue permission on the specific queue and permission
+  to act as the task identity. No service-account key belongs in the image.
+- Cloud Tasks sends signed POSTs to `/internal/reports/process`. Configure
+  Cloud Scheduler to POST `/internal/reports/recover` once per minute with the
+  recovery identity. Both audiences are the service origin. Public credentials
+  do not authorise these endpoints. Limit queue concurrency to protect interactive
+  traffic. Task deadline is 120 seconds; worker cancellation is 90 seconds.
+
+No queue, scheduler, service identity or live deployment is created by the API.
 
 ## Toolchain
 

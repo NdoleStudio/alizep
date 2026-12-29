@@ -661,6 +661,119 @@ namespace Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Api.Reporting.ReportJob", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Chunk")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("CleanupPending")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<long>("Dispatch")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("DueAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Failure")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("LastInstant")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LastJournal")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PublicationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("SourceRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("DueAt", "Id")
+                        .HasFilter("\"State\" IN ('queued','running')");
+
+                    b.HasIndex("Id", "OrganisationId")
+                        .HasFilter("\"CleanupPending\"");
+
+                    b.HasIndex("OrganisationId", "PublicationId");
+
+                    b.HasIndex("OrganisationId", "Date", "SourceRevision")
+                        .IsUnique();
+
+                    b.ToTable("ReportJobs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReportJobs_State", "\"State\" IN ('queued','running','failed','completed') AND \"Attempts\" >= 0 AND \"Chunk\" >= 0\nAND \"Dispatch\" >= 0 AND \"SourceRevision\" >= 0\nAND (\"LastInstant\" IS NULL) = (\"LastJournal\" IS NULL)\nAND (\"State\" = 'completed') = (\"PublicationId\" IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Api.Reporting.ReportSubtotal", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("BookCredit")
+                        .HasPrecision(28, 2)
+                        .HasColumnType("numeric(28,2)");
+
+                    b.Property<decimal>("BookDebit")
+                        .HasPrecision(28, 2)
+                        .HasColumnType("numeric(28,2)");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<decimal>("NativeCredit")
+                        .HasPrecision(28, 2)
+                        .HasColumnType("numeric(28,2)");
+
+                    b.Property<decimal>("NativeDebit")
+                        .HasPrecision(28, 2)
+                        .HasColumnType("numeric(28,2)");
+
+                    b.HasKey("OrganisationId", "JobId", "AccountId");
+
+                    b.HasIndex("OrganisationId", "AccountId");
+
+                    b.ToTable("ReportSubtotals");
+                });
+
             modelBuilder.Entity("Api.Reporting.WalletCheckpoint", b =>
                 {
                     b.Property<Guid>("OrganisationId")
@@ -859,6 +972,35 @@ namespace Api.Migrations
                     b.HasOne("Api.Reporting.DailyMovementReport", null)
                         .WithMany()
                         .HasForeignKey("OrganisationId", "ReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Reporting.ReportJob", b =>
+                {
+                    b.HasOne("Api.Data.Organisation", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Reporting.DailyMovementReport", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "PublicationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Api.Reporting.ReportSubtotal", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Reporting.ReportJob", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "JobId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

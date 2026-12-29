@@ -454,6 +454,46 @@ export interface RateWalletChange {
   bookChange: string;
 }
 
+export interface ReportJobReceipt {
+  /** @format uuid */
+  id: string;
+  /** @format date */
+  date: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+}
+
+export interface ReportJobStatus {
+  /** @format uuid */
+  id: string;
+  /** @format date */
+  date: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  /** @format date-time */
+  createdAt: string;
+  state: string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  completedChunks: number | string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  attempts: number | string;
+  /** @format uuid */
+  publicationId: string | null;
+  failure: string | null;
+}
+
 export interface StatementItem {
   /** @format uuid */
   journalId: string;
@@ -1096,6 +1136,80 @@ export class Api<
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name StartReportJob
+     * @request POST:/v1/organisations/{organisationId}/reports/jobs
+     * @secure
+     */
+    startReportJob: (
+      organisationId: string,
+      data: PublishDailyMovementsRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        ReportJobReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/jobs`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name ResumeReportJob
+     * @request POST:/v1/organisations/{organisationId}/reports/jobs/{id}/resume
+     * @secure
+     */
+    resumeReportJob: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        ReportJobReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/jobs/${id}/resume`,
+        method: "POST",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetReportJob
+     * @request GET:/v1/organisations/{organisationId}/reports/jobs/{id}
+     * @secure
+     */
+    getReportJob: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        ReportJobStatus,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/jobs/${id}`,
+        method: "GET",
+        secure: true,
         format: "json",
         ...params,
       }),
