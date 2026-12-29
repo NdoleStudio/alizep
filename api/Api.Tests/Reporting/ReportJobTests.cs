@@ -231,6 +231,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.Equal(page.GetProperty("sourceRevision").GetInt64() + 1, page.GetProperty("ledgerRevision").GetInt64());
         Assert.Equal("550.00", page.GetProperty("items").EnumerateArray()
             .Single(x => x.GetProperty("accountId").GetGuid() == expense.categoryId).GetProperty("bookDebit").GetString());
+        Assert.Equal("-550.00", page.GetProperty("operating").GetProperty("profit").GetString());
         Assert.Equal(2, await db.ReportSubtotals.CountAsync(x => x.JobId == jobId, Ct));
         Assert.False(await db.DailyMovementRows.AnyAsync(x => x.OrganisationId == org, Ct));
     }

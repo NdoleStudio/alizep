@@ -16,12 +16,12 @@ internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDai
         return snapshots.OrderByDescending(x => x.SourceRevision).FirstOrDefaultAsync(ct);
     }
 
-    public async Task<DailyMovementRow[]?> PageAsync(Guid org, Guid reportId, Guid? after, int take, CancellationToken ct)
+    private async Task<IQueryable<DailyMovementRow>> RowsAsync(Guid org, Guid reportId, CancellationToken ct)
     {
         // Job rows are invisible until publication. Switching the marker never copies a full day's accounts.
         var asynchronous = await db.ReportJobs.AnyAsync(x => x.OrganisationId == org && x.Id == reportId
             && x.PublicationId == reportId && x.State == "completed", ct);
-        var query = asynchronous
+        return asynchronous
             ? db.ReportSubtotals.AsNoTracking().Where(x => x.OrganisationId == org && x.JobId == reportId)
                 .Select(x => new DailyMovementRow
                 {
@@ -30,6 +30,27 @@ internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDai
                     BookDebit = x.BookDebit, BookCredit = x.BookCredit
                 })
             : db.DailyMovementRows.AsNoTracking().Where(x => x.OrganisationId == org && x.ReportId == reportId);
+    }
+
+    public async Task<MovementClassification[]> ClassifyAsync(Guid org, Guid reportId, CancellationToken ct)
+    {
+        var rows = await RowsAsync(org, reportId, ct);
+        return await (from row in rows
+            join account in db.LedgerAccounts on new { row.OrganisationId, Id = row.AccountId }
+                equals new { account.OrganisationId, account.Id }
+            where account.Classification == "income" || account.Classification == "expense"
+            group row by new
+            {
+                account.Classification,
+                IsFx = account.Role == "realisedFxGain" || account.Role == "realisedFxLoss"
+            } into bucket
+            select new MovementClassification(bucket.Key.Classification, bucket.Key.IsFx,
+                bucket.Sum(x => x.BookDebit - x.BookCredit))).ToArrayAsync(ct);
+    }
+
+    public async Task<DailyMovementRow[]?> PageAsync(Guid org, Guid reportId, Guid? after, int take, CancellationToken ct)
+    {
+        var query = await RowsAsync(org, reportId, ct);
         if (after is { } cursor)
         {
             if (!await query.AnyAsync(x => x.AccountId == cursor, ct))

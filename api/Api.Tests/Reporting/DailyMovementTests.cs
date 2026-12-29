@@ -66,6 +66,11 @@ public sealed class DailyMovementTests(PostgresFixture database)
 
         var firstPage = await ReadAsync(await member.GetAsync(route + $"?date={Day}&limit=1", Ct));
         Assert.Single(firstPage.GetProperty("items").EnumerateArray());
+        var totals = firstPage.GetProperty("operating");
+        Assert.Equal("0.00", totals.GetProperty("income").GetString());
+        Assert.Equal("12.00", totals.GetProperty("expenses").GetString());
+        Assert.Equal("-12.00", totals.GetProperty("profit").GetString());
+        Assert.Equal("2.00", totals.GetProperty("realisedFx").GetString());
         Assert.Equal(selected, firstPage.GetProperty("ledgerRevision").GetInt64());
         var next = firstPage.GetProperty("next").GetGuid();
         using var readKey = ApiKeyTests.KeyClient(app, (await ApiKeyTests.Create(admin, id)).Token);
@@ -85,6 +90,39 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal("XAF", firstPage.GetProperty("baseCurrency").GetString());
         using var outsider = app.ClerkClient($"org_{Guid.NewGuid():N}");
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(route + "?date=" + Day, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Operating_profit_includes_both_fees_but_not_opening_equity()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await WorkspaceAsync(admin);
+        var root = $"/v1/organisations/{id}";
+        var route = root + "/reports/daily-movements";
+        var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "XAF");
+        var sales = await CreateAccountAsync(admin, root, "SALES", "category", "income");
+        var cost = await CreateAccountAsync(admin, root, "COST", "category", "expense");
+        var fees = await CreateAccountAsync(admin, root, "FEES", "category", "expense");
+        await ReadAsync(await PostAsync(admin, root + "/groups", new
+        {
+            reference = "operating-margin",
+            journals = new object[]
+            {
+                new { kind = "openingFunds", effectiveAt = FirstInstant, walletId = wallet, amount = "100" },
+                new { kind = "collection", effectiveAt = FirstInstant, walletId = wallet, categoryId = sales,
+                    amount = "7210", fees = new[] { new { categoryId = fees, amount = "72" } } },
+                new { kind = "expense", effectiveAt = FirstInstant, walletId = wallet, categoryId = cost,
+                    amount = "7000", fees = new[] { new { categoryId = fees, amount = "70" } } }
+            }
+        }), HttpStatusCode.Created);
+        await ReadAsync(await PostAsync(admin, route, new { date = Day }), HttpStatusCode.Created);
+        var page = await ReadAsync(await admin.GetAsync(route + $"?date={Day}&limit=1", Ct));
+        var totals = page.GetProperty("operating");
+        Assert.Equal("7210.00", totals.GetProperty("income").GetString());
+        Assert.Equal("7142.00", totals.GetProperty("expenses").GetString());
+        Assert.Equal("68.00", totals.GetProperty("profit").GetString());
+        Assert.Equal("0.00", totals.GetProperty("realisedFx").GetString());
     }
 
     [Fact]
@@ -206,6 +244,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal(old + 1, latestComplete.GetProperty("ledgerRevision").GetInt64());
         await ReadAsync(await PostAsync(admin, route, new { date = Day }), HttpStatusCode.Created);
         var repricedDay = await ReadAsync(await admin.GetAsync(route + "?date=" + Day, Ct));
+        Assert.Equal("-14.00", repricedDay.GetProperty("operating").GetProperty("profit").GetString());
         Assert.Equal("14.00", repricedDay.GetProperty("items").EnumerateArray()
             .Single(x => x.GetProperty("accountId").GetGuid() == cost).GetProperty("bookDebit").GetString());
 
@@ -235,6 +274,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal(3, original.GetProperty("items").GetArrayLength());
         var token = initial.GetProperty("id").GetGuid();
         var asPublished = await ReadAsync(await admin.GetAsync(route + $"?date={Day}&publicationId={token}", Ct));
+        Assert.Equal("-12.00", asPublished.GetProperty("operating").GetProperty("profit").GetString());
         Assert.Equal(old, asPublished.GetProperty("sourceRevision").GetInt64());
         Assert.Equal(HttpStatusCode.NotFound,
             (await admin.GetAsync(route + $"?date=2026-10-02&publicationId={token}", Ct)).StatusCode);

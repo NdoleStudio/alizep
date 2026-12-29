@@ -314,6 +314,48 @@ function Snapshot({
               The ledger has changed since this report was published.
             </Alert>
           )}
+          {first.operating && (
+            <Box
+              component="dl"
+              sx={{
+                display: "grid",
+                gap: 2,
+                py: 1,
+                gridTemplateColumns: {
+                  xs: "repeat(2,minmax(0,1fr))",
+                  md: "repeat(4,minmax(0,1fr))",
+                },
+              }}
+            >
+              {[
+                ["Income", first.operating.income],
+                ["Expenses", first.operating.expenses],
+                ["Operating profit", first.operating.profit],
+                ["Realised FX", first.operating.realisedFx],
+              ].map(([label, value]) => (
+                <Box key={label}>
+                  <Typography
+                    component="dt"
+                    variant="body2"
+                    color="text.secondary"
+                  >
+                    {label}
+                  </Typography>
+                  <Typography
+                    component="dd"
+                    sx={{
+                      m: 0,
+                      fontWeight: 600,
+                      fontVariantNumeric: "tabular-nums",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {value} {first.baseCurrency}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          )}
           {!first.items.length && (
             <Typography>No movements on this day.</Typography>
           )}

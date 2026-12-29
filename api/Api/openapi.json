@@ -3749,7 +3749,8 @@
           "publicationRecordedAt",
           "ledgerRevision",
           "items",
-          "next"
+          "next",
+          "operating"
         ],
         "type": "object",
         "properties": {
@@ -3810,6 +3811,19 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
+          },
+          "operating": {
+            "oneOf": [
+              {
+                "enum": [
+                  null
+                ],
+                "nullable": true
+              },
+              {
+                "$ref": "#/components/schemas/OperatingTotals"
+              }
+            ]
           }
         }
       },
@@ -4430,6 +4444,29 @@
           "role": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "OperatingTotals": {
+        "required": [
+          "income",
+          "expenses",
+          "profit",
+          "realisedFx"
+        ],
+        "type": "object",
+        "properties": {
+          "income": {
+            "type": "string"
+          },
+          "expenses": {
+            "type": "string"
+          },
+          "profit": {
+            "type": "string"
+          },
+          "realisedFx": {
+            "type": "string"
           }
         }
       },
