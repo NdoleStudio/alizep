@@ -63,7 +63,13 @@ export function JournalActionDialog({
       const result =
         "changes" in body
           ? await api.journals.correctJournals(id, body, params)
-          : await api.journals.appendJournal(id, journal.groupId, body, params);
+          : await api.journals.appendJournal(
+              id,
+              journal.groupId,
+              body,
+              undefined,
+              params,
+            );
       const ids = result.data?.journals;
       if (
         !result.data?.revision ||

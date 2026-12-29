@@ -126,7 +126,10 @@ the same query and key on retries. This prepares the connected history outside
 the write lock, counts new and existing journals against the 1,000-event cap
 and publishes the group, new valuations and positions together. Event sequence
 follows request order; calculation follows effective instant then sequence.
-Appending to an existing group remains forward-only. To replace or void existing events,
+`POST /groups/{id}/journals?replay=true` also supports historical appends,
+including linked refunds and fee recovery. The original group, currency,
+effective ordering and refundable quantity are validated at the source
+revision. The default append remains forward-only. To replace or void existing events,
 send `POST /corrections` with an `Idempotency-Key`, a nonempty `reason`, and
 `changes` containing 1 to 50 distinct `journalId` values. Each change includes
 `expectedVersion` (the journal's `version`, not its valuation `revision`) and

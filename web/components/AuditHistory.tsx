@@ -14,6 +14,7 @@ const labels = new Map([
   ["journalGroup.created", "Transaction group posted"],
   ["journalGroup.inserted", "Historical transaction group posted"],
   ["journal.appended", "Journal appended"],
+  ["journal.inserted", "Historical journal appended"],
   ["journals.corrected", "Journals corrected"],
   ["account.created", "Account created"],
   ["account.archived", "Account archived"],
