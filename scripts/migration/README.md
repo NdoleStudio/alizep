@@ -34,6 +34,17 @@ that order. `body` is the proposed two-journal group with stable external
 IDs, not evidence of accepted writes. Verify target ownership, roles, rates
 and balances independently. The synthetic example is not a real rehearsal.
 
+The [synthetic sale fixture](fixtures/sale.json) is shared by the converter
+test and the PostgreSQL posting test. The latter substitutes only the six
+disposable account IDs, retries the command, checks duplicate external IDs
+and verifies the published movements and operating profit. Run both from the
+repository root with the pinned toolchains and Docker:
+
+```powershell
+node --test scripts\migration\legacy-sale.test.mjs
+dotnet test --project api\Api.Tests\Api.Tests.csproj -c Release --no-restore -- --filter-method '*Offline_sale_proposal*'
+```
+
 ## Source coverage across rehearsals
 
 Run this for each organisation and each supported collection (`transactions`,

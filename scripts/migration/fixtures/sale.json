@@ -1,0 +1,39 @@
+{
+  "reference": "line-1",
+  "source": "alizep-legacy",
+  "externalId": "000000000000000000000001",
+  "journals": [
+    {
+      "kind": "collection",
+      "effectiveAt": "2026-10-01T12:00:00.000Z",
+      "walletId": "00000000-0000-4000-8000-000000000002",
+      "categoryId": "00000000-0000-4000-8000-000000000004",
+      "amount": "7210.00",
+      "statementReference": "line-3",
+      "externalId": "000000000000000000000003",
+      "fees": [
+        {
+          "categoryId": "00000000-0000-4000-8000-000000000005",
+          "amount": "72.00",
+          "statementReference": "line-4"
+        }
+      ]
+    },
+    {
+      "kind": "expense",
+      "effectiveAt": "2026-10-01T12:00:00.000Z",
+      "walletId": "00000000-0000-4000-8000-000000000003",
+      "categoryId": "00000000-0000-4000-8000-000000000006",
+      "amount": "7000.00",
+      "statementReference": "line-5",
+      "externalId": "000000000000000000000005",
+      "fees": [
+        {
+          "categoryId": "00000000-0000-4000-8000-000000000007",
+          "amount": "70.00",
+          "statementReference": "line-7"
+        }
+      ]
+    }
+  ]
+}
