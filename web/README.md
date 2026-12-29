@@ -3,7 +3,7 @@
 This foundation uses the Next.js App Router with `output: "export"`. `build`
 produces `out` for static hosting (Cloudflare Pages); it does not require a
 Next.js server or Workers. The public root offers Clerk modal sign-in.
-`/dashboard/`, `/onboarding/`, and `/settings/` are static entry points whose
+`/dashboard/`, `/accounts/`, `/onboarding/`, and `/settings/` are static entry points whose
 workspace content is loaded in the browser. No financial data is invented.
 Building needs public configuration, but no live credentials or Clerk backend
 secret; an offline synthetic publishable key is suitable only for build checks.
@@ -290,8 +290,9 @@ scope changes, logout, unmount and successful revocation of the displayed key
 remove the reveal. Copying deliberately leaves the credential in the user's
 clipboard; the app does not silently copy or clear the system clipboard.
 Revocation requires a labelled confirmation dialog with safe initial Cancel
-focus, retains history, reports errors and refreshes metadata. No financial
-operations are implemented by this UI.
+focus, retains history, reports errors and refreshes metadata. The account chart
+shows native and book balances as returned by the API. Admins can create,
+archive and restore accounts. Members have read-only access.
 
 ## Environment and presentation
 

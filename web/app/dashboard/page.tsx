@@ -1,6 +1,6 @@
 "use client";
 
-import { Stack, Typography } from "@mui/material";
+import { Button, Stack, Typography } from "@mui/material";
 import { WorkspaceBoundary } from "@/components/WorkspaceBoundary";
 import { WorkspaceDetails } from "@/components/WorkspaceDetails";
 
@@ -10,10 +10,13 @@ export default function DashboardPage() {
       <Typography variant="h1">Workspace</Typography>
       <WorkspaceBoundary>
         <WorkspaceDetails />
-        <Typography color="text.secondary">
-          Your workspace configuration is ready. Financial activity is not part
-          of this foundation.
-        </Typography>
+        <Button
+          variant="outlined"
+          href="/accounts/"
+          sx={{ alignSelf: "flex-start" }}
+        >
+          View accounts
+        </Button>
       </WorkspaceBoundary>
     </Stack>
   );

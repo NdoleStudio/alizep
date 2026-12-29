@@ -21,6 +21,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import Close from "@mui/icons-material/Close";
+import AccountBalanceOutlined from "@mui/icons-material/AccountBalanceOutlined";
 import HomeOutlined from "@mui/icons-material/HomeOutlined";
 import Logout from "@mui/icons-material/Logout";
 import Menu from "@mui/icons-material/Menu";
@@ -29,6 +30,7 @@ import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 const links = [
   { href: "/dashboard/", label: "Workspace", icon: HomeOutlined },
+  { href: "/accounts/", label: "Accounts", icon: AccountBalanceOutlined },
   { href: "/settings/", label: "Settings", icon: SettingsOutlined },
 ];
 
