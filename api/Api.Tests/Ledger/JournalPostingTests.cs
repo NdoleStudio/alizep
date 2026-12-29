@@ -139,6 +139,8 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var change = new { journalId = original, expectedVersion = group.GetProperty("revision").GetInt64(),
             replacement = sale with { amount = "101" } };
         var accepted = await Read(await Post(fresh, path + "/corrections", new { reason = "at limit", changes = new[] { change } }));
+        await AuthenticationTests.AssertProblem(await Post(fresh, path + "/groups?replay=true",
+            new { reference = "too-early", journals = new[] { sale } }), HttpStatusCode.Conflict, "replay_requires_background");
         await Read(await Post(fresh, append, deposit), HttpStatusCode.Created);
         await using var db = database.CreateContext();
         async Task<int[]> Counts() => [
@@ -153,8 +155,6 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var next = change with { expectedVersion = accepted.GetProperty("revision").GetInt64(), replacement = sale with { amount = "102" } };
         await AuthenticationTests.AssertProblem(await Post(fresh, path + "/corrections",
             new { reason = "over limit", changes = new[] { next } }), HttpStatusCode.Conflict, "replay_requires_background");
-        await AuthenticationTests.AssertProblem(await Post(fresh, path + "/groups?replay=true",
-            new { reference = "too-early", journals = new[] { sale } }), HttpStatusCode.Conflict, "replay_requires_background");
         Assert.Equal(counts, await Counts());
         Assert.Equal(balances.GetRawText(), (await Read(await fresh.GetAsync(path + "/accounts", Ct))).GetRawText());
     }
@@ -1120,6 +1120,13 @@ public sealed class JournalPostingTests(PostgresFixture database)
             reference = "invalid-classification", journals = new[] { collection with { fees = [new { categoryId = sales, amount = "1" }] } }
         }), HttpStatusCode.BadRequest);
         Assert.True(invalidCategory.GetProperty("errors").TryGetProperty("journals[0].fees[0].categoryId", out _));
+        var reordered = await Read(await Post(admin, path + "/groups?replay=true", new
+        {
+            reference = "invalid-historical-fee",
+            journals = new[] { collection with { effectiveAt = Later },
+                collection with { externalId = "reference-2", fees = [new { categoryId = sales, amount = "1" }] } }
+        }), HttpStatusCode.BadRequest);
+        Assert.True(reordered.GetProperty("errors").TryGetProperty("journals[1].fees[0].categoryId", out _));
 
         var group = await Read(await Post(admin, path + "/groups", new
         {

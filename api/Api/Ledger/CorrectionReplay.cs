@@ -28,7 +28,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             foreach (var input in inputs)
             {
                 if (input.EffectiveAt > clock.GetUtcNow())
-                    throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.");
+                    throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.").At(added.Count);
                 var journal = new LedgerJournal
                 {
                     OrganisationId = org.Id, GroupId = groupId, Sequence = ++sequence,
@@ -44,7 +44,8 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             }
             var plan = await RecalculateAsync(org, revision, inputs.Min(x => x.EffectiveAt),
                 inputs.SelectMany(Wallets).ToHashSet(), versions, versions.Keys.ToDictionary(id => id, _ => new HashSet<Guid>()),
-                [groupId], versions.Keys.ToHashSet(), null, ct, added.ToDictionary(x => x.Id, x => x.Sequence));
+                [groupId], versions.Keys.ToHashSet(), null, ct,
+                added.Select((journal, index) => (journal, index)).ToDictionary(x => x.journal.Id, x => (x.journal.Sequence, x.index)));
             return new(new(plan, null), added.ToArray());
         }
         catch (MissingReference)
@@ -170,7 +171,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
     private async Task<Plan> RecalculateAsync(Organisation org, long revision, DateTimeOffset start, HashSet<Guid> wallets,
         Dictionary<Guid, JournalVersion> versions, Dictionary<Guid, HashSet<Guid>> originalAccounts, HashSet<Guid> changed,
         HashSet<Guid> evaluated, ScheduleChange? schedule, CancellationToken ct,
-        Dictionary<Guid, long>? insertions = null)
+        Dictionary<Guid, (long Sequence, int Index)>? insertions = null)
     {
         var events = new Dictionary<Guid, ReplayEvent>();
         var scanned = new HashSet<Guid>();
@@ -194,7 +195,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         {
             if (insertions is not null)
             {
-                events.Add(id, new ReplayEvent(id, version.Id, version.Revision, insertions[id],
+                events.Add(id, new ReplayEvent(id, version.Id, version.Revision, insertions[id].Sequence,
                     version.EffectiveAt, version.Kind, version.Facts));
                 continue;
             }
@@ -255,8 +256,10 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                     throw JournalProblem.Conflict("account_archived", "Restore the new account before using it.");
             }
             var wallet = accounts[input.WalletId];
+            int? requestIndex = insertions is not null && insertions.TryGetValue(item.JournalId, out var inserted)
+                ? inserted.Index : null;
             var calc = await JournalEndpoints.CalculateAsync(posting, org.Id, revision, org.BaseCurrency, input,
-                wallet, accounts, system, null, ct, schedule);
+                wallet, accounts, system, requestIndex, ct, schedule);
             wallet.SetPosition(calc.Position, input.EffectiveAt);
             if (input.DestinationWalletId is { } target)
                 accounts[target].SetPosition(calc.DestinationPosition!.Value, input.EffectiveAt);
