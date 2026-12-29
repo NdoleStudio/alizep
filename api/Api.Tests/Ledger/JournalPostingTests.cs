@@ -194,23 +194,36 @@ public sealed class JournalPostingTests(PostgresFixture database)
             changes = new[] { new { journalId = group.GetProperty("journals")[1].GetGuid(), expectedVersion = original, @void = true } }
         }));
         var current = correction.GetProperty("revision").GetInt64();
+        var zeroWallet = await Account(admin, root, "ZERO", "wallet", "asset", "XAF");
+        var sales = await Account(admin, root, "SALES", "category", "income");
+        var zero = new
+        {
+            kind = "collection", effectiveAt = Start, walletId = zeroWallet, categoryId = sales, amount = "1", rate = (string?)null,
+            fees = new[] { new { categoryId = cost, amount = "1" } }
+        };
+        var zeroGroup = await Read(await Post(admin, root + "/groups", new
+        {
+            reference = "fees equal gross",
+            journals = new object[] { zero, zero with { walletId = wallet, effectiveAt = Later, rate = "0.6" } }
+        }), HttpStatusCode.Created);
+        var zeroRevision = zeroGroup.GetProperty("revision").GetInt64();
         await using var connection = new NpgsqlConnection(database.ConnectionString);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await using var readOnly = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
         await readOnly.ExecuteNonQueryAsync(Ct);
         var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "target-wallets.sql"), Ct);
-        async Task<List<JsonElement>> Export(Guid organisationId, long revision)
+        async Task<List<JsonElement>> Export(Guid organisationId, long revision, string? query = null, Guid? account = null)
         {
             var scope = JsonSerializer.Serialize(new
             {
-                wallets = new[] { new { organisationId, walletId = wallet, revision = revision.ToString() } },
+                wallets = new[] { new { organisationId, walletId = account ?? wallet, revision = revision.ToString() } },
                 cutoffs = new[] { Later, "2026-10-03T00:00:00.000Z" }
             });
             await using var configure = new NpgsqlCommand("SELECT set_config('alizep.scope', @scope, true)", connection, transaction);
             configure.Parameters.AddWithValue("scope", scope);
             await configure.ExecuteScalarAsync(Ct);
-            await using var export = new NpgsqlCommand(sql, connection, transaction);
+            await using var export = new NpgsqlCommand(query ?? sql, connection, transaction);
             await using var reader = await export.ExecuteReaderAsync(Ct);
             var rows = new List<JsonElement>();
             while (await reader.ReadAsync(Ct)) rows.Add(JsonSerializer.Deserialize<JsonElement>(reader.GetString(0)));
@@ -231,8 +244,32 @@ public sealed class JournalPostingTests(PostgresFixture database)
         Assert.Equal("0.00", after[1].GetProperty("withdrawals").GetString());
         Assert.Equal("100.25", after[1].GetProperty("deposits").GetString());
         Assert.Equal(current.ToString(), after[1].GetProperty("revision").GetString());
-        Assert.Empty(await Export(org, current + 1));
+        Assert.Empty(await Export(org, zeroRevision + 1));
         Assert.Empty(await Export(Guid.NewGuid(), original));
+        var checkpoints = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "target-checkpoints.sql"), Ct);
+        var history = await Export(org, current, checkpoints);
+        Assert.Equal(3, history.Count);
+        Assert.All(history, row => Assert.Equal("match", row.GetProperty("status").GetString()));
+        Assert.Equal("100.25", history[2].GetProperty("computedNative").GetString());
+        Assert.Equal("70.12", history[2].GetProperty("computedBook").GetString());
+        Assert.NotEqual(history[0].GetProperty("computedBook").GetString(), history[1].GetProperty("computedBook").GetString());
+        Assert.Single(await Export(org, original, checkpoints));
+        Assert.Equal("no_checkpoint", Assert.Single(await Export(org, original - 1, checkpoints)).GetProperty("status").GetString());
+        Assert.Equal("invalid_scope", Assert.Single(await Export(Guid.NewGuid(), current, checkpoints)).GetProperty("status").GetString());
+        Assert.Equal("invalid_scope", Assert.Single(await Export(org, zeroRevision + 1, checkpoints)).GetProperty("status").GetString());
+        var firstZero = Assert.Single(await Export(org, zeroRevision, checkpoints, zeroWallet));
+        Assert.Equal("match", firstZero.GetProperty("status").GetString());
+        Assert.Equal("0.00", firstZero.GetProperty("computedNative").GetString());
+        Assert.Equal("0.00", firstZero.GetProperty("computedBook").GetString());
+        var laterZero = (await Export(org, zeroRevision, checkpoints))[^1];
+        Assert.Equal("match", laterZero.GetProperty("status").GetString());
+        Assert.Equal(DateTimeOffset.Parse(Later), laterZero.GetProperty("computedThrough").GetDateTimeOffset());
+        await using var db = database.CreateContext();
+        await db.WalletCheckpoints.Where(x => x.OrganisationId == org && x.Revision == revalued)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.Book, x => x.Book + 1), Ct);
+        var drift = await Export(org, current, checkpoints);
+        Assert.Equal("mismatch", drift[1].GetProperty("status").GetString());
+        Assert.Equal("match", drift[2].GetProperty("status").GetString());
     }
 
     [Fact]
