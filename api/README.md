@@ -196,6 +196,8 @@ to inspect progress and the resulting `preview`. A ready preview is not
 a publication. It processes the currency's wallets from the effective
 instant, follows connected transfers, preserves explicit deal terms and
 reports the count of evaluated journals, including unchanged results.
+Large wallet sets save opening positions in batches of 32 before replay.
+These initialization checkpoints do not increase the journal count.
 After `delivery_exhausted`, only the initiating Admin can use the shared
 `POST /correction-jobs/{id}/resume` route. Its `Location` points back to
 the private rate preview, not the general correction status route.

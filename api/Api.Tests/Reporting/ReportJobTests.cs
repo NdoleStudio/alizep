@@ -46,6 +46,8 @@ public sealed class ReportJobTests(PostgresFixture database)
             return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         }
         var wallet = (await Post("/accounts", new { code = "FX", name = "FX", kind = "wallet", classification = "asset", currency = "NGN" }, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        for (var i = 0; i < 33; i++)
+            await Post("/accounts", new { code = $"FX{i}", name = $"Idle {i}", kind = "wallet", classification = "asset", currency = "NGN" }, HttpStatusCode.Created);
         var sales = (await Post("/accounts", new { code = "S", name = "Sales", kind = "category", classification = "income" }, HttpStatusCode.Created)).GetProperty("id").GetGuid();
         var quote = new { currency = "NGN", effectiveFrom = "2026-10-01T00:00:00Z", rate = "0.5" };
         var preview = await Post("/rates/preview", quote);
@@ -71,6 +73,15 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.Equal(HttpStatusCode.Accepted, resumed.StatusCode);
         Assert.Equal(root + path, resumed.Headers.Location?.OriginalString);
         var competing = await Post("/rates/preview-jobs", quote with { rate = "0.9" }, HttpStatusCode.Accepted);
+        var first = queue.Deliveries.Last(x => x.JobId == id);
+        await using (var scope = host.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(first, Ct);
+        var checkpoint = await db.CorrectionJobs.AsNoTracking().SingleAsync(x => x.Id == id, Ct);
+        Assert.Equal("queued", checkpoint.State);
+        Assert.Equal(0, checkpoint.Evaluated);
+        using var progress = JsonDocument.Parse(checkpoint.Progress);
+        Assert.InRange(progress.RootElement.GetProperty("balances").EnumerateObject().Count(), 1, 33);
+        Assert.False(await db.JournalValuations.AnyAsync(x => x.BatchId == id, Ct));
         for (var i = 0; i < queue.Deliveries.Count && i < 10; i++)
         {
             await using var scope = host.Services.CreateAsyncScope();
@@ -78,6 +89,8 @@ public sealed class ReportJobTests(PostgresFixture database)
         }
         var ready = await admin.GetFromJsonAsync<JsonElement>(root + path, Ct);
         Assert.Equal("preview", ready.GetProperty("state").GetString());
+        Assert.Equal(150, ready.GetProperty("evaluated").GetInt32());
+        Assert.Equal(34, ready.GetProperty("preview").GetProperty("impact").GetProperty("wallets").GetArrayLength());
         Assert.Equal("30.00", ready.GetProperty("preview").GetProperty("impact").GetProperty("operatingProfitChange").GetString());
         async Task<string?> Book() => (await admin.GetFromJsonAsync<JsonElement>($"{root}/accounts/{wallet}", Ct)).GetProperty("book").GetString();
         Assert.Equal("75.00", await Book());

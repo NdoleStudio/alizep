@@ -17,6 +17,7 @@ internal sealed class CorrectionWorker(ICorrectionJobRepository jobs, IOrganisat
     TimeProvider clock, IConfiguration configuration, ILogger<CorrectionWorker> logger) : ICorrectionWorker
 {
     private const int BatchSize = 128;
+    private const int OpeningBatchSize = 32;
     public bool Enabled => queue.Enabled && configuration.GetValue<bool>("ReportJobs:CorrectionsEnabled");
 
     public async Task DispatchAsync(Guid org, Guid id, CancellationToken ct)
@@ -65,6 +66,20 @@ internal sealed class CorrectionWorker(ICorrectionJobRepository jobs, IOrganisat
     {
         var state = JsonSerializer.Deserialize<ReplayProgress>(job.Progress, JsonSerializerOptions.Web)
             ?? throw new InvalidOperationException("Missing correction progress.");
+        // Persist large seed charts before advancing the journal cursor. Transfer-discovered
+        // wallets still open at their exact (instant, sequence) boundary below.
+        var pending = state.Wallets.Where(id => !state.Balances.ContainsKey(id)).Take(OpeningBatchSize + 1).ToArray();
+        if (pending.Length > OpeningBatchSize)
+        {
+            var batch = pending[..OpeningBatchSize];
+            var activity = await history.LastBeforeAsync(org.Id, job.SourceRevision, batch, state.Start, ct);
+            foreach (var id in batch)
+            {
+                var position = await jobs.BeforeAsync(org.Id, id, job.SourceRevision, state.Start, 0, ct);
+                state.Balances[id] = new ReplayBalance(position.Native, position.Book, activity[id]);
+            }
+            return new ReplayChunk(state, [], 0, false);
+        }
         var candidates = await jobs.NextAsync(job, state, BatchSize + 1, ct);
         var direct = state.Versions.Values.Where(v => v.Kind != "void")
             .Select(v => new ReplayEvent(v.JournalId, v.Id, v.Revision, state.Sequences[v.JournalId], v.EffectiveAt, v.Kind, v.Facts))
