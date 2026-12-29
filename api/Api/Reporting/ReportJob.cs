@@ -46,6 +46,7 @@ public interface IReportJobRepository
     void Add(ReportJob job);
     Task<ReportJob?> FindAsync(Guid org, Guid id, CancellationToken ct);
     Task<ReportJob?> LatestAsync(Guid org, DateOnly date, long revision, CancellationToken ct);
+    Task<MonthCoverage> MonthAsync(Guid org, DateOnly first, DateOnly last, long revision, CancellationToken ct);
     Task<bool> ExistsAsync(Guid org, DateOnly date, long revision, CancellationToken ct);
     Task<ReportDelivery?> ReserveAsync(Guid org, Guid id, DateTimeOffset now, CancellationToken ct);
     Task RecordDispatchFailureAsync(ReportDelivery delivery, CancellationToken ct);
@@ -56,3 +57,5 @@ public interface IReportJobRepository
     Task<bool> ApplyAsync(ReportDelivery delivery, ReportBatch batch, DateTimeOffset now, CancellationToken ct);
     Task<bool> ResumeAsync(Guid org, Guid id, DateTimeOffset now, CancellationToken ct);
 }
+
+public sealed record MonthCoverage(DateOnly[] Published, ReportJob[] Jobs);

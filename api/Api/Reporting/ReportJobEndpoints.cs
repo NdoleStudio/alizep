@@ -8,6 +8,10 @@ using static Api.Ledger.LedgerAdministration;
 namespace Api.Reporting;
 
 public sealed record ReportJobReceipt(Guid Id, DateOnly Date, long SourceRevision);
+public sealed record ReportMonthRequest(string Month);
+public sealed record ReportMonthReceipt(string Month, long SourceRevision, int Created);
+public sealed record ReportMonthStatus(bool Enabled, long SourceRevision, long LedgerRevision, int Days, int Published,
+    int Pending, ReportJobReceipt[] Failed);
 public sealed record ReportJobDay(bool Enabled, long LedgerRevision, ReportJobStatus? Job);
 public sealed record ReportJobStatus(Guid Id, DateOnly Date, long SourceRevision, DateTimeOffset CreatedAt,
     string State, int CompletedChunks, int Attempts, Guid? PublicationId, string? Failure);
@@ -17,10 +21,70 @@ internal static class ReportJobEndpoints
     public static void MapReportJobs(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/v1/organisations/{organisationId:guid}/reports/jobs").WithTags("Reports");
+        Describe<ReportMonthReceipt>(group.MapPost("/month", StartMonthAsync), "StartReportMonth", AuthConstants.ClerkAdmin, 202);
+        Describe<ReportMonthStatus>(group.MapGet("/month", MonthAsync), "GetReportMonth", AuthConstants.FinancialRead);
         Describe<ReportJobDay>(group.MapGet("", DayAsync), "GetReportJobDay", AuthConstants.FinancialRead);
         Describe<ReportJobReceipt>(group.MapPost("", StartAsync), "StartReportJob", AuthConstants.ClerkAdmin, 202);
         Describe<ReportJobReceipt>(group.MapPost("/{id:guid}/resume", ResumeAsync), "ResumeReportJob", AuthConstants.ClerkAdmin, 202);
         Describe<ReportJobStatus>(group.MapGet("/{id:guid}", GetAsync), "GetReportJob", AuthConstants.FinancialRead);
+    }
+
+    private static bool TryMonth(string month, out DateOnly first, out DateOnly last)
+    {
+        last = default;
+        if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out first))
+            return false;
+        last = first.AddDays(DateTime.DaysInMonth(first.Year, first.Month) - 1);
+        return true;
+    }
+
+    private static Task<IResult> MonthAsync(Guid organisationId, string month, ClaimsPrincipal user, LedgerAdministration ledger,
+        IReportJobRepository jobs, IReportQueue queue, CancellationToken ct, long? revision = null) =>
+        ledger.ReadAsync(organisationId, user, async (_, current) =>
+        {
+            if (!TryMonth(month, out var first, out var last)) return Invalid("month", "Use YYYY-MM.");
+            var selected = revision ?? current;
+            if (selected < 0 || selected > current) return Invalid("revision", "Select an existing ledger revision.");
+            var coverage = await jobs.MonthAsync(organisationId, first, last, selected, ct);
+            var outstanding = coverage.Jobs.Where(x => !coverage.Published.Contains(x.Date)).ToArray();
+            return Results.Ok(new ReportMonthStatus(queue.Enabled, selected, current, last.Day, coverage.Published.Length,
+                outstanding.Count(x => x.State is "queued" or "running"),
+                outstanding.Where(x => x.State == "failed").Select(x => new ReportJobReceipt(x.Id, x.Date, x.SourceRevision)).ToArray()));
+        }, ct);
+
+    private static async Task<IResult> StartMonthAsync(Guid organisationId, ReportMonthRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string key, ClaimsPrincipal user, LedgerAdministration ledger,
+        IReportJobRepository jobs, IReportQueue queue, ReportJobRunner runner, CancellationToken ct)
+    {
+        if (!TryMonth(request.Month, out var first, out var last)) return Invalid("month", "Use YYYY-MM.");
+        Guid? dispatch = null;
+        var result = await ledger.WriteAsync(organisationId, user, key, "reportMonth.requested", first, async cmd =>
+        {
+            if (!queue.Enabled || !TimeZoneInfo.TryFindSystemTimeZoneById(cmd.Organisation.TimeZone, out var zone))
+                return Unavailable();
+            if (last >= DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(cmd.RecordedAt, zone).DateTime))
+                return Invalid("month", "Select a completed month in the workspace time zone.");
+            var coverage = await jobs.MonthAsync(organisationId, first, last, cmd.Revision, ct);
+            var covered = coverage.Published.Concat(coverage.Jobs.Select(x => x.Date)).ToHashSet();
+            var created = 0;
+            for (var day = 0; day < last.Day; day++)
+            {
+                var date = first.AddDays(day);
+                if (covered.Contains(date)) continue;
+                var job = new ReportJob
+                {
+                    OrganisationId = organisationId, Date = date, SourceRevision = cmd.Revision, Actor = cmd.Actor,
+                    CreatedAt = cmd.RecordedAt, DueAt = cmd.RecordedAt
+                };
+                jobs.Add(job);
+                dispatch ??= job.Id;
+                created++;
+            }
+            return cmd.Accept(cmd.Key, new ReportMonthReceipt(request.Month, cmd.Revision, created), 202,
+                location: $"/v1/organisations/{organisationId}/reports/jobs/month?month={request.Month}&revision={cmd.Revision}");
+        }, ct);
+        if (dispatch is { } id) await runner.DispatchAsync(organisationId, id, ct);
+        return result;
     }
 
     private static Task<IResult> DayAsync(Guid organisationId, string date, ClaimsPrincipal user, LedgerAdministration ledger,

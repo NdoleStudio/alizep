@@ -256,6 +256,15 @@ selection returns 404. The response includes each day's publication ID,
 operating amounts, separate realised FX and the latest publication timestamp
 among the selected days. It does not publish missing days or mutate the ledger.
 
+`POST /reports/jobs/month` takes `{"month":"YYYY-MM"}` and an idempotency
+key from a Clerk Admin. For a completed workspace month, it atomically queues
+only missing days at one ledger revision. Replaying the same command returns
+the original receipt even after ledger changes. Existing failed jobs must be
+resumed separately. One new day is dispatched immediately; Scheduler recovery
+is required to dispatch the remaining durable intents. `GET /reports/jobs/month`
+with `month` and optional `revision` returns published and pending counts and
+failed job IDs, dates and source revisions. Omit `revision` to inspect the current ledger revision.
+
 `POST /reports/jobs` accepts the same day as synchronous publication and an
 `Idempotency-Key`. A Clerk Admin receives a `202` job receipt only when
 dispatch is enabled. `GET /reports/jobs/{id}` uses financial read access.

@@ -173,9 +173,14 @@ function Snapshot({
     onSuccess: async () => {
       const background = commands.get(date)?.background;
       commands.delete(date);
-      if (background)
-        await client.invalidateQueries({ queryKey: ["report-job", id, date] });
-      else await client.resetQueries({ queryKey: key, exact: true });
+      await Promise.all([
+        background
+          ? client.invalidateQueries({ queryKey: ["report-job", id, date] })
+          : client.resetQueries({ queryKey: key, exact: true }),
+        client.invalidateQueries({
+          queryKey: ["month-jobs", id, date.slice(0, 7)],
+        }),
+      ]);
     },
     onError: async (error) => {
       const command = commands.get(date);

@@ -23,6 +23,74 @@ public sealed class ReportJobTests(PostgresFixture database)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Month_request_reuses_existing_days_and_pins_missing_jobs_until_the_month_is_complete()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var queue = new TestQueue { Available = true };
+        await using var host = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IReportQueue>(queue)));
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = host.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
+        using var member = host.CreateClient();
+        member.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk, "member"));
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var jobs = root + "/reports/jobs";
+        var month = jobs + "/month";
+        var report = root + "/reports/monthly-operating?month=2026-02";
+        var key = Guid.NewGuid();
+        async Task<HttpResponseMessage> Queue(HttpClient client, Guid command, string value = "2026-02")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, month) { Content = JsonContent.Create(new { month = value }) };
+            request.Headers.Add("Idempotency-Key", command.ToString());
+            return await client.SendAsync(request, Ct);
+        }
+        Assert.Equal(HttpStatusCode.Forbidden, (await Queue(member, key)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Queue(admin, key, "9999-12")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await Start(admin, root + "/reports/daily-movements", Guid.NewGuid(), "2026-02-01")).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await Start(admin, jobs, Guid.NewGuid(), "2026-02-02")).StatusCode);
+        using var accepted = await Queue(admin, key);
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        var receipt = await accepted.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal(26, receipt.GetProperty("created").GetInt32());
+        var statusPath = $"{month}?month=2026-02&revision={receipt.GetProperty("sourceRevision")}";
+        var status = await member.GetFromJsonAsync<JsonElement>(statusPath, Ct);
+        Assert.Equal(27, status.GetProperty("pending").GetInt32());
+        Assert.Equal(1, status.GetProperty("published").GetInt32());
+        Assert.Equal(0, (await (await Queue(admin, Guid.NewGuid())).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("created").GetInt32());
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(report, Ct)).StatusCode);
+        using var create = new HttpRequestMessage(HttpMethod.Post, root + "/accounts")
+        {
+            Content = JsonContent.Create(new { code = "BANK", name = "Cash", kind = "wallet", classification = "asset", currency = "XAF" })
+        };
+        create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        Assert.Equal(HttpStatusCode.Created, (await admin.SendAsync(create, Ct)).StatusCode);
+        Assert.Equal(receipt.GetRawText(), (await (await Queue(admin, key)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetRawText());
+        await using var db = database.CreateContext();
+        var ids = await db.ReportJobs.Where(x => x.OrganisationId == org).Select(x => x.Id).ToArrayAsync(Ct);
+        Assert.Equal(27, ids.Length);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
+        }
+        var messages = queue.Deliveries.Where(x => ids.Contains(x.JobId)).ToArray();
+        Assert.Equal(27, messages.Length);
+        foreach (var delivery in messages)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(delivery, Ct);
+        }
+        var result = await member.GetFromJsonAsync<JsonElement>(report, Ct);
+        Assert.Equal(receipt.GetProperty("sourceRevision").GetInt64(), result.GetProperty("sourceRevision").GetInt64());
+        Assert.Equal(28, result.GetProperty("days").GetArrayLength());
+        var completed = await member.GetFromJsonAsync<JsonElement>(statusPath, Ct);
+        Assert.Equal(28, completed.GetProperty("published").GetInt32());
+        Assert.Equal(0, completed.GetProperty("pending").GetInt32());
+    }
+
+    [Fact]
     public async Task Disabled_jobs_never_issue_an_unexecutable_receipt()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
@@ -320,6 +388,11 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.True(!other.TryGetProperty("job", out var absent) || absent.ValueKind == JsonValueKind.Null);
         Assert.Equal("failed", failed.GetProperty("state").GetString());
         Assert.Equal("delivery_exhausted", failed.GetProperty("failure").GetString());
+        var month = await admin.GetFromJsonAsync<JsonElement>($"{path}/month?month=2026-10", Ct);
+        var failure = Assert.Single(month.GetProperty("failed").EnumerateArray());
+        Assert.Equal(id, failure.GetProperty("id").GetGuid());
+        Assert.Equal("2026-10-01", failure.GetProperty("date").GetString());
+        Assert.Equal(failed.GetProperty("sourceRevision").GetInt64(), failure.GetProperty("sourceRevision").GetInt64());
         Assert.Equal(8, queue.Attempts);
         queue.Available = true;
         Assert.Equal(HttpStatusCode.Accepted, (await Start(admin, $"{path}/{id}/resume", Guid.NewGuid())).StatusCode);

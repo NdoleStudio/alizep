@@ -571,6 +571,54 @@ export interface ReportJobStatus {
   failure: string | null;
 }
 
+export interface ReportMonthReceipt {
+  month: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  created: number | string;
+}
+
+export interface ReportMonthRequest {
+  month: string;
+}
+
+export interface ReportMonthStatus {
+  enabled: boolean;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  ledgerRevision: number | string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  days: number | string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  published: number | string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  pending: number | string;
+  failed: ReportJobReceipt[];
+}
+
 export interface StatementItem {
   /** @format uuid */
   journalId: string;
@@ -1290,6 +1338,64 @@ export class Api<
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name StartReportMonth
+     * @request POST:/v1/organisations/{organisationId}/reports/jobs/month
+     * @secure
+     */
+    startReportMonth: (
+      organisationId: string,
+      data: ReportMonthRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        ReportMonthReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/jobs/month`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetReportMonth
+     * @request GET:/v1/organisations/{organisationId}/reports/jobs/month
+     * @secure
+     */
+    getReportMonth: (
+      organisationId: string,
+      query: {
+        month: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        ReportMonthStatus,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/jobs/month`,
+        method: "GET",
+        query: query,
+        secure: true,
         format: "json",
         ...params,
       }),
