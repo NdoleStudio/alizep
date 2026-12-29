@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import Home from "@/app/page";
 import AccountsPage from "@/app/accounts/page";
+import RatesPage from "@/app/rates/page";
 import DashboardPage from "@/app/dashboard/page";
 import OnboardingPage from "@/app/onboarding/page";
 import SettingsPage from "@/app/settings/page";
@@ -11,7 +12,9 @@ import "@/app/globals.css";
 
 const page = new URLSearchParams(window.location.search).get("page");
 const content =
-  page === "accounts" ? (
+  page === "rates" ? (
+    <RatesPage />
+  ) : page === "accounts" ? (
     <AccountsPage />
   ) : page === "onboarding" ? (
     <OnboardingPage />

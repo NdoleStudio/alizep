@@ -20,6 +20,7 @@ test.describe("static export (no live authentication claim)", () => {
     ["/", "Alizep"],
     ["/dashboard/", "Workspace"],
     ["/accounts/", "Accounts"],
+    ["/rates/", "Exchange rates"],
     ["/onboarding/", "Set up workspace"],
     ["/settings/", "Settings"],
   ]) {
@@ -170,6 +171,117 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("an admin reviews the exact new rate again after a stale confirmation", async ({
+    page,
+  }) => {
+    await fixture(page);
+    let previews = 0;
+    const input = {
+      currency: "NGN",
+      rate: "0.123456789012",
+      effectiveFrom: "2026-10-01T00:00:00Z",
+    };
+    await page.route("https://api.alizep.test/**/rates**", async (route) => {
+      const req = route.request();
+      if (req.method() === "GET")
+        return route.fulfill({ json: { revision: 1, items: [], next: null } });
+      if (req.url().endsWith("/preview")) {
+        expect(req.postDataJSON()).toEqual(input);
+        previews++;
+        return route.fulfill({
+          json: {
+            ...input,
+            previewId: `preview-${previews}`,
+            revision: previews,
+            before: null,
+            after: input.rate,
+            effectiveUntil: null,
+          },
+        });
+      }
+      expect(req.postDataJSON()).toEqual({ previewId: `preview-${previews}` });
+      if (previews === 1)
+        return route.fulfill({
+          status: 409,
+          json: { title: "Ledger changed", code: "stale_revision" },
+        });
+      return route.fulfill({ json: { ...input, id: "point", revision: 3 } });
+    });
+    await page.goto("/tests/browser/index.html?page=rates");
+    await page.getByRole("button", { name: "New rate" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByLabel("Effective from (UTC)", { exact: false })
+      .fill("2026-10-01T00:00");
+    await dialog.getByLabel("Rate in XAF", { exact: false }).fill(input.rate);
+    await dialog.getByRole("button", { name: "Preview rate" }).click();
+    await expect(dialog.getByText(`After: ${input.rate} XAF`)).toBeVisible();
+    await dialog.getByRole("button", { name: "Confirm rate" }).click();
+    await dialog.getByRole("button", { name: "Preview again" }).click();
+    await expect(dialog.getByText(/Revision 2/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Confirm rate" }).click();
+    await expect(page.getByText(/NGN rate published/)).toBeVisible();
+    expect(previews).toBe(2);
+  });
+  test("rate changes preserve decimal text, require preview and retry confirmation safely", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const keys: string[] = [];
+    const rate = "0.123456789012";
+    const point = {
+      id: "quote",
+      currency: "NGN",
+      effectiveFrom: "2026-10-01T00:00:00Z",
+      revision: 4,
+      rate,
+    };
+    await page.route("https://api.alizep.test/**/rates**", async (route) => {
+      const req = route.request();
+      if (req.method() === "GET")
+        return route.fulfill({
+          json: { revision: 4, items: [point], next: null },
+        });
+      keys.push(req.headers()["idempotency-key"]);
+      if (req.url().endsWith("/preview")) {
+        expect(req.postDataJSON()).toEqual({
+          currency: "NGN",
+          effectiveFrom: point.effectiveFrom,
+          rate: null,
+        });
+        return route.fulfill({
+          json: {
+            ...point,
+            rate: null,
+            previewId: "preview",
+            before: rate,
+            after: null,
+            effectiveUntil: null,
+          },
+        });
+      }
+      expect(req.postDataJSON()).toEqual({ previewId: "preview" });
+      if (keys.length === 2)
+        return route.fulfill({ status: 503, json: { title: "Unavailable" } });
+      return route.fulfill({ json: { ...point, rate: null, revision: 5 } });
+    });
+    await page.goto("/tests/browser/index.html?page=rates&scenario=member");
+    await expect(page.getByText(`${rate} XAF`, { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New rate" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Retire/ })).toHaveCount(0);
+    await page.goto("/tests/browser/index.html?page=rates");
+    await page.getByRole("button", { name: /Retire NGN/ }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("No applicable rate")).toBeVisible();
+    expect(keys).toHaveLength(1);
+    await dialog.getByRole("button", { name: "Confirm retirement" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Unavailable");
+    await dialog.getByRole("button", { name: "Confirm retirement" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(keys[0]).not.toBe(keys[1]);
+    expect(keys[1]).toBe(keys[2]);
+    await noOverflow(page);
+  });
   test("members read exact statement balances and keep the revision when paging", async ({
     page,
   }) => {
