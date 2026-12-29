@@ -204,6 +204,17 @@ function Snapshot({
     !first && query.error instanceof ApiError && query.error.status === 404;
   const behind =
     first && String(first.sourceRevision) !== String(ledgerRevision);
+  const pending = commands.get(date);
+  const retry = pending?.uncertain && pending.background;
+  const action = retry
+    ? pending.resume
+      ? "Retry resume request"
+      : "Retry queue request"
+    : resume
+      ? "Resume report"
+      : status.data?.enabled
+        ? "Queue report"
+        : "Publish day";
   return (
     <Stack spacing={2}>
       <Stack
@@ -225,18 +236,15 @@ function Snapshot({
         {admin &&
           status.data &&
           !status.isError &&
-          (!active || !status.data.enabled) &&
-          (missing || behind || resume) && (
+          (retry ||
+            ((!active || !status.data.enabled) &&
+              (missing || behind || resume))) && (
             <Button
               disabled={publish.isPending || query.isFetching}
               variant="contained"
               onClick={() => publish.mutate()}
             >
-              {resume
-                ? "Resume report"
-                : status.data.enabled
-                  ? "Queue report"
-                  : "Publish day"}
+              {action}
             </Button>
           )}
       </Stack>
@@ -261,9 +269,11 @@ function Snapshot({
       {job?.state === "failed" && (
         <Alert severity="warning">
           Report job failed at revision {job.sourceRevision}.{" "}
-          {resume && admin
-            ? "Resume to continue from the last completed batch."
-            : "Contact a workspace administrator."}
+          {retry && admin
+            ? "Retry the previous request to confirm its outcome."
+            : resume && admin
+              ? "Resume to continue from the last completed batch."
+              : "Contact a workspace administrator."}
         </Alert>
       )}
       {publish.isError && (
