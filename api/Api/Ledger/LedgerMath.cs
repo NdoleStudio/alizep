@@ -46,6 +46,11 @@ public static class LedgerMath
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(whole);
         ArgumentOutOfRangeException.ThrowIfNegative(part);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(part, whole);
+        return ConvertByConsideration(total, part, whole);
+    }
+
+    internal static decimal ConvertByConsideration(decimal total, decimal part, decimal whole)
+    {
         return Money(RoundRatio(Units(total) * Units(part), Units(whole)));
     }
 

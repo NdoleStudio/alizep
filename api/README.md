@@ -86,6 +86,17 @@ without its own `source` inherits the group's source.
   in the same currency. Owned funds move at their source book cost. New debt
   and separate source-wallet fees use the event quote. An owned-only transfer
   without fees does not need a rate.
+- `exchange` moves the sold `amount` into a wallet of another currency for
+  the actual `destinationAmount`. A base-currency leg sets the consideration.
+  For two foreign currencies supply either `baseValue` or a source `rate`.
+  Fees are separate deductions in the sold currency. Each fee uses the explicit
+  quote when provided, never a rate inferred from the rounded principal. For
+  example, selling 0.03 at 0.5 produces 0.02 in base units, while a fee of
+  1 costs 0.50. Without a quote, use the actual base consideration divided by
+  the quantity sold, rounding only the resulting fee.
+- `funding` credits a named equity or liability category and increases the
+  wallet. `repayment` debits a liability and reduces the wallet. Record
+  interest separately as an expense in `fees`, never as principal.
 - `GET /groups`, `GET /groups/{id}` and `GET /journals/{id}` require financial
   read permission. The list and journal reads can select a published `revision`.
   Filter the group list by its exact `reference`.
@@ -93,7 +104,7 @@ without its own `source` inherits the group's source.
   `native` and `economic` values are preserved separately.
 
 Future-effective events are rejected. Posting before existing activity in the same wallet returns
-`409 replay_required`. Currency exchanges, refunds, corrections and historical replay
+`409 replay_required`. Refunds, corrections and historical replay
 are not available in this slice.
 
 ## Daily movement reports
