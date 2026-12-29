@@ -15,13 +15,17 @@ import { OperatingSummary } from "@/components/OperatingSummary";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
+import type { ReportJobReceipt } from "@/lib/generated/api";
+
+type Pending = { key: string; uncertain: boolean };
 
 export function MonthlyReport() {
   const { id, timeZone } = useWorkspace();
   const api = useApi();
   const [month, setMonth] = useState("");
   const [selected, setSelected] = useState("");
-  const [commands] = useState(() => new Map<string, string>());
+  const client = useQueryClient();
+  const [commands] = useState(() => new Map<string, Pending>());
   const query = useQuery({
     queryKey: ["monthly", id, selected],
     enabled: !!selected,
@@ -47,8 +51,12 @@ export function MonthlyReport() {
         sx={{ gap: 2, flexWrap: "wrap" }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (selected === month) void query.refetch();
-          else setSelected(month);
+          if (selected === month) {
+            void query.refetch();
+            void client.invalidateQueries({
+              queryKey: ["month-jobs", id, month],
+            });
+          } else setSelected(month);
         }}
       >
         <TextField
@@ -153,7 +161,7 @@ function MonthDispatch({
   commands,
 }: {
   month: string;
-  commands: Map<string, string>;
+  commands: Map<string, Pending>;
 }) {
   const { id } = useWorkspace();
   const admin = useAuth().orgRole === "org:admin";
@@ -177,13 +185,16 @@ function MonthDispatch({
   }, [client, complete, id, month]);
   const start = useMutation({
     mutationFn: async () => {
-      const key = commands.get(month) ?? crypto.randomUUID();
-      commands.set(month, key);
+      const command = commands.get(month) ?? {
+        key: crypto.randomUUID(),
+        uncertain: false,
+      };
+      commands.set(month, command);
       const receipt = (
         await api.reports.startReportMonth(
           id,
           { month },
-          { headers: { "Idempotency-Key": key } },
+          { headers: { "Idempotency-Key": command.key } },
         )
       ).data;
       if (receipt?.month !== month || receipt.sourceRevision == null)
@@ -196,16 +207,27 @@ function MonthDispatch({
       await client.invalidateQueries({ queryKey: ["month-jobs", id, month] });
     },
     onError: async (error) => {
+      const command = commands.get(month);
+      if (!command) return;
       if (
         error instanceof ApiError &&
-        ((error.status >= 400 && error.status < 500 && error.status !== 408) ||
-          error.code === "jobs_unavailable")
+        ((!command.uncertain &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 408) ||
+          (error.status === 503 && error.code === "jobs_unavailable"))
       ) {
         commands.delete(month);
         await status.refetch();
-      }
+      } else command.uncertain = true;
     },
   });
+  if (
+    revision === undefined &&
+    current &&
+    (Number(current.pending) > 0 || current.failed.length > 0)
+  )
+    setRevision(current.sourceRevision);
   const retry = commands.has(month);
   if (status.isError)
     return (
@@ -226,12 +248,21 @@ function MonthDispatch({
     <Stack spacing={1} sx={{ alignItems: "flex-start" }}>
       <Typography role="status" variant="body2">
         {current.published} of {current.days} days published · {current.pending}{" "}
-        pending · Revision {current.sourceRevision}
+        pending · Revision {current.sourceRevision} · Ledger{" "}
+        {current.ledgerRevision}
       </Typography>
       {current.failed.length > 0 && (
         <Alert severity="warning">
-          Failed days: {current.failed.join(", ")}. Open each day to check its
-          job.
+          Failed days: {current.failed.map((job) => job.date).join(", ")}
+          {admin &&
+            current.failed.map((job) => (
+              <ResumeDay
+                key={job.id}
+                job={job}
+                month={month}
+                commands={commands}
+              />
+            ))}
         </Alert>
       )}
       {start.isError && (
@@ -259,5 +290,62 @@ function MonthDispatch({
           </Button>
         )}
     </Stack>
+  );
+}
+
+function ResumeDay({
+  job,
+  month,
+  commands,
+}: {
+  job: ReportJobReceipt;
+  month: string;
+  commands: Map<string, Pending>;
+}) {
+  const { id } = useWorkspace();
+  const api = useApi();
+  const client = useQueryClient();
+  const resume = useMutation({
+    mutationFn: async () => {
+      const command = commands.get(job.id) ?? {
+        key: crypto.randomUUID(),
+        uncertain: false,
+      };
+      commands.set(job.id, command);
+      const { data } = await api.reports.resumeReportJob(id, job.id, {
+        headers: { "Idempotency-Key": command.key },
+      });
+      if (
+        data?.id !== job.id ||
+        data.date !== job.date ||
+        String(data.sourceRevision) !== String(job.sourceRevision)
+      )
+        throw new Error("Incomplete resume receipt");
+    },
+    onSuccess: () => {
+      commands.delete(job.id);
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "job_not_failed")
+        commands.delete(job.id);
+    },
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["month-jobs", id, month] }),
+        client.invalidateQueries({ queryKey: ["report-job", id, job.date] }),
+      ]);
+    },
+  });
+  return (
+    <Box>
+      <Button disabled={resume.isPending} onClick={() => resume.mutate()}>
+        Resume {job.date}
+      </Button>
+      {resume.isError && (
+        <Typography variant="body2">
+          Could not confirm the resume request. Retry this day.
+        </Typography>
+      )}
+    </Box>
   );
 }

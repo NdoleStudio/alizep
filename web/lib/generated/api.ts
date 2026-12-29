@@ -616,7 +616,7 @@ export interface ReportMonthStatus {
    * @pattern ^-?(?:0|[1-9]\d*)$
    */
   pending: number | string;
-  failed: string[];
+  failed: ReportJobReceipt[];
 }
 
 export interface StatementItem {

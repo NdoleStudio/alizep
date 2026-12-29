@@ -388,6 +388,11 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.True(!other.TryGetProperty("job", out var absent) || absent.ValueKind == JsonValueKind.Null);
         Assert.Equal("failed", failed.GetProperty("state").GetString());
         Assert.Equal("delivery_exhausted", failed.GetProperty("failure").GetString());
+        var month = await admin.GetFromJsonAsync<JsonElement>($"{path}/month?month=2026-10", Ct);
+        var failure = Assert.Single(month.GetProperty("failed").EnumerateArray());
+        Assert.Equal(id, failure.GetProperty("id").GetGuid());
+        Assert.Equal("2026-10-01", failure.GetProperty("date").GetString());
+        Assert.Equal(failed.GetProperty("sourceRevision").GetInt64(), failure.GetProperty("sourceRevision").GetInt64());
         Assert.Equal(8, queue.Attempts);
         queue.Available = true;
         Assert.Equal(HttpStatusCode.Accepted, (await Start(admin, $"{path}/{id}/resume", Guid.NewGuid())).StatusCode);

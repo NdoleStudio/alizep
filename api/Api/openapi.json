@@ -5808,8 +5808,7 @@
           "failed": {
             "type": "array",
             "items": {
-              "type": "string",
-              "format": "date"
+              "$ref": "#/components/schemas/ReportJobReceipt"
             }
           }
         }

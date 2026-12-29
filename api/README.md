@@ -256,7 +256,7 @@ the original receipt even after ledger changes. Existing failed jobs must be
 resumed separately. One new day is dispatched immediately; Scheduler recovery
 is required to dispatch the remaining durable intents. `GET /reports/jobs/month`
 with `month` and optional `revision` returns published and pending counts and
-failed dates. Omit `revision` to inspect the current ledger revision.
+failed job IDs, dates and source revisions. Omit `revision` to inspect the current ledger revision.
 
 `POST /reports/jobs` accepts the same day as synchronous publication and an
 `Idempotency-Key`. A Clerk Admin receives a `202` job receipt only when

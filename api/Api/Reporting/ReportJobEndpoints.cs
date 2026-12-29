@@ -11,7 +11,7 @@ public sealed record ReportJobReceipt(Guid Id, DateOnly Date, long SourceRevisio
 public sealed record ReportMonthRequest(string Month);
 public sealed record ReportMonthReceipt(string Month, long SourceRevision, int Created);
 public sealed record ReportMonthStatus(bool Enabled, long SourceRevision, long LedgerRevision, int Days, int Published,
-    int Pending, DateOnly[] Failed);
+    int Pending, ReportJobReceipt[] Failed);
 public sealed record ReportJobDay(bool Enabled, long LedgerRevision, ReportJobStatus? Job);
 public sealed record ReportJobStatus(Guid Id, DateOnly Date, long SourceRevision, DateTimeOffset CreatedAt,
     string State, int CompletedChunks, int Attempts, Guid? PublicationId, string? Failure);
@@ -49,7 +49,7 @@ internal static class ReportJobEndpoints
             var outstanding = coverage.Jobs.Where(x => !coverage.Published.Contains(x.Date)).ToArray();
             return Results.Ok(new ReportMonthStatus(queue.Enabled, selected, current, last.Day, coverage.Published.Length,
                 outstanding.Count(x => x.State is "queued" or "running"),
-                outstanding.Where(x => x.State == "failed").Select(x => x.Date).ToArray()));
+                outstanding.Where(x => x.State == "failed").Select(x => new ReportJobReceipt(x.Id, x.Date, x.SourceRevision)).ToArray()));
         }, ct);
 
     private static async Task<IResult> StartMonthAsync(Guid organisationId, ReportMonthRequest request,
