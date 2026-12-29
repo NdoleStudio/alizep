@@ -1787,6 +1787,178 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(dialog.getByText("sales", { exact: true })).toBeVisible();
     await expect(dialog.getByText("bank reference")).toHaveCount(2);
   });
+  test("a recovered rate preview renews exhausted commands and refreshes a completed schedule", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const id = "11111111-1111-4111-8111-111111111118";
+    let state = "failed";
+    const keys: string[] = [];
+    await page.route("https://api.alizep.test/**/rates**", (route) => {
+      if (route.request().url().endsWith(`/preview-jobs/${id}`))
+        return route.fulfill({
+          json: {
+            id,
+            sourceRevision: 7,
+            state,
+            evaluated: 128,
+            failure: state === "failed" ? "delivery_exhausted" : null,
+            preview: null,
+          },
+        });
+      const items =
+        state === "completed"
+          ? [
+              {
+                id,
+                currency: "NGN",
+                effectiveFrom: "2026-10-01T00:00:00Z",
+                rate: "0.625",
+                revision: 8,
+              },
+            ]
+          : [];
+      return route.fulfill({
+        json: { items, revision: items.length ? 8 : 7, next: null },
+      });
+    });
+    await page.route(
+      `https://api.alizep.test/**/correction-jobs/${id}/resume`,
+      (route) => {
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (keys.length > 1) state = "running";
+        return route.abort();
+      },
+    );
+    await page.goto("/tests/browser/index.html?page=rates");
+    const open = async () => {
+      await page.getByText("Find a background rate preview").click();
+      await page.getByLabel("Preview ID", { exact: false }).fill(id);
+      await page.getByRole("button", { name: "Check preview" }).click();
+    };
+    await open();
+    const dialog = page.getByRole("dialog");
+    const resume = dialog.getByRole("button", { name: "Resume preview" });
+    await resume.click();
+    await expect(dialog.getByText(/Unable to reach/)).toBeVisible();
+    await resume.click();
+    await expect(dialog.getByText(/128 journals evaluated/)).toBeVisible();
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    state = "failed";
+    await dialog.getByRole("button", { name: "Refresh preview" }).click();
+    await resume.click();
+    await expect(dialog.getByText(/128 journals evaluated/)).toBeVisible();
+    expect.soft(keys[2]).not.toBe(keys[1]);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    state = "completed";
+    await open();
+    await expect(dialog.getByText("Rate already published.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByText("0.625 XAF", { exact: true })).toBeVisible();
+  });
+  test("large rate previews require explicit queue, impact review and confirmation", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const id = "11111111-1111-4111-8111-111111111119";
+    const proposal = {
+      currency: "NGN",
+      effectiveFrom: "2026-10-01T00:00:00Z",
+      rate: "0.625",
+    };
+    const queued: string[] = [];
+    const confirmed: string[] = [];
+    let ready = false;
+    await page.route("https://api.alizep.test/**/rates**", (route) => {
+      const req = route.request();
+      const key = req.headers()["idempotency-key"];
+      if (req.url().endsWith("/preview"))
+        return route.fulfill({
+          status: 409,
+          json: { code: "replay_requires_background", title: "Too large" },
+        });
+      if (req.url().endsWith("/preview-jobs")) {
+        expect(req.postDataJSON()).toEqual(proposal);
+        queued.push(key);
+        if (queued.length === 1) return route.abort();
+        return route.fulfill({ status: 202, json: { id, sourceRevision: 7 } });
+      }
+      if (req.url().endsWith(`/preview-jobs/${id}`))
+        return route.fulfill({
+          json: {
+            id,
+            sourceRevision: 7,
+            state: ready ? "preview" : "running",
+            evaluated: ready ? 1200 : 128,
+            preview: ready
+              ? {
+                  ...proposal,
+                  previewId: id,
+                  revision: 7,
+                  after: proposal.rate,
+                  before: null,
+                  effectiveUntil: null,
+                  impact: {
+                    journalCount: 1200,
+                    operatingProfitChange: "42.00",
+                    realisedFxChange: "0.00",
+                    wallets: [],
+                  },
+                }
+              : null,
+          },
+        });
+      if (req.method() === "GET")
+        return route.fulfill({ json: { revision: 7, items: [], next: null } });
+      expect(req.url()).toContain(`/preview-jobs/${id}/confirm`);
+      confirmed.push(key);
+      if (confirmed.length === 1) return route.abort();
+      return route.fulfill({ json: { ...proposal, id, revision: 8 } });
+    });
+    await page.goto("/tests/browser/index.html?page=rates");
+    await page.getByRole("button", { name: "New rate" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByLabel("Effective from (UTC)", { exact: false })
+      .fill("2026-10-01T00:00");
+    await dialog
+      .getByLabel("Rate in XAF", { exact: false })
+      .fill(proposal.rate);
+    await dialog.getByRole("button", { name: "Preview rate" }).click();
+    const queue = dialog.getByRole("button", { name: "Queue preview" });
+    await expect(queue).toBeVisible();
+    expect(queued).toHaveLength(0);
+    await queue.click();
+    await dialog.getByRole("button", { name: "Retry queue" }).click();
+    await expect(dialog.getByText(/128 journals evaluated/)).toBeVisible();
+    expect(queued[0]).toBeTruthy();
+    expect(queued[1]).toBe(queued[0]);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.reload();
+    await page.getByText("Find a background rate preview").click();
+    await page.getByLabel("Preview ID", { exact: false }).fill(id);
+    await page.getByRole("button", { name: "Check preview" }).click();
+    await expect(dialog.getByText(/128 journals evaluated/)).toBeVisible();
+    ready = true;
+    await dialog.getByRole("button", { name: "Refresh preview" }).click();
+    await dialog.getByRole("button", { name: "Review impact" }).click();
+    await expect(
+      dialog.getByText(/Operating profit change: 42.00 XAF/),
+    ).toBeVisible();
+    expect(confirmed).toHaveLength(0);
+    const confirm = dialog.getByRole("button", { name: "Confirm rate" });
+    await confirm.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await confirm.click();
+    await expect(
+      page.getByText(/NGN rate published at revision 8/),
+    ).toBeVisible();
+    expect(confirmed[0]).toBeTruthy();
+    expect(confirmed[0]).not.toBe(queued[0]);
+    expect(confirmed[1]).toBe(confirmed[0]);
+    await noOverflow(page);
+  });
   test("an admin reviews the exact new rate again after a stale confirmation", async ({
     page,
   }) => {

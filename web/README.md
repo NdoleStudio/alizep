@@ -298,6 +298,11 @@ archive and restore accounts. Members have read-only access.
 The exchange-rate schedule shows base units per foreign unit. Admins preview
 new rates, replacements and retirements before confirming them. A stale
 proposal requires a new preview. All effective timestamps on this screen are UTC.
+When the synchronous limit is exceeded, **Queue preview** requests a private
+calculation if correction workers are enabled. Keep the preview ID: the same
+Admin can use **Find a background rate preview** to check progress, resume an
+exhausted delivery or review the impact later. Queuing does not publish a rate.
+Retry a lost queue or confirmation response in the open dialog to reuse its key.
 
 Use Transactions to search by exact reference and inspect posted entries.
 Admins can review a group of events, post it and retry an uncertain submission
