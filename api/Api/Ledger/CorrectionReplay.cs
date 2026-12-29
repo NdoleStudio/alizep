@@ -15,11 +15,11 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         Dictionary<Guid, HashSet<Guid>> OriginalAccounts, HashSet<Guid> Changed, HashSet<Guid> Evaluated,
         Dictionary<Guid, PublishedJournal> Originals, Dictionary<Guid, JournalInput?> Replacements);
     internal sealed record Insertion(Preparation Prepared, LedgerJournal[] Journals,
-        JournalGroup? ExistingGroup = null, JournalInput? Appended = null);
+        JournalGroup? ExistingGroup = null, JournalInput? Appended = null, ReplayProgress? Progress = null);
     private sealed class MissingReference : Exception;
 
     public async Task<Insertion> PrepareInsertionAsync(Organisation org, long revision, Guid groupId,
-        JournalInput[] inputs, CancellationToken ct, bool append = false)
+        JournalInput[] inputs, CancellationToken ct, bool append = false, bool background = false)
     {
         await using var snapshot = await store.BeginSnapshotAsync(ct);
         try
@@ -81,11 +81,17 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 });
             }
             evaluated.UnionWith(versions.Keys);
-            if (evaluated.Count > 1000)
+            if (!background && evaluated.Count > 1000)
                 throw JournalProblem.Conflict("replay_requires_background", "Too many linked events.");
             var allowed = versions.Keys.ToDictionary(id => id, _ => new HashSet<Guid>());
             if (append && inputs[0].RefundOf.HasValue)
                 allowed[added[0].Id].Add(inputs[0].CategoryId!.Value);
+            if (background)
+            {
+                var progress = new ReplayProgress(inputs.Min(x => x.EffectiveAt), versions, allowed,
+                    added.ToDictionary(x => x.Id, x => x.Sequence), wallets, [groupId]) { Insertions = added.ToArray() };
+                return new(new(null, null), progress.Insertions, group, append ? inputs[0] : null, progress);
+            }
             var plan = await RecalculateAsync(org, revision, inputs.Min(x => x.EffectiveAt),
                 wallets, versions, allowed, [groupId], evaluated, null, ct,
                 added.Select((journal, index) => (journal, index)).ToDictionary(x => x.journal.Id,

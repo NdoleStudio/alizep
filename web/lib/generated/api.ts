@@ -254,6 +254,19 @@ export interface DailyMovementPublication {
   publicationRecordedAt: string;
 }
 
+export interface HistoricalPostingReceipt {
+  /** @format uuid */
+  id: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  /** @format uuid */
+  groupId: string;
+  journals: string[];
+}
+
 export interface HttpValidationProblemDetails {
   type?: string | null;
   title?: string | null;
@@ -1019,6 +1032,59 @@ export class Api<
         HttpValidationProblemDetails | ProblemDetails
       >({
         path: `/v1/organisations/${organisationId}/corrections`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name QueueHistoricalGroup
+     * @request POST:/v1/organisations/{organisationId}/correction-jobs/groups
+     * @secure
+     */
+    queueHistoricalGroup: (
+      organisationId: string,
+      data: CreateJournalGroupRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        HistoricalPostingReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/correction-jobs/groups`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name QueueHistoricalAppend
+     * @request POST:/v1/organisations/{organisationId}/correction-jobs/groups/{id}/journals
+     * @secure
+     */
+    queueHistoricalAppend: (
+      organisationId: string,
+      id: string,
+      data: JournalRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        HistoricalPostingReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/correction-jobs/groups/${id}/journals`,
         method: "POST",
         body: data,
         secure: true,
