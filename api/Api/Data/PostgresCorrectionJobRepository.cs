@@ -28,11 +28,26 @@ internal sealed class PostgresCorrectionJobRepository(AlizepDbContext db, ILedge
     public async Task PruneAsync(CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var retired = await db.Database.ExecuteSqlRawAsync("""
+            WITH stale AS (
+                SELECT j."OrganisationId", j."Id" FROM "CorrectionJobs" j
+                WHERE j."State" = 'failed' AND j."Failure" = 'delivery_exhausted'
+                  AND EXISTS (SELECT 1 FROM "LedgerRevisions" r
+                    WHERE r."OrganisationId" = j."OrganisationId" AND r."Number" > j."SourceRevision")
+                ORDER BY j."Id" LIMIT 10 FOR UPDATE OF j SKIP LOCKED
+            )
+            UPDATE "CorrectionJobs" j SET "Failure" = 'stale_revision', "Progress" = jsonb_build_object('cleanup', true)
+            FROM stale WHERE j."OrganisationId" = stale."OrganisationId" AND j."Id" = stale."Id"
+            """, ct);
         var pending = await db.CorrectionJobs.FromSqlRaw("""
             SELECT * FROM "CorrectionJobs" WHERE "State" = 'failed' AND "Progress" = '{{"cleanup":true}}'::jsonb
             ORDER BY "Id" LIMIT 1 FOR UPDATE SKIP LOCKED
             """).ToArrayAsync(ct);
-        if (pending is not [var job]) return;
+        if (pending is not [var job])
+        {
+            if (retired > 0) await tx.CommitAsync(ct);
+            return;
+        }
         var valuations = db.JournalValuations.Where(x => x.OrganisationId == job.OrganisationId && x.BatchId == job.Id);
         var ids = await valuations.OrderBy(x => x.VersionId).Select(x => x.Id).Take(128).ToArrayAsync(ct);
         await db.JournalEntries.Where(x => x.OrganisationId == job.OrganisationId && ids.Contains(x.ValuationId))

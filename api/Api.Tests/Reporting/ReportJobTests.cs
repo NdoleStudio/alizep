@@ -169,11 +169,13 @@ public sealed class ReportJobTests(PostgresFixture database)
                 new { kind = "expense", effectiveAt = at, walletId = target, categoryId = cost, amount = "20", rate = "0.6" }
             }
         });
-        var receipt = await Post("/correction-jobs", new { reason = "Opening price", changes = new[] { new
+        var request = new { reason = "Opening price", changes = new[] { new
         {
             journalId = first.GetProperty("journals")[0].GetGuid(), expectedVersion = first.GetProperty("revision").GetInt64(),
             replacement = opening with { baseValue = "70" }
-        } } }, HttpStatusCode.Accepted);
+        } } };
+        var receipt = await Post("/correction-jobs", request, HttpStatusCode.Accepted);
+        var other = await Post("/correction-jobs", request, HttpStatusCode.Accepted);
         var job = receipt.GetProperty("id").GetGuid();
         var path = $"/correction-jobs/{job}";
         for (var attempt = 0; attempt < 8; attempt++)
@@ -197,6 +199,10 @@ public sealed class ReportJobTests(PostgresFixture database)
         var balance = await admin.GetFromJsonAsync<JsonElement>($"{root}/accounts/{target}", Ct);
         Assert.Equal("80.00", balance.GetProperty("native").GetString());
         Assert.Equal("49.60", balance.GetProperty("book").GetString());
+        await using (var recovery = host.Services.CreateAsyncScope())
+            await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
+        var abandoned = await admin.GetFromJsonAsync<JsonElement>($"{root}/correction-jobs/{other.GetProperty("id")}", Ct);
+        Assert.Equal("stale_revision", abandoned.GetProperty("failure").GetString());
     }
 
     [Fact]

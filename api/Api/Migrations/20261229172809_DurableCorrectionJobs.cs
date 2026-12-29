@@ -49,6 +49,8 @@ namespace Api.Migrations
             migrationBuilder.Sql("""
                 CREATE INDEX "IX_CorrectionJobs_Cleanup" ON "CorrectionJobs" ("Id")
                 WHERE "State" = 'failed' AND "Progress" = '{"cleanup":true}'::jsonb;
+                CREATE INDEX "IX_CorrectionJobs_Exhausted" ON "CorrectionJobs" ("Id")
+                WHERE "State" = 'failed' AND "Failure" = 'delivery_exhausted';
                 """);
         }
 
