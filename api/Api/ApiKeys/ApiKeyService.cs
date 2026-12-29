@@ -4,11 +4,10 @@ using System.Text;
 using Api.Data;
 using Api.Identity;
 using Api.Organisations;
-using Microsoft.EntityFrameworkCore;
 
 namespace Api.ApiKeys;
 
-public sealed class ApiKeyService(AlizepDbContext db, OrganisationAccess access, TimeProvider clock)
+public sealed class ApiKeyService(IApiKeyRepository db, OrganisationAccess access, TimeProvider clock)
 {
     public async Task<CreatedApiKeyResponse> CreateAsync(Guid organisationId, CreateApiKeyRequest request,
         string actorId, CancellationToken ct)
@@ -21,13 +20,11 @@ public sealed class ApiKeyService(AlizepDbContext db, OrganisationAccess access,
             Scopes = request.Scopes.ToArray(), SecretHash = material.Hash,
             CreatedAt = clock.GetUtcNow(), CreatedBy = actorId
         };
-        db.ApiKeys.Add(key);
-        db.AuditEvents.Add(new AuditEvent
+        await db.CreateAsync(key, new AuditEvent
         {
             OrganisationId = organisationId, ActorId = actorId, Action = "key.created",
             TargetId = id.ToString(), RecordedAt = key.CreatedAt
-        });
-        await db.SaveChangesAsync(ct);
+        }, ct);
         return new CreatedApiKeyResponse(
             new ApiKeySummary(key.Id, key.Name, key.Scopes, key.CreatedAt, key.RevokedAt), material.Token);
     }
@@ -36,7 +33,7 @@ public sealed class ApiKeyService(AlizepDbContext db, OrganisationAccess access,
     {
         if (!ApiKeyMaterial.TryReadId(token, out var id))
             return null;
-        var key = await db.ApiKeys.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+        var key = await db.FindAsync(id, ct);
         if (key is null || key.RevokedAt is not null
             || !CryptographicOperations.FixedTimeEquals(key.SecretHash, SHA256.HashData(Encoding.UTF8.GetBytes(token))))
             return null;
@@ -51,25 +48,13 @@ public sealed class ApiKeyService(AlizepDbContext db, OrganisationAccess access,
         if (await access.FindAsync(key.OrganisationId, principal, ct) is null)
             return null;
         // A slow directory lookup must not retain a credential revoked during that lookup.
-        return await db.ApiKeys.AnyAsync(x => x.Id == id && x.RevokedAt == null, ct) ? principal : null;
+        return await db.IsActiveAsync(id, ct) ? principal : null;
     }
 
-    public async Task<bool> RevokeAsync(Guid organisationId, Guid keyId, string actorId, CancellationToken ct)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var matching = db.ApiKeys.Where(x => x.Id == keyId && x.OrganisationId == organisationId);
-        var now = clock.GetUtcNow();
-        var changed = await matching.Where(x => x.RevokedAt == null)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.RevokedAt, now), ct);
-        if (changed == 0)
-            return await matching.AnyAsync(ct);
-        db.AuditEvents.Add(new AuditEvent
+    public Task<bool> RevokeAsync(Guid organisationId, Guid keyId, string actorId, CancellationToken ct) =>
+        db.RevokeAsync(organisationId, keyId, new AuditEvent
         {
             OrganisationId = organisationId, ActorId = actorId, Action = "key.revoked",
-            TargetId = keyId.ToString(), RecordedAt = now
-        });
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
-        return true;
-    }
+            TargetId = keyId.ToString(), RecordedAt = clock.GetUtcNow()
+        }, ct);
 }

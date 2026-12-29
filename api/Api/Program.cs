@@ -7,7 +7,6 @@ using Api.Reporting;
 using Api.Organisations;
 using System.Net.Http.Headers;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -48,9 +47,7 @@ builder.Services.AddCors(options =>
         .WithMethods("GET", "POST", "DELETE")
         .WithHeaders("Authorization", "Content-Type", "X-Api-Key", "Idempotency-Key"));
 });
-builder.Services.AddDbContext<AlizepDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("Postgres")
-        ?? throw new InvalidOperationException("ConnectionStrings:Postgres is required.")));
+builder.Services.AddStorage(builder.Configuration);
 builder.Services.AddOpenApi(options =>
 {
     options.OpenApiVersion = Microsoft.OpenApi.OpenApiSpecVersion.OpenApi3_0;
@@ -77,16 +74,9 @@ app.MapDailyMovementEndpoints();
 app.MapClerkWebhookEndpoint();
 app.MapGet("/health/live", () => Results.Ok(new { status = "ok" }))
     .AllowAnonymous().ExcludeFromDescription();
-app.MapGet("/health/ready", async (HttpContext context, CancellationToken ct) =>
+app.MapGet("/health/ready", async (IStorageHealth storage, CancellationToken ct) =>
 {
-    if (string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Postgres")))
-    {
-        app.Logger.LogError("Readiness unavailable because ConnectionStrings:Postgres is not configured.");
-        return Results.Json(new { status = "unavailable" }, statusCode: 503);
-    }
-
-    var db = context.RequestServices.GetRequiredService<AlizepDbContext>();
-    return await db.Database.CanConnectAsync(ct)
+    return await storage.ReadyAsync(ct)
         ? Results.Ok(new { status = "ready" })
         : Results.Json(new { status = "unavailable" }, statusCode: 503);
 })

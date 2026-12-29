@@ -5,7 +5,6 @@ using Api.Http;
 using Api.Identity;
 using Api.Ledger;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using static Api.Ledger.LedgerAdministration;
 
 namespace Api.Reporting;
@@ -28,7 +27,7 @@ internal static class DailyMovementEndpoints
     }
 
     private static Task<IResult> GetAsync(Guid organisationId, string date, ClaimsPrincipal user, LedgerAdministration ledger,
-        AlizepDbContext db, CancellationToken ct, long? revision = null, Guid? after = null, int limit = 50,
+        IDailyMovementRepository db, CancellationToken ct, long? revision = null, Guid? after = null, int limit = 50,
         Guid? publicationId = null) =>
         ledger.ReadAsync(organisationId, user, async (_, current) =>
         {
@@ -43,29 +42,19 @@ internal static class DailyMovementEndpoints
             var selected = revision ?? current;
             if (selected < 0 || selected > current)
                 return Invalid("revision", "Select an existing ledger revision.");
-            var snapshots = db.DailyMovementReports.AsNoTracking()
-                .Where(x => x.OrganisationId == organisationId && x.Date == day && x.SourceRevision <= selected);
-            if (publicationId is { } exact)
-                snapshots = snapshots.Where(x => x.Id == exact);
-            var report = await snapshots.OrderByDescending(x => x.SourceRevision).FirstOrDefaultAsync(ct);
+            var report = await db.FindAsync(organisationId, day, selected, publicationId, ct);
             if (report is null)
                 return Results.NotFound();
-            var query = db.DailyMovementRows.AsNoTracking().Where(x => x.OrganisationId == organisationId && x.ReportId == report.Id);
-            if (after is { } cursor)
-            {
-                if ((!publicationId.HasValue && selected != report.SourceRevision)
-                    || !await query.AnyAsync(x => x.AccountId == cursor, ct))
-                    return Invalid("after", "Use a cursor and publicationId or sourceRevision from this report.");
-                query = query.Where(x => x.AccountId.CompareTo(cursor) > 0);
-            }
-            var rows = await query.OrderBy(x => x.AccountId).Take(limit + 1).ToArrayAsync(ct);
+            var rows = await db.PageAsync(organisationId, report.Id, after, limit + 1, ct);
+            if (rows is null || after.HasValue && !publicationId.HasValue && selected != report.SourceRevision)
+                return Invalid("after", "Use a cursor and publicationId or sourceRevision from this report.");
             return Results.Ok(new DailyMovementPage(report.Id, report.Date, report.TimeZone, report.BaseCurrency,
                 report.SourceRevision, report.SourceRecordedAt, report.PublishedAt, current,
                 rows.Take(limit).Select(Item).ToArray(), rows.Length > limit ? rows[limit - 1].AccountId : null));
         }, ct);
 
     private static Task<IResult> PublishAsync(Guid organisationId, PublishDailyMovementsRequest request, ClaimsPrincipal user,
-        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, AlizepDbContext db,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IDailyMovementRepository db,
         TimeProvider clock, CancellationToken ct)
     {
         if (!TryDate(request.Date, out var date))
@@ -76,9 +65,8 @@ internal static class DailyMovementEndpoints
             {
                 if (prepared is null)
                     return Invalid("date", "Select a completed day in the workspace time zone.");
-                var existing = await db.DailyMovementReports.AsNoTracking().SingleOrDefaultAsync(x =>
-                    x.OrganisationId == organisationId && x.Date == date && x.SourceRevision == cmd.Revision, ct);
-                if (existing is not null)
+                var existing = await db.FindAsync(organisationId, date, cmd.Revision, null, ct);
+                if (existing?.SourceRevision == cmd.Revision)
                     return Conflict("report_already_published", "A report for this date and source revision is already available.");
                 var report = new DailyMovementReport
                 {
@@ -86,12 +74,11 @@ internal static class DailyMovementEndpoints
                     SourceRecordedAt = prepared.SourceRecordedAt, PublishedAt = cmd.RecordedAt,
                     TimeZone = cmd.Organisation.TimeZone, BaseCurrency = cmd.Organisation.BaseCurrency
                 };
-                db.DailyMovementReports.Add(report);
-                db.DailyMovementRows.AddRange(prepared.Rows.Select(x => new DailyMovementRow
+                db.Publish(report, prepared.Rows.Select(x => new DailyMovementRow
                 {
                     OrganisationId = organisationId, ReportId = report.Id, AccountId = x.AccountId, Currency = x.Currency,
                     NativeDebit = x.NativeDebit, NativeCredit = x.NativeCredit, BookDebit = x.BookDebit, BookCredit = x.BookCredit
-                }));
+                }).ToArray());
                 return cmd.Accept(report.Id, new DailyMovementPublication(report.Id, date, report.SourceRevision,
                     report.SourceRecordedAt, report.PublishedAt), 201,
                     location: FormattableString.Invariant(
@@ -99,7 +86,7 @@ internal static class DailyMovementEndpoints
             }, ct);
     }
 
-    private static async Task<PreparedDay?> PrepareAsync(AlizepDbContext db, Organisation org, DateOnly date,
+    private static async Task<PreparedDay?> PrepareAsync(IDailyMovementRepository db, Organisation org, DateOnly date,
         long revision, DateTimeOffset now, CancellationToken ct)
     {
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(org.TimeZone, out var timeZone))
@@ -107,9 +94,8 @@ internal static class DailyMovementEndpoints
         var local = TimeZoneInfo.ConvertTime(now, timeZone);
         if (date >= DateOnly.FromDateTime(local.DateTime))
             return null;
-        var recordedAt = revision == 0 ? (DateTimeOffset?)null : await db.LedgerRevisions
-            .Where(x => x.OrganisationId == org.Id && x.Number == revision).Select(x => x.RecordedAt).SingleAsync(ct);
-        return new PreparedDay(recordedAt, await DailyMovementSource.ReadAsync(db, org.Id, timeZone, date, revision, ct));
+        var recordedAt = await db.RecordedAtAsync(org.Id, revision, ct);
+        return new PreparedDay(recordedAt, await db.ReadAsync(org.Id, timeZone, date, revision, ct));
     }
 
     private static bool TryDate(string? text, out DateOnly date) =>

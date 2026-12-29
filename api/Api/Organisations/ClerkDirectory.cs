@@ -2,12 +2,11 @@ using System.Net;
 using System.Text.Json;
 using Api.Data;
 using Api.Http;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace Api.Organisations;
 
-public sealed class ClerkDirectory(HttpClient client, AlizepDbContext db,
+public sealed class ClerkDirectory(HttpClient client, IOrganisationRepository db,
     ClerkDirectoryCache cache, TimeProvider clock)
 {
     public async Task<bool> IsActiveAsync(string clerkOrganisationId, CancellationToken ct)
@@ -47,7 +46,7 @@ public sealed class ClerkDirectory(HttpClient client, AlizepDbContext db,
     }
 
     private Task<bool> DeletedAsync(string id, CancellationToken ct) =>
-        db.ClerkDeletions.AnyAsync(x => x.ClerkOrganisationId == id, ct);
+        db.DeletedAsync(id, ct);
 }
 
 public sealed class ClerkDirectoryCache : IDisposable

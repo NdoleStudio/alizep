@@ -1,16 +1,44 @@
-using Api.Data;
+using Api.Reporting;
 using Microsoft.EntityFrameworkCore;
 
-namespace Api.Reporting;
+namespace Api.Data;
 
-internal sealed record DailyMovementTotal(Guid AccountId, string Currency, decimal NativeDebit, decimal NativeCredit,
-    decimal BookDebit, decimal BookCredit);
-
-internal static class DailyMovementSource
+internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDailyMovementRepository
 {
     private const int BatchSize = 512;
 
-    public static async Task<DailyMovementTotal[]> ReadAsync(AlizepDbContext db, Guid organisationId, TimeZoneInfo timeZone,
+    public Task<DailyMovementReport?> FindAsync(Guid org, DateOnly date, long revision, Guid? publicationId, CancellationToken ct)
+    {
+        var snapshots = db.DailyMovementReports.AsNoTracking()
+            .Where(x => x.OrganisationId == org && x.Date == date && x.SourceRevision <= revision);
+        if (publicationId is { } exact)
+            snapshots = snapshots.Where(x => x.Id == exact);
+        return snapshots.OrderByDescending(x => x.SourceRevision).FirstOrDefaultAsync(ct);
+    }
+
+    public async Task<DailyMovementRow[]?> PageAsync(Guid org, Guid reportId, Guid? after, int take, CancellationToken ct)
+    {
+        var query = db.DailyMovementRows.AsNoTracking().Where(x => x.OrganisationId == org && x.ReportId == reportId);
+        if (after is { } cursor)
+        {
+            if (!await query.AnyAsync(x => x.AccountId == cursor, ct))
+                return null;
+            query = query.Where(x => x.AccountId.CompareTo(cursor) > 0);
+        }
+        return await query.OrderBy(x => x.AccountId).Take(take).ToArrayAsync(ct);
+    }
+
+    public async Task<DateTimeOffset?> RecordedAtAsync(Guid org, long revision, CancellationToken ct) =>
+        revision == 0 ? null : await db.LedgerRevisions.Where(x => x.OrganisationId == org && x.Number == revision)
+            .Select(x => x.RecordedAt).SingleAsync(ct);
+
+    public void Publish(DailyMovementReport report, DailyMovementRow[] rows)
+    {
+        db.DailyMovementReports.Add(report);
+        db.DailyMovementRows.AddRange(rows);
+    }
+
+    public async Task<DailyMovementTotal[]> ReadAsync(Guid organisationId, TimeZoneInfo timeZone,
         DateOnly date, long revision, CancellationToken ct)
     {
         var totals = new Dictionary<(Guid, string), DailyMovementTotal>();
