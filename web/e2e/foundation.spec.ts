@@ -1283,6 +1283,38 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     page,
   }) => {
     await fixture(page);
+    const valuations: string[] = [];
+    await page.route(
+      "https://api.alizep.test/**/accounts/cash/valuation?*",
+      (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        expect(params.get("revision")).toBe("7");
+        const at = params.get("at")!;
+        valuations.push(at);
+        if (at === "2026-10-01T12:00:00Z")
+          return route.fulfill({
+            status: 409,
+            json: {
+              code: "missing_rate",
+              title: "No reporting quote is available at this instant.",
+            },
+          });
+        return route.fulfill({
+          json: {
+            accountId: "cash",
+            currency: "NGN",
+            baseCurrency: "XAF",
+            revision: 7,
+            at,
+            native: "456.00",
+            book: "228.00",
+            rate: "0.6",
+            marketValue: "273.60",
+            unrealisedFx: "45.60",
+          },
+        });
+      },
+    );
     await page.route("https://api.alizep.test/**/accounts", (route) =>
       route.fulfill({
         json: {
@@ -1353,6 +1385,21 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(
       dialog.getByText("10.00 XAF book", { exact: true }),
     ).toBeVisible();
+    expect(valuations).toEqual([]);
+    const at = dialog.getByLabel("Valuation time (UTC)", { exact: false });
+    await at.fill("2026-10-02T12:00");
+    const value = dialog.getByRole("button", { name: "Value wallet" });
+    await value.click();
+    await expect(dialog.getByText("Market value: 273.60 XAF")).toBeVisible();
+    await expect(dialog.getByText("Unrealised FX: 45.60 XAF")).toBeVisible();
+    await at.fill("2026-10-01T12:00");
+    await value.click();
+    await expect(dialog.getByText(/No reporting quote/)).toBeVisible();
+    await expect(dialog.getByText("Market value: 273.60 XAF")).toHaveCount(0);
+    expect(valuations).toEqual([
+      "2026-10-02T12:00:00Z",
+      "2026-10-01T12:00:00Z",
+    ]);
     await noOverflow(page);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
