@@ -84,6 +84,10 @@ export function CorrectionProgress({
       void client.invalidateQueries({ queryKey: [name, id] });
   }, [client, id, job?.state]);
   const failed = job?.state === "failed";
+  const stale =
+    job?.failure === "stale_revision" ||
+    (resume.error instanceof ApiError &&
+      resume.error.code === "stale_revision");
   const workersDisabled =
     resume.error instanceof ApiError &&
     resume.error.code === "jobs_unavailable";
@@ -110,7 +114,7 @@ export function CorrectionProgress({
         </Typography>
       ) : failed ? (
         <Typography>
-          {job.failure === "stale_revision"
+          {stale
             ? "The ledger changed. Review the latest journals before submitting again."
             : job.failure === "delivery_exhausted"
               ? workersDisabled
@@ -124,7 +128,7 @@ export function CorrectionProgress({
           {job.sourceRevision}. Not yet published.
         </Typography>
       )}
-      {resume.isError && failed && !workersDisabled && (
+      {resume.isError && failed && !workersDisabled && !stale && (
         <Typography>
           Resume not confirmed. Refresh the status before retrying.
         </Typography>
@@ -139,6 +143,7 @@ export function CorrectionProgress({
         {admin &&
           !status.isError &&
           failed &&
+          !stale &&
           job.failure === "delivery_exhausted" && (
             <Button
               disabled={resume.isPending || status.isFetching}

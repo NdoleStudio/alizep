@@ -976,6 +976,43 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       timeout: 10000,
     });
   });
+  test("a stale resume rejection overrides an exhausted status until recovery catches up", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const id = "11111111-1111-4111-8111-111111111113";
+    await page.route("https://api.alizep.test/**/groups**", (route) =>
+      route.fulfill({ json: { items: [], revision: 8, next: null } }),
+    );
+    const url = `https://api.alizep.test/**/correction-jobs/${id}`;
+    await page.route(url, (route) =>
+      route.fulfill({
+        json: {
+          id,
+          sourceRevision: 7,
+          state: "failed",
+          failure: "delivery_exhausted",
+        },
+      }),
+    );
+    await page.route(`${url}/resume`, (route) =>
+      route.fulfill({
+        status: 409,
+        json: { code: "stale_revision", title: "Revision changed" },
+      }),
+    );
+    await page.goto(
+      "/tests/browser/index.html?page=transactions&scenario=admin",
+    );
+    await page.getByText("Find a background correction").click();
+    await page.getByLabel("Correction job ID", { exact: false }).fill(id);
+    await page.getByRole("button", { name: "Check status" }).click();
+    const resume = page.getByRole("button", { name: "Resume correction" });
+    await resume.click();
+    await expect(page.getByText(/The ledger changed/)).toBeVisible();
+    await expect(resume).toHaveCount(0);
+    await expect(page.getByText(/Resume not confirmed/)).toHaveCount(0);
+  });
   test("a member can reopen a stale correction without a resume action", async ({
     page,
   }) => {
