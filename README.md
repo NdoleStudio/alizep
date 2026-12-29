@@ -44,6 +44,9 @@ These synthetic public settings cannot authenticate. The GitHub Actions
 workflow checks the foundation without deploying it. The frontend targets
 Cloudflare Pages without Workers; the API runs separately.
 
+The [cutover runbook](docs/cutover.md) separates offline checks, approved
+rehearsals, deployment and the decision to enable financial writes.
+
 See the [approved architecture](docs/superpowers/specs/2026-10-07-alizep-rewrite-design.md)
 for the accounting requirements and delivery phases. The previous applications
 and their history remain in [alizep-legacy](https://github.com/NdoleStudio/alizep-legacy).
