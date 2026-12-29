@@ -134,7 +134,7 @@ internal sealed class JournalProblem(string? path, string message, string? code)
         : Results.Problem(statusCode: 409, title: Message, detail: path is null ? null : $"Event field: {path}.",
             extensions: new Dictionary<string, object?> { ["code"] = code });
 
-    public JournalProblem At(int eventIndex) =>
+    public JournalProblem At(int? eventIndex) => eventIndex is null ? this :
         new(path is null ? $"journals[{eventIndex}]" : $"journals[{eventIndex}].{path}", Message, code);
 
     public static JournalProblem Invalid(string? field, string message) => new(field, message, null);

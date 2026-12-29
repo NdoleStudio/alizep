@@ -226,7 +226,7 @@ internal static class JournalEndpoints
         var orgId = cmd.Organisation.Id;
         var future = Array.FindIndex(events, x => x.EffectiveAt > cmd.RecordedAt);
         if (future >= 0)
-            throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.").At(future);
+            throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.").At(existingGroup is null ? future : null);
         if (externalId is not null && await db.JournalGroups.AnyAsync(
                 x => x.OrganisationId == orgId && x.Source == source && x.ExternalId == externalId, ct))
             return Conflict("external_id_exists", "This source already used one of the external identifiers.");
@@ -241,7 +241,7 @@ internal static class JournalEndpoints
             var duplicate = Array.FindIndex(events, x => existing.Contains((x.Source, x.ExternalId)));
             if (duplicate >= 0)
                 throw JournalProblem.Conflict("external_id_exists", "This source already used the external identifier.",
-                    "externalId").At(duplicate);
+                    "externalId").At(existingGroup is null ? duplicate : null);
         }
 
         var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)
@@ -268,7 +268,7 @@ internal static class JournalEndpoints
         {
             var input = events[index];
             var wallet = accounts[input.WalletId];
-            var calc = await CalculateAsync(db, cmd, input, wallet, accounts, system, index, ct);
+            var calc = await CalculateAsync(db, cmd, input, wallet, accounts, system, existingGroup is null ? index : null, ct);
             var journal = new LedgerJournal
             {
                 OrganisationId = orgId, GroupId = group.Id, Sequence = ++sequence,
@@ -306,7 +306,7 @@ internal static class JournalEndpoints
     }
 
     private static async Task<JournalCalculator> CalculateAsync(AlizepDbContext db, LedgerCommand cmd, JournalInput input,
-        LedgerAccount wallet, Dictionary<Guid, LedgerAccount> accounts, Dictionary<string, Guid> system, int index, CancellationToken ct)
+        LedgerAccount wallet, Dictionary<Guid, LedgerAccount> accounts, Dictionary<string, Guid> system, int? index, CancellationToken ct)
     {
         try
         {

@@ -116,6 +116,15 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var group = await Read(await Post(admin, path + "/groups", new { reference = "order", source = "provider", journals = new[] { first } }), HttpStatusCode.Created);
         var route = path + "/groups/" + group.GetProperty("id").GetGuid();
         var second = new { first.kind, effectiveAt = Later, first.walletId, first.categoryId, amount = "2", externalId = "extra" };
+        var future = await Read(await Post(admin, route + "/journals", second with { effectiveAt = "9999-01-01T00:00:00Z" }),
+            HttpStatusCode.BadRequest);
+        Assert.True(future.GetProperty("errors").TryGetProperty("effectiveAt", out _));
+        var badFee = await Read(await Post(admin, route + "/journals", new
+        {
+            first.kind, first.effectiveAt, first.walletId, first.categoryId, first.amount,
+            fees = new[] { new { categoryId = wallet, amount = "1" } }
+        }), HttpStatusCode.BadRequest);
+        Assert.True(badFee.GetProperty("errors").TryGetProperty("fees[0].categoryId", out _));
         var key = Guid.NewGuid();
         var appended = await Read(await Post(admin, route + "/journals", second, key), HttpStatusCode.Created);
         Assert.Equal(appended.GetRawText(), (await Read(await Post(admin, route + "/journals", second, key), HttpStatusCode.Created)).GetRawText());
