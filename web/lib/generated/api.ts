@@ -42,6 +42,31 @@ export interface AccountResponse {
   revision: number | string;
 }
 
+export interface AccountStatement {
+  /** @format uuid */
+  accountId: string;
+  currency: string;
+  baseCurrency: string;
+  timeZone: string;
+  /** @format date-time */
+  from: string;
+  /** @format date-time */
+  until: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  /** @format date-time */
+  recordedAt: string | null;
+  openingNative: string;
+  openingBook: string;
+  closingNative: string;
+  closingBook: string;
+  items: StatementItem[];
+  next: string | null;
+}
+
 export interface ApiKeySummary {
   /** @format uuid */
   id: string;
@@ -377,6 +402,29 @@ export interface RateResponse {
   revision: number | string;
 }
 
+export interface StatementItem {
+  /** @format uuid */
+  journalId: string;
+  /** @format date-time */
+  effectiveAt: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sequence: number | string;
+  /**
+   * @format int32
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  ordinal: number | string;
+  reference: string;
+  statementReference: string | null;
+  native: string;
+  book: string;
+  runningNative: string;
+  runningBook: string;
+}
+
 export type QueryParamsType = Record<string | number, any>;
 export type ResponseFormat = keyof Omit<Body, "body" | "bodyUsed">;
 
@@ -654,6 +702,116 @@ export class Api<
         path: `/v1/me`,
         method: "GET",
         secure: true,
+        format: "json",
+        ...params,
+      }),
+  };
+  reports = {
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetAccountStatement
+     * @request GET:/v1/organisations/{organisationId}/accounts/{id}/statement
+     * @secure
+     */
+    getAccountStatement: (
+      organisationId: string,
+      id: string,
+      query: {
+        from: string;
+        until: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+        after?: string;
+        /**
+         * @format int32
+         * @default 50
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        limit?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        AccountStatement,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/accounts/${id}/statement`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetDailyMovements
+     * @request GET:/v1/organisations/{organisationId}/reports/daily-movements
+     * @secure
+     */
+    getDailyMovements: (
+      organisationId: string,
+      query: {
+        date: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+        /** @format uuid */
+        after?: string;
+        /**
+         * @format int32
+         * @default 50
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        limit?: number | string;
+        /** @format uuid */
+        publicationId?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        DailyMovementPage,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/daily-movements`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name PublishDailyMovements
+     * @request POST:/v1/organisations/{organisationId}/reports/daily-movements
+     * @secure
+     */
+    publishDailyMovements: (
+      organisationId: string,
+      data: PublishDailyMovementsRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        DailyMovementPublication,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/daily-movements`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),
@@ -1153,75 +1311,6 @@ export class Api<
         method: "GET",
         query: query,
         secure: true,
-        format: "json",
-        ...params,
-      }),
-  };
-  reports = {
-    /**
-     * No description
-     *
-     * @tags Reports
-     * @name GetDailyMovements
-     * @request GET:/v1/organisations/{organisationId}/reports/daily-movements
-     * @secure
-     */
-    getDailyMovements: (
-      organisationId: string,
-      query: {
-        date: string;
-        /**
-         * @format int64
-         * @pattern ^-?(?:0|[1-9]\d*)$
-         */
-        revision?: number | string;
-        /** @format uuid */
-        after?: string;
-        /**
-         * @format int32
-         * @default 50
-         * @pattern ^-?(?:0|[1-9]\d*)$
-         */
-        limit?: number | string;
-        /** @format uuid */
-        publicationId?: string;
-      },
-      params: RequestParams = {},
-    ) =>
-      this.request<
-        DailyMovementPage,
-        HttpValidationProblemDetails | ProblemDetails
-      >({
-        path: `/v1/organisations/${organisationId}/reports/daily-movements`,
-        method: "GET",
-        query: query,
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Reports
-     * @name PublishDailyMovements
-     * @request POST:/v1/organisations/{organisationId}/reports/daily-movements
-     * @secure
-     */
-    publishDailyMovements: (
-      organisationId: string,
-      data: PublishDailyMovementsRequest,
-      params: RequestParams = {},
-    ) =>
-      this.request<
-        DailyMovementPublication,
-        HttpValidationProblemDetails | ProblemDetails
-      >({
-        path: `/v1/organisations/${organisationId}/reports/daily-movements`,
-        method: "POST",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
         format: "json",
         ...params,
       }),

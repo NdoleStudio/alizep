@@ -17,7 +17,7 @@ public sealed class OpenApiTests
         var root = document.RootElement;
         Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
         var paths = root.GetProperty("paths");
-        Assert.Equal(17, paths.EnumerateObject().Count());
+        Assert.Equal(18, paths.EnumerateObject().Count());
         Assert.False(paths.TryGetProperty("/internal/clerk/webhook", out _));
         Assert.All(paths.EnumerateObject(), path => Assert.StartsWith("/v1/", path.Name));
         var names = new HashSet<string>();
@@ -28,7 +28,7 @@ public sealed class OpenApiTests
             var name = operation.GetProperty("operationId").GetString()!;
             Assert.True(names.Add(name));
             var security = operation.GetProperty("security");
-            var acceptsApiKey = name is "GetOrganisation" or "GetAccount" or "ListAccounts" or "ListRates"
+            var acceptsApiKey = name is "GetOrganisation" or "GetAccount" or "GetAccountStatement" or "ListAccounts" or "ListRates"
                 or "CreateJournalGroup" or "AppendJournal" or "GetJournal" or "GetJournalGroup" or "ListJournalGroups" or "GetDailyMovements";
             Assert.Equal(acceptsApiKey ? 2 : 1, security.GetArrayLength());
             Assert.Single(security[0].EnumerateObject());
@@ -49,7 +49,7 @@ public sealed class OpenApiTests
             }
         }
         Assert.Equal(new[] { "AppendJournal", "ArchiveAccount", "ConfirmRate", "CreateAccount", "CreateApiKey",
-            "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
+            "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetAccountStatement", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
             "GetJournalGroup", "GetMe", "GetOrganisation", "ListAccounts", "ListApiKeys", "ListJournalGroups",
             "ListRates", "PreviewRate", "PublishDailyMovements", "RestoreAccount", "RevokeApiKey" },
             names.Order(StringComparer.Ordinal).ToArray());

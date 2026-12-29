@@ -118,6 +118,21 @@ Future-effective events are rejected. Posting before existing activity in the sa
 `409 replay_required`. Corrections and historical replay
 are not available in this slice.
 
+## Account statements
+
+`GET /accounts/{id}/statement?from=2026-10-01T00:00:00Z&until=2026-11-01T00:00:00Z`
+requires financial read access. Supply offset timestamps for the exact range
+`[from, until)`. Use the workspace time zone when selecting local boundaries.
+The API returns opening and closing native and base book values for the full
+range, with signed changes and running balances for each statement line.
+Entries are ordered by effective instant, journal sequence, then line ordinal.
+Groups are not posting accounts. Archived leaves retain their history.
+
+For additional pages, keep the original range, pass `next` as `after` and
+pin `revision` to the value on the first page. `limit` is 1 to 100. New
+postings do not change a pinned statement. `recordedAt` identifies the ledger
+revision's recording time, not a live exchange quote or a report publication.
+
 ## Daily movement reports
 
 - A Clerk Admin sends `POST /reports/daily-movements` with `{"date":"2026-10-01"}`

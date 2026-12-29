@@ -55,6 +55,170 @@
         ]
       }
     },
+    "/v1/organisations/{organisationId}/accounts/{id}/statement": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "operationId": "GetAccountStatement",
+        "parameters": [
+          {
+            "name": "organisationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "format": "int32",
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountStatement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": [ ]
+          },
+          {
+            "ApiKey": [ ]
+          }
+        ]
+      }
+    },
     "/v1/organisations/current": {
       "post": {
         "tags": [
@@ -2556,6 +2720,87 @@
           }
         }
       },
+      "AccountStatement": {
+        "required": [
+          "accountId",
+          "currency",
+          "baseCurrency",
+          "timeZone",
+          "from",
+          "until",
+          "revision",
+          "recordedAt",
+          "openingNative",
+          "openingBook",
+          "closingNative",
+          "closingBook",
+          "items",
+          "next"
+        ],
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "baseCurrency": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int64"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "openingNative": {
+            "type": "string"
+          },
+          "openingBook": {
+            "type": "string"
+          },
+          "closingNative": {
+            "type": "string"
+          },
+          "closingBook": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatementItem"
+            }
+          },
+          "next": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "ApiKeySummary": {
         "required": [
           "id",
@@ -3627,6 +3872,74 @@
             "format": "int64"
           }
         }
+      },
+      "StatementItem": {
+        "required": [
+          "journalId",
+          "effectiveAt",
+          "sequence",
+          "ordinal",
+          "reference",
+          "statementReference",
+          "native",
+          "book",
+          "runningNative",
+          "runningBook"
+        ],
+        "type": "object",
+        "properties": {
+          "journalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sequence": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int64"
+          },
+          "ordinal": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "format": "int32"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "statementReference": {
+            "type": "string",
+            "nullable": true
+          },
+          "native": {
+            "type": "string"
+          },
+          "book": {
+            "type": "string"
+          },
+          "runningNative": {
+            "type": "string"
+          },
+          "runningBook": {
+            "type": "string"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -3649,6 +3962,9 @@
       "name": "Identity"
     },
     {
+      "name": "Reports"
+    },
+    {
       "name": "Organisations"
     },
     {
@@ -3662,9 +3978,6 @@
     },
     {
       "name": "Journals"
-    },
-    {
-      "name": "Reports"
     }
   ]
 }
