@@ -357,13 +357,13 @@ internal static class JournalEndpoints
         }
     }
 
-    private static string ValidateWallet(LedgerAccount wallet, DateTimeOffset effectiveAt, string field)
+    internal static string ValidateWallet(LedgerAccount wallet, DateTimeOffset? effectiveAt, string field)
     {
         if (wallet.Kind != "wallet" || wallet.Currency is not { } currency)
             throw JournalProblem.Invalid(field, "Use a wallet account.");
         if (wallet.Archived)
             throw JournalProblem.Conflict("account_archived", "Restore the wallet before posting.", field);
-        if (wallet.LastEffectiveAt > effectiveAt)
+        if (effectiveAt.HasValue && wallet.LastEffectiveAt > effectiveAt)
             throw JournalProblem.Conflict("replay_required", "Posting before existing wallet activity requires historical replay.", "effectiveAt");
         return currency;
     }

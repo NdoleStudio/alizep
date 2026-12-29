@@ -1127,6 +1127,18 @@ public sealed class JournalPostingTests(PostgresFixture database)
                 collection with { externalId = "reference-2", fees = [new { categoryId = sales, amount = "1" }] } }
         }), HttpStatusCode.BadRequest);
         Assert.True(reordered.GetProperty("errors").TryGetProperty("journals[1].fees[0].categoryId", out _));
+        foreach (var field in new[] { "walletId", "destinationWalletId" })
+        {
+            var invalid = await Read(await Post(admin, path + "/groups?replay=true", new
+            {
+                reference = "invalid-historical-wallet",
+                journals = new object[] { collection with { effectiveAt = Later },
+                    new { kind = "transfer", effectiveAt = Start, amount = "1",
+                        walletId = field == "walletId" ? sales : wallet,
+                        destinationWalletId = field == "destinationWalletId" ? sales : wallet } }
+            }), HttpStatusCode.BadRequest);
+            Assert.True(invalid.GetProperty("errors").TryGetProperty($"journals[1].{field}", out _));
+        }
 
         var group = await Read(await Post(admin, path + "/groups", new
         {

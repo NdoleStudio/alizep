@@ -22,13 +22,27 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         {
             if (await store.RevisionAsync(org.Id, ct) != revision)
                 return new(new(null, LedgerAdministration.Stale()), []);
+            var wallets = inputs.SelectMany(Wallets).ToHashSet();
+            var accounts = await posting.AccountsAsync(org.Id, wallets.ToArray(), ct);
+            if (accounts.Count != wallets.Count) throw new MissingReference();
             var sequence = await journals.LastSequenceAsync(org.Id, ct);
             var added = new List<LedgerJournal>();
             var versions = new Dictionary<Guid, JournalVersion>();
             foreach (var input in inputs)
             {
-                if (input.EffectiveAt > clock.GetUtcNow())
-                    throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.").At(added.Count);
+                try
+                {
+                    if (input.EffectiveAt > clock.GetUtcNow())
+                        throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.");
+                    // Check roles now; ordering is validated against the reconstructed positions.
+                    JournalEndpoints.ValidateWallet(accounts[input.WalletId], null, "walletId");
+                    if (input.DestinationWalletId is { } destination)
+                        JournalEndpoints.ValidateWallet(accounts[destination], null, "destinationWalletId");
+                }
+                catch (JournalProblem error)
+                {
+                    throw error.At(added.Count);
+                }
                 var journal = new LedgerJournal
                 {
                     OrganisationId = org.Id, GroupId = groupId, Sequence = ++sequence,
@@ -43,7 +57,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 });
             }
             var plan = await RecalculateAsync(org, revision, inputs.Min(x => x.EffectiveAt),
-                inputs.SelectMany(Wallets).ToHashSet(), versions, versions.Keys.ToDictionary(id => id, _ => new HashSet<Guid>()),
+                wallets, versions, versions.Keys.ToDictionary(id => id, _ => new HashSet<Guid>()),
                 [groupId], versions.Keys.ToHashSet(), null, ct,
                 added.Select((journal, index) => (journal, index)).ToDictionary(x => x.journal.Id, x => (x.journal.Sequence, x.index)));
             return new(new(plan, null), added.ToArray());
