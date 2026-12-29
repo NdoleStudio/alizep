@@ -180,6 +180,32 @@ discovers the worktree-local SDK/CLI home/cache and Node without global changes;
 it also checks the frontend and actual offline browsers. See
 [`web\README.md`](../web/README.md) for its required public build values.
 
+## Storage providers
+
+`Storage__Provider` defaults to `Postgres`, the only implemented provider.
+Unregistered names fail at startup rather than silently using the wrong database.
+`Api\Data\StorageRegistration.cs` is the composition point. The API works
+through scoped workspace, API key, account, rate, journal, posting and report
+repositories. The adapters share a request-scoped unit of work. Do not expose
+`IQueryable`, provider transactions or SQL through repository contracts.
+
+Another provider needs its own adapter implementations, readiness probe,
+transient-error classification, schema setup and integration fixture. It must:
+
+- Serialize lifecycle deletion, provisioning, API key mutation and posting for
+  one organisation, with revocation and receipt rechecks inside the write boundary.
+- Commit wallet positions, journal versions, balanced valuations, entries,
+  revisions, command receipts and audit records together, or discard all of them.
+- Provide stable snapshot reads, exact decimal arithmetic, tenant isolation,
+  deterministic ordering and uniqueness of external identities and receipts.
+- Pass the repository contracts and HTTP integration suite against the actual
+  engine, including concurrent writers, full rollback and historical reports.
+
+CockroachDB requires transaction retries and an alternative to PostgreSQL
+advisory locks and deferred triggers. Couchbase requires a document model and
+transactional equivalents for cross-record constraints. Neither is enabled
+by pointing the PostgreSQL connection string at a different host.
+
 ## Database and local execution
 
 Start Docker Desktop before running the solution tests. They start an isolated

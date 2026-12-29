@@ -1,11 +1,10 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
+using Api.Data;
 
 namespace Api.Http;
 
-public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) : IExceptionHandler
+public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger, IStorageErrors? storage = null) : IExceptionHandler
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext context, Exception exception, CancellationToken cancellationToken)
     {
@@ -15,7 +14,7 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) : I
         var (status, title, code) = exception switch
         {
             DependencyUnavailableException => (503, "Dependency unavailable", "dependency_unavailable"),
-            _ when DatabaseUnavailable(exception) => (503, "Dependency unavailable", "dependency_unavailable"),
+            _ when storage?.IsUnavailable(exception) == true => (503, "Dependency unavailable", "dependency_unavailable"),
             BadHttpRequestException badRequest => (badRequest.StatusCode, "Invalid request", "invalid_request"),
             _ => (500, "An unexpected error occurred", "internal_error")
         };
@@ -26,14 +25,6 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) : I
             extensions: new Dictionary<string, object?> { ["code"] = code }).ExecuteAsync(context);
         return true;
     }
-
-    private static bool DatabaseUnavailable(Exception exception) => exception switch
-    {
-        NpgsqlException { IsTransient: true } => true,
-        DbUpdateException or InvalidOperationException when exception.InnerException is not null =>
-            DatabaseUnavailable(exception.InnerException),
-        _ => false
-    };
 
     public static void CustomizeProblemDetails(ProblemDetailsContext context)
     {

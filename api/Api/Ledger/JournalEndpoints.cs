@@ -1,10 +1,8 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
-using Api.Data;
 using Api.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using static Api.Ledger.LedgerAdministration;
 
 namespace Api.Ledger;
@@ -22,7 +20,7 @@ internal static class JournalEndpoints
     }
 
     private static Task<IResult> ListAsync(Guid organisationId, ClaimsPrincipal user, LedgerAdministration ledger,
-        AlizepDbContext db, CancellationToken ct, Guid? after = null, long? revision = null, int limit = 50,
+        IJournalRepository repository, CancellationToken ct, Guid? after = null, long? revision = null, int limit = 50,
         string? reference = null) =>
         ledger.ReadAsync(organisationId, user, async (_, current) =>
         {
@@ -33,56 +31,41 @@ internal static class JournalEndpoints
             var selected = revision ?? current;
             if (selected < 0 || selected > current)
                 return Invalid("revision", "Select an existing ledger revision.");
-            var query = db.JournalGroups.AsNoTracking().Where(x => x.OrganisationId == organisationId && x.Revision <= selected);
             if (reference is not null)
             {
                 try { reference = JournalInput.Text(reference, 128, "reference"); }
                 catch (JournalProblem problem) { return problem.Result; }
-                query = query.Where(x => x.Reference == reference);
             }
-            if (after is { } cursor)
-            {
-                if (!await query.AnyAsync(x => x.Id == cursor, ct))
-                    return Invalid("after", "Use a cursor from the same journal groups and revision.");
-                query = query.Where(x => x.Id.CompareTo(cursor) > 0);
-            }
-            var rows = await query.OrderBy(x => x.Id).Take(limit + 1)
-                .Select(x => new JournalGroupItem(x.Id, x.Reference, x.Description)).ToArrayAsync(ct);
+            var rows = await repository.ListGroupsAsync(organisationId, selected, reference, after, limit + 1, ct);
+            if (rows is null)
+                return Invalid("after", "Use a cursor from the same journal groups and revision.");
             return Results.Ok(new JournalGroupPage(selected, rows.Take(limit).ToArray(),
                 rows.Length > limit ? rows[limit - 1].Id : null));
         }, ct);
 
     private static Task<IResult> GetGroupAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
-        LedgerAdministration ledger, AlizepDbContext db, CancellationToken ct) =>
+        LedgerAdministration ledger, IJournalRepository repository, CancellationToken ct) =>
         ledger.ReadAsync(organisationId, user, async (_, _) =>
         {
-            var group = await db.JournalGroups.FindAsync([organisationId, id], ct);
+            var group = await repository.FindGroupAsync(organisationId, id, ct);
             if (group is null)
                 return Results.NotFound();
-            var journals = await db.Journals.Where(x => x.OrganisationId == organisationId && x.GroupId == id)
-                .OrderBy(x => x.Sequence).Select(x => x.Id).ToArrayAsync(ct);
+            var journals = await repository.GroupJournalIdsAsync(organisationId, id, ct);
             return Results.Ok(new JournalGroupResponse(id, group.Reference, group.Description,
                 group.Source, group.ExternalId, journals));
         }, ct);
 
     private static Task<IResult> GetJournalAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
-        LedgerAdministration ledger, AlizepDbContext db, CancellationToken ct, long? revision = null) =>
+        LedgerAdministration ledger, IJournalRepository repository, CancellationToken ct, long? revision = null) =>
         ledger.ReadAsync(organisationId, user, async (_, current) =>
         {
             var selected = revision ?? current;
             if (selected < 0 || selected > current)
                 return Invalid("revision", "Select an existing ledger revision.");
-            var journal = await db.Journals.FindAsync([organisationId, id], ct);
-            var version = await db.JournalVersions.Where(x => x.OrganisationId == organisationId
-                    && x.JournalId == id && x.Revision <= selected)
-                .OrderByDescending(x => x.Revision).FirstOrDefaultAsync(ct);
-            if (journal is null || version is null)
+            var publication = await repository.ReadAsync(organisationId, id, selected, ct);
+            if (publication is null)
                 return Results.NotFound();
-            var valuation = await db.JournalValuations.Where(x => x.OrganisationId == organisationId
-                    && x.VersionId == version.Id && x.Revision <= selected)
-                .OrderByDescending(x => x.Revision).FirstAsync(ct);
-            var entries = await db.JournalEntries.Where(x => x.OrganisationId == organisationId && x.ValuationId == valuation.Id)
-                .OrderBy(x => x.Ordinal).ToArrayAsync(ct);
+            var (journal, version, valuation, entries) = publication;
             var input = JsonSerializer.Deserialize<JournalInput>(version.Facts, JsonSerializerOptions.Web)
                 ?? throw new InvalidOperationException("Invalid persisted journal facts.");
             var facts = new JournalFactsResponse(input.WalletId, Money(input.Amount), input.CategoryId,
@@ -99,20 +82,20 @@ internal static class JournalEndpoints
 
     private static async Task<IResult> AppendAsync(Guid organisationId, Guid id, ClaimsPrincipal user, JournalRequest request,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
-        AlizepDbContext db, CancellationToken ct)
+        IJournalRepository repository, IPostingRepository posting, CancellationToken ct)
     {
         try
         {
             var input = JournalInput.Parse(request, null);
             return await ledger.WriteAsync(organisationId, user, key, "journal.appended", new { id, input }, async cmd =>
             {
-                var group = await db.JournalGroups.FindAsync([organisationId, id], ct);
+                var group = await repository.FindGroupAsync(organisationId, id, ct);
                 if (group is null)
                     return Results.NotFound();
                 var resolved = input with { Source = input.Source ?? group.Source };
                 if (input.RefundOf is { } original)
                 {
-                    var category = await RefundCategoryAsync(db, cmd, id, original, input, ct);
+                    var category = await RefundCategoryAsync(repository, posting, cmd, id, original, input, ct);
                     if (category is null)
                         return Results.NotFound();
                     resolved = resolved with { CategoryId = category };
@@ -124,7 +107,7 @@ internal static class JournalEndpoints
                         return Invalid("source", "Supply a source for external identifiers.");
                     identities.Add((resolved.Source, resolved.ExternalId));
                 }
-                return await PublishAsync(db, cmd, group.Reference, group.Description, group.Source, null,
+                return await PublishAsync(repository, posting, cmd, group.Reference, group.Description, group.Source, null,
                     [resolved], identities, ct, group);
             }, ct);
         }
@@ -134,14 +117,13 @@ internal static class JournalEndpoints
         }
     }
 
-    private static async Task<Guid?> RefundCategoryAsync(AlizepDbContext db, LedgerCommand cmd, Guid groupId,
+    private static async Task<Guid?> RefundCategoryAsync(IJournalRepository repository, IPostingRepository posting, LedgerCommand cmd, Guid groupId,
         Guid original, JournalInput input, CancellationToken ct)
     {
         var org = cmd.Organisation.Id;
-        if (!await db.Journals.AnyAsync(x => x.OrganisationId == org && x.Id == original && x.GroupId == groupId, ct))
+        var version = await repository.OriginalAsync(org, groupId, original, cmd.Revision, ct);
+        if (version is null)
             return null;
-        var history = db.JournalVersions.AsNoTracking().Where(x => x.OrganisationId == org && x.Revision <= cmd.Revision);
-        var version = await history.Where(x => x.JournalId == original).OrderByDescending(x => x.Revision).FirstAsync(ct);
         if (version.EffectiveAt > input.EffectiveAt || version.Kind == "void")
             throw JournalProblem.Invalid("refundOf", "Select an active journal preceding this refund.");
         var facts = JsonSerializer.Deserialize<JournalInput>(version.Facts, JsonSerializerOptions.Web)
@@ -154,16 +136,12 @@ internal static class JournalEndpoints
                 (facts.Fees[index].CategoryId, facts.Fees[index].Amount),
             _ => throw JournalProblem.Invalid("refundOf", "Select the matching original event or fee.")
         };
-        var currency = await db.LedgerAccounts.Where(x => x.OrganisationId == org && x.Id == facts.WalletId)
-            .Select(x => x.Currency).SingleAsync(ct);
-        var wallet = await db.LedgerAccounts.FindAsync([org, input.WalletId], ct);
-        if (wallet is null)
+        var wallets = await posting.AccountsAsync(org, [facts.WalletId, input.WalletId], ct);
+        if (!wallets.TryGetValue(input.WalletId, out var wallet))
             return null;
-        if (wallet.Currency != currency)
+        if (wallet.Currency != wallets[facts.WalletId].Currency)
             throw JournalProblem.Invalid("walletId", "Refund in the original transaction currency.");
-        var refunded = await history.Where(x => x.RefundOf == original && x.FeeIndex == input.FeeIndex
-            && !history.Any(newer => newer.JournalId == x.JournalId && newer.Revision > x.Revision))
-            .SumAsync(x => x.RefundAmount, ct) ?? 0m;
+        var refunded = await repository.RefundedAsync(org, original, input.FeeIndex, cmd.Revision, ct);
         if (input.Amount > limit - refunded)
             throw JournalProblem.Conflict("refund_exceeds_original", "Amount exceeds the remaining refundable quantity.", "amount");
         return category;
@@ -171,7 +149,7 @@ internal static class JournalEndpoints
 
     private static async Task<IResult> CreateAsync(Guid organisationId, ClaimsPrincipal user, CreateJournalGroupRequest request,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
-        AlizepDbContext db, CancellationToken ct)
+        IJournalRepository repository, IPostingRepository posting, CancellationToken ct)
     {
         try
         {
@@ -210,7 +188,7 @@ internal static class JournalEndpoints
             }).ToArray();
             return await ledger.WriteAsync(organisationId, user, key, "journalGroup.created",
                 new { reference, description, source, externalId, events },
-                cmd => PublishAsync(db, cmd, reference, description, source, externalId, events, identities, ct), ct);
+                cmd => PublishAsync(repository, posting, cmd, reference, description, source, externalId, events, identities, ct), ct);
         }
         catch (JournalProblem problem)
         {
@@ -218,7 +196,7 @@ internal static class JournalEndpoints
         }
     }
 
-    private static async Task<IResult> PublishAsync(AlizepDbContext db, LedgerCommand cmd, string reference,
+    private static async Task<IResult> PublishAsync(IJournalRepository repository, IPostingRepository posting, LedgerCommand cmd, string reference,
         string? description, string? source, string? externalId, JournalInput[] events,
         HashSet<(string? Source, string? ExternalId)> identities,
         CancellationToken ct, JournalGroup? existingGroup = null)
@@ -227,17 +205,13 @@ internal static class JournalEndpoints
         var future = Array.FindIndex(events, x => x.EffectiveAt > cmd.RecordedAt);
         if (future >= 0)
             throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.").At(existingGroup is null ? future : null);
-        if (externalId is not null && await db.JournalGroups.AnyAsync(
-                x => x.OrganisationId == orgId && x.Source == source && x.ExternalId == externalId, ct))
+        if (externalId is not null && await repository.GroupExistsAsync(orgId, source!, externalId, ct))
             return Conflict("external_id_exists", "This source already used one of the external identifiers.");
         if (identities.Count != 0)
         {
             var sources = identities.Select(x => x.Source).Distinct().ToArray();
             var externalIds = identities.Select(x => x.ExternalId).Distinct().ToArray();
-            var candidates = await db.Journals.Where(x => x.OrganisationId == orgId
-                    && sources.Contains(x.Source) && externalIds.Contains(x.ExternalId))
-                .Select(x => new { x.Source, x.ExternalId }).ToArrayAsync(ct);
-            var existing = candidates.Select(x => (x.Source, x.ExternalId)).ToHashSet();
+            var existing = await repository.ExistingAsync(orgId, sources, externalIds, ct);
             var duplicate = Array.FindIndex(events, x => existing.Contains((x.Source, x.ExternalId)));
             if (duplicate >= 0)
                 throw JournalProblem.Conflict("external_id_exists", "This source already used the external identifier.",
@@ -247,12 +221,10 @@ internal static class JournalEndpoints
         var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)
             .Concat(x.CategoryId is { } category ? [category] : Array.Empty<Guid>())
             .Concat(x.DestinationWalletId is { } destination ? [destination] : Array.Empty<Guid>())).Distinct().ToArray();
-        var accounts = await db.LedgerAccounts.Where(x => x.OrganisationId == orgId && ids.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, ct);
+        var accounts = await posting.AccountsAsync(orgId, ids, ct);
         if (accounts.Count != ids.Length)
             return Results.NotFound();
-        var system = await db.LedgerAccounts.Where(x => x.OrganisationId == orgId && x.Code.StartsWith("SYS-"))
-            .ToDictionaryAsync(x => x.Role!, x => x.Id, ct);
+        var system = await posting.SystemAccountsAsync(orgId, ct);
         var revision = cmd.Revision + 1;
         var group = existingGroup ?? new JournalGroup
         {
@@ -260,15 +232,15 @@ internal static class JournalEndpoints
             Description = description, Source = source, ExternalId = externalId
         };
         if (existingGroup is null)
-            db.JournalGroups.Add(group);
-        var sequence = await db.Journals.Where(x => x.OrganisationId == orgId).MaxAsync(x => (long?)x.Sequence, ct) ?? 0;
+            repository.AddGroup(group);
+        var sequence = await repository.LastSequenceAsync(orgId, ct);
         var journals = new List<Guid>(events.Length);
         var changed = new HashSet<Guid> { group.Id };
         for (var index = 0; index < events.Length; index++)
         {
             var input = events[index];
             var wallet = accounts[input.WalletId];
-            var calc = await CalculateAsync(db, cmd, input, wallet, accounts, system, existingGroup is null ? index : null, ct);
+            var calc = await CalculateAsync(posting, cmd, input, wallet, accounts, system, existingGroup is null ? index : null, ct);
             var journal = new LedgerJournal
             {
                 OrganisationId = orgId, GroupId = group.Id, Sequence = ++sequence,
@@ -281,19 +253,20 @@ internal static class JournalEndpoints
                 EffectiveAt = input.EffectiveAt, Kind = input.Kind, Facts = JsonSerializer.Serialize(input, JsonSerializerOptions.Web)
             };
             var valuation = new JournalValuation { OrganisationId = orgId, VersionId = version.Id, Revision = revision };
-            db.Journals.Add(journal);
-            db.JournalVersions.Add(version);
-            db.JournalValuations.Add(valuation);
-            db.JournalEntries.AddRange(calc.Lines.Select((x, i) => new JournalEntry
+            repository.Append(journal, version, valuation, calc.Lines.Select((x, i) => new JournalEntry
             {
                 OrganisationId = orgId, ValuationId = valuation.Id, Ordinal = i + 1, AccountId = x.AccountId,
                 Currency = x.Currency, Native = x.Native, Book = x.Book, Economic = x.Economic,
                 RatePointId = x.RatePointId, StatementReference = x.StatementReference
-            }));
+            }).ToArray());
             wallet.SetPosition(calc.Position, input.EffectiveAt);
+            posting.SavePosition(wallet);
             if (input.DestinationWalletId is { } target)
+            {
                 accounts[target].SetPosition(calc.DestinationPosition
                     ?? throw new InvalidOperationException("The transfer did not return a destination position."), input.EffectiveAt);
+                posting.SavePosition(accounts[target]);
+            }
             journals.Add(journal.Id);
             changed.Add(journal.Id);
             changed.Add(wallet.Id);
@@ -305,7 +278,7 @@ internal static class JournalEndpoints
             changed.ToArray(), events.Min(x => x.EffectiveAt), $"/v1/organisations/{orgId}/{location}");
     }
 
-    private static async Task<JournalCalculator> CalculateAsync(AlizepDbContext db, LedgerCommand cmd, JournalInput input,
+    private static async Task<JournalCalculator> CalculateAsync(IPostingRepository posting, LedgerCommand cmd, JournalInput input,
         LedgerAccount wallet, Dictionary<Guid, LedgerAccount> accounts, Dictionary<string, Guid> system, int? index, CancellationToken ct)
     {
         try
@@ -335,7 +308,7 @@ internal static class JournalEndpoints
                 ValidateCategory(accounts[input.Fees[i].CategoryId], "expense", $"fees[{i}].categoryId");
             var (rate, ratePoint) = input.Kind == "exchange"
                 ? (input.Rate ?? 1m, (Guid?)null)
-                : await ResolveQuoteAsync(db, cmd, input, wallet, currency, baseCurrency, ct);
+                : await ResolveQuoteAsync(posting, cmd, input, wallet, currency, baseCurrency, ct);
             var position = new WalletPosition(wallet.Native!.Value, wallet.Book!.Value);
             var calc = new JournalCalculator(wallet.Id, currency, baseCurrency, position, system, rate, ratePoint);
             calc.Post(input, destination is null ? null : (destination.Id, destination.Currency!,
@@ -375,7 +348,7 @@ internal static class JournalEndpoints
             throw JournalProblem.Conflict("account_archived", "Restore the category before posting.", field);
     }
 
-    private static async Task<(decimal Rate, Guid? Point)> ResolveQuoteAsync(AlizepDbContext db, LedgerCommand cmd, JournalInput input,
+    private static async Task<(decimal Rate, Guid? Point)> ResolveQuoteAsync(IPostingRepository posting, LedgerCommand cmd, JournalInput input,
         LedgerAccount wallet, string currency, string baseCurrency, CancellationToken ct)
     {
         if (input.Kind is "openingFunds" or "openingDebt")
@@ -398,9 +371,7 @@ internal static class JournalEndpoints
             return (dealRate, null);
         if (input.Kind == "transfer" && input.Fees.Length == 0 && wallet.Native >= input.Amount)
             return (1m, null);
-        var quote = await RateEndpoints.Versions(db, cmd.Organisation.Id, cmd.Revision)
-            .Where(x => x.Currency == currency && x.Rate != null && x.EffectiveFrom <= input.EffectiveAt)
-            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(ct);
+        var quote = await posting.QuoteAsync(cmd.Organisation.Id, cmd.Revision, currency, input.EffectiveAt, ct);
         if (quote?.Rate is not { } scheduled)
             throw JournalProblem.Conflict("missing_rate", "No applicable exchange rate.");
         return (scheduled, quote.Id);

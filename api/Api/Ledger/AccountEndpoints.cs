@@ -1,9 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
-using Api.Data;
 using Api.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using static Api.Ledger.LedgerAdministration;
 
 namespace Api.Ledger;
@@ -37,7 +35,7 @@ internal static class AccountEndpoints
             var path = archive ? "/archive" : "/restore";
             var endpoint = group.MapPost("/{id:guid}" + path, (Guid organisationId, Guid id, ClaimsPrincipal user,
                 [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
-                AlizepDbContext db, CancellationToken ct) =>
+                IAccountRepository db, CancellationToken ct) =>
                 ledger.WriteAsync(organisationId, user, key, archive ? "account.archived" : "account.restored", id,
                     cmd => SetArchivedAsync(db, cmd, id, archive, ct), ct));
             Describe<AccountResponse>(endpoint, archive ? "ArchiveAccount" : "RestoreAccount", AuthConstants.ClerkAdmin);
@@ -45,7 +43,7 @@ internal static class AccountEndpoints
     }
 
     private static Task<IResult> ListAsync(Guid organisationId, ClaimsPrincipal user, LedgerAdministration ledger,
-        AlizepDbContext db, CancellationToken ct, Guid? after = null, long? revision = null, int limit = 50) =>
+        IAccountRepository db, CancellationToken ct, Guid? after = null, long? revision = null, int limit = 50) =>
         ledger.ReadAsync(organisationId, user, async (_, current) =>
         {
             if (limit is < 1 or > 100)
@@ -54,28 +52,23 @@ internal static class AccountEndpoints
                 return Invalid("revision", "Supply the revision returned by the first page.");
             if (revision.HasValue && current != revision)
                 return Stale();
-            var query = db.LedgerAccounts.AsNoTracking().Where(x => x.OrganisationId == organisationId);
-            if (after is { } cursor)
-            {
-                if (!await query.AnyAsync(x => x.Id == cursor, ct))
-                    return Invalid("after", "Use a cursor from this account list.");
-                query = query.Where(x => x.Id.CompareTo(cursor) > 0);
-            }
-            var rows = await query.OrderBy(x => x.Id).Take(limit + 1).ToListAsync(ct);
+            var rows = await db.PageAsync(organisationId, after, limit + 1, ct);
+            if (rows is null)
+                return Invalid("after", "Use a cursor from this account list.");
             return Results.Ok(new AccountPage(current, rows.Take(limit).Select(x => Response(x, current)).ToArray(),
-                rows.Count > limit ? rows[limit - 1].Id : null));
+                rows.Length > limit ? rows[limit - 1].Id : null));
         }, ct);
 
     private static Task<IResult> FindAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
-        LedgerAdministration ledger, AlizepDbContext db, CancellationToken ct) =>
+        LedgerAdministration ledger, IAccountRepository db, CancellationToken ct) =>
         ledger.ReadAsync(organisationId, user, async (_, revision) =>
         {
-            var account = await db.LedgerAccounts.FindAsync([organisationId, id], ct);
+            var account = await db.FindAsync(organisationId, id, ct);
             return account is null ? Results.NotFound() : Results.Ok(Response(account, revision));
         }, ct);
 
     private static Task<IResult> CreateAsync(Guid organisationId, ClaimsPrincipal user, CreateAccountRequest request,
-        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, AlizepDbContext db,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IAccountRepository db,
         CancellationToken ct)
     {
         var input = request with { Code = request.Code?.Trim().ToUpperInvariant() ?? "", Name = request.Name?.Trim() ?? "" };
@@ -83,7 +76,7 @@ internal static class AccountEndpoints
             cmd => CreateAccountAsync(db, cmd, input, ct), ct);
     }
 
-    private static async Task<IResult> CreateAccountAsync(AlizepDbContext db, LedgerCommand cmd,
+    private static async Task<IResult> CreateAccountAsync(IAccountRepository db, LedgerCommand cmd,
         CreateAccountRequest input, CancellationToken ct)
     {
         var org = cmd.Organisation;
@@ -108,7 +101,7 @@ internal static class AccountEndpoints
 
         if (input.ParentId is { } parentId)
         {
-            var parent = await db.LedgerAccounts.FindAsync([org.Id, parentId], ct);
+            var parent = await db.FindAsync(org.Id, parentId, ct);
             if (parent is null)
                 return Results.NotFound();
             if (parent.Archived)
@@ -116,8 +109,7 @@ internal static class AccountEndpoints
             if (parent.Kind != "group" || parent.Classification != input.Classification)
                 return Invalid("parentId", "The parent must be a group of the same classification.");
         }
-        var chart = db.LedgerAccounts.Where(x => x.OrganisationId == org.Id);
-        if (await chart.AnyAsync(x => x.Code == input.Code, ct))
+        if (await db.HasCodeAsync(org.Id, input.Code, ct))
             return Conflict("account_code_exists", "Account code already in use.");
         var account = new LedgerAccount
         {
@@ -128,34 +120,34 @@ internal static class AccountEndpoints
         if (input.Kind == "wallet")
             account.SetPosition(default);
         var created = new List<LedgerAccount> { account };
-        if (!await chart.AnyAsync(ct))
+        if (!await db.HasAccountsAsync(org.Id, ct))
             created.AddRange(SystemAccounts.Select(system => new LedgerAccount
             {
                 OrganisationId = org.Id, Code = system.Code, Name = system.Name, Kind = "category",
                 Classification = system.Classification, Role = system.Role, Currency = org.BaseCurrency
             }));
-        db.LedgerAccounts.AddRange(created);
+        db.AddAccounts(created);
         return cmd.Accept(account.Id, Response(account, cmd.Revision + 1), 201,
             created.Select(x => x.Id).ToArray(), location: $"/v1/organisations/{org.Id}/accounts/{account.Id}");
     }
 
-    private static async Task<IResult> SetArchivedAsync(AlizepDbContext db, LedgerCommand cmd,
+    private static async Task<IResult> SetArchivedAsync(IAccountRepository db, LedgerCommand cmd,
         Guid id, bool archive, CancellationToken ct)
     {
         var orgId = cmd.Organisation.Id;
-        var account = await db.LedgerAccounts.FindAsync([orgId, id], ct);
+        var account = await db.FindAsync(orgId, id, ct);
         if (account is null)
             return Results.NotFound();
         if (account.Archived == archive)
             return Conflict("account_state_conflict", "The account is already in that state.");
         if (archive && (SystemAccounts.Any(x => x.Role == account.Role)
             || account.Native.GetValueOrDefault() != 0 || account.Book.GetValueOrDefault() != 0
-            || await db.LedgerAccounts.AnyAsync(x => x.OrganisationId == orgId && x.ParentId == id && !x.Archived, ct)))
+            || await db.HasActiveChildrenAsync(orgId, id, ct)))
             return Conflict("account_in_use", "System accounts, nonempty wallets and groups with active children cannot be archived.");
         if (!archive && account.ParentId is { } parent &&
-            !await db.LedgerAccounts.AnyAsync(x => x.OrganisationId == orgId && x.Id == parent && !x.Archived, ct))
+            await db.FindAsync(orgId, parent, ct) is not { Archived: false })
             return Conflict("parent_archived", "Restore the parent first.");
-        account.Archived = archive;
+        db.SetArchived(account, archive);
         return cmd.Accept(id, Response(account, cmd.Revision + 1), changedIds: [id]);
     }
 

@@ -24,6 +24,19 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
     public DbSet<DailyMovementReport> DailyMovementReports => Set<DailyMovementReport>();
     public DbSet<DailyMovementRow> DailyMovementRows => Set<DailyMovementRow>();
 
+    internal async Task SaveStandaloneAsync(CancellationToken ct)
+    {
+        try
+        {
+            await SaveChangesAsync(ct);
+        }
+        finally
+        {
+            // Failed or cancelled standalone commands must not be flushed by another command in this scope.
+            ChangeTracker.Clear();
+        }
+    }
+
     protected override void OnModelCreating(ModelBuilder model)
     {
         LedgerModel.Configure(model);

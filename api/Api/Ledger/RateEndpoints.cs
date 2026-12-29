@@ -5,7 +5,6 @@ using System.Text.Json.Serialization;
 using Api.Data;
 using Api.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using static Api.Ledger.LedgerAdministration;
 
 namespace Api.Ledger;
@@ -29,13 +28,8 @@ internal static class RateEndpoints
         Describe<RateResponse>(group.MapPost("/confirm", ConfirmAsync), "ConfirmRate", AuthConstants.ClerkAdmin);
     }
 
-    internal static IQueryable<RatePoint> Versions(AlizepDbContext db, Guid orgId, long revision) =>
-        db.RatePoints.AsNoTracking().Where(x => x.OrganisationId == orgId && x.Revision <= revision
-            && !db.RatePoints.Any(next => next.OrganisationId == orgId
-                && next.PreviousId == x.Id && next.Revision <= revision));
-
     private static Task<IResult> ListAsync(Guid organisationId, ClaimsPrincipal user, LedgerAdministration ledger,
-        AlizepDbContext db, CancellationToken ct, string? currency = null, string? at = null, long? revision = null,
+        IRateRepository db, CancellationToken ct, string? currency = null, string? at = null, long? revision = null,
         Guid? after = null, int limit = 50) =>
         ledger.ReadAsync(organisationId, user, async (org, current) =>
         {
@@ -49,34 +43,24 @@ internal static class RateEndpoints
             if (currency is not null && (!Supported(currency) || currency == org.BaseCurrency))
                 return Invalid("currency", "Select a supported foreign currency.");
 
-            var rates = Versions(db, organisationId, selected).Where(x => x.Rate != null);
-            if (currency is not null)
-                rates = rates.Where(x => x.Currency == currency);
             if (at is not null)
             {
                 if (currency is null || after.HasValue || !TryInstant(at, out var instant))
                     return Invalid("at", "For a single quote supply currency and an offset timestamp without a cursor.");
-                var quote = await rates.Where(x => x.EffectiveFrom <= instant)
-                    .OrderByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(ct);
+                var quote = await db.QuoteAsync(organisationId, selected, currency, instant, ct);
                 return quote is null ? Conflict("missing_rate", "No applicable exchange rate.")
                     : Results.Ok(new RatePage(selected, [Response(quote)], null));
             }
 
-            if (after is { } cursor)
-            {
-                var last = await rates.SingleOrDefaultAsync(x => x.Id == cursor, ct);
-                if (last is null)
-                    return Invalid("after", "Use a cursor from the same schedule and revision.");
-                rates = rates.Where(x => x.EffectiveFrom > last.EffectiveFrom ||
-                    x.EffectiveFrom == last.EffectiveFrom && x.Id.CompareTo(cursor) > 0);
-            }
-            var rows = await rates.OrderBy(x => x.EffectiveFrom).ThenBy(x => x.Id).Take(limit + 1).ToListAsync(ct);
+            var rows = await db.PageAsync(organisationId, selected, currency, after, limit + 1, ct);
+            if (rows is null)
+                return Invalid("after", "Use a cursor from the same schedule and revision.");
             return Results.Ok(new RatePage(selected, rows.Take(limit).Select(Response).ToArray(),
-                rows.Count > limit ? rows[limit - 1].Id : null));
+                rows.Length > limit ? rows[limit - 1].Id : null));
         }, ct);
 
     private static Task<IResult> PreviewAsync(Guid organisationId, RateChangeRequest request, ClaimsPrincipal user,
-        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, AlizepDbContext db,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IRateRepository db,
         CancellationToken ct)
     {
         if (!TryInstant(request.EffectiveFrom, out var start))
@@ -96,63 +80,47 @@ internal static class RateEndpoints
             (cmd, preview) => Task.FromResult(preview.Error ?? cmd.Accept(cmd.Key, preview.Value!)), ct);
     }
 
-    private static async Task<(RatePreviewResponse? Value, IResult? Error)> PreparePreviewAsync(AlizepDbContext db,
+    private static async Task<(RatePreviewResponse? Value, IResult? Error)> PreparePreviewAsync(IRateRepository db,
         Organisation org, long revision, Guid previewId, string currency, DateTimeOffset start, decimal? rate,
         CancellationToken ct)
     {
         if (!Supported(currency) || currency == org.BaseCurrency)
             return (null, Invalid("currency", "Select a supported foreign currency."));
         // Rate history is append-only, so all reads at this revision see the same schedule.
-        var schedule = Versions(db, org.Id, revision).Where(x => x.Currency == currency && x.Rate != null);
-        var prior = await schedule.Where(x => x.EffectiveFrom <= start)
-            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(ct);
+        var prior = await db.QuoteAsync(org.Id, revision, currency, start, ct);
         if (rate is null && prior?.EffectiveFrom != start)
             return (null, Results.NotFound());
         if (prior?.EffectiveFrom == start && rate == prior.Rate)
             return (null, Conflict("rate_unchanged", "That rate point already has this value."));
-        var until = await schedule.Where(x => x.EffectiveFrom > start).MinAsync(x => (DateTimeOffset?)x.EffectiveFrom, ct);
-        var resulting = rate ?? await schedule.Where(x => x.EffectiveFrom < start)
-            .OrderByDescending(x => x.EffectiveFrom).Select(x => x.Rate).FirstOrDefaultAsync(ct);
+        var until = await db.NextAsync(org.Id, revision, currency, start, ct);
+        var resulting = rate ?? await db.BeforeAsync(org.Id, revision, currency, start, ct);
         return (new RatePreviewResponse(previewId, revision, currency, start, until,
             Format(prior?.Rate), Format(resulting), Format(rate)), null);
     }
 
     private static Task<IResult> ConfirmAsync(Guid organisationId, ConfirmRateRequest request, ClaimsPrincipal user,
-        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, AlizepDbContext db,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IRateRepository db, ILedgerStore store,
         CancellationToken ct) =>
         ledger.WriteAsync(organisationId, user, key, "rate.confirmed", request, async cmd =>
         {
-            var receipt = await db.LedgerReceipts.FindAsync([organisationId, cmd.Actor, request.PreviewId], ct);
+            var receipt = await store.ReceiptAsync(organisationId, cmd.Actor, request.PreviewId, ct);
             if (receipt?.Operation != PreviewOperation)
                 return Results.NotFound();
             var preview = JsonSerializer.Deserialize<RatePreviewResponse>(receipt.Response, JsonSerializerOptions.Web)
                 ?? throw new InvalidOperationException("Invalid persisted rate preview.");
             if (preview.Revision != cmd.Revision)
                 return Stale();
-            var used =
-                from entry in db.JournalEntries
-                join rate in db.RatePoints on new { entry.OrganisationId, Id = entry.RatePointId }
-                    equals new { rate.OrganisationId, Id = (Guid?)rate.Id }
-                join valuation in db.JournalValuations on new { entry.OrganisationId, Id = entry.ValuationId }
-                    equals new { valuation.OrganisationId, valuation.Id }
-                join version in db.JournalVersions on new { valuation.OrganisationId, Id = valuation.VersionId }
-                    equals new { version.OrganisationId, version.Id }
-                where entry.OrganisationId == organisationId && rate.Currency == preview.Currency
-                    && version.EffectiveAt >= preview.EffectiveFrom
-                    && (preview.EffectiveUntil == null || version.EffectiveAt < preview.EffectiveUntil)
-                select entry.Ordinal;
-            if (await used.AnyAsync(ct))
+            if (await db.HasPostingsAsync(organisationId, preview.Currency, preview.EffectiveFrom, preview.EffectiveUntil, ct))
                 return Conflict("replay_required", "Changing a rate used in a posted journal requires historical replay.");
             // Include retired versions here: reinstating a removed point extends the same chain.
-            var previous = await Versions(db, organisationId, cmd.Revision)
-                .SingleOrDefaultAsync(x => x.Currency == preview.Currency && x.EffectiveFrom == preview.EffectiveFrom, ct);
+            var previous = await db.VersionAtAsync(organisationId, cmd.Revision, preview.Currency, preview.EffectiveFrom, ct);
             var point = new RatePoint
             {
                 OrganisationId = organisationId, Currency = preview.Currency, EffectiveFrom = preview.EffectiveFrom,
                 Rate = preview.Rate is null ? null : LedgerMath.ParseRate(preview.Rate),
                 PreviousId = previous?.Id, Revision = cmd.Revision + 1
             };
-            db.RatePoints.Add(point);
+            db.Add(point);
             return cmd.Accept(point.Id, Response(point), changedIds: [point.Id], effectiveFrom: point.EffectiveFrom);
         }, ct);
 
