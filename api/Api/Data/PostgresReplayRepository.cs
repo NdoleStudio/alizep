@@ -56,18 +56,17 @@ internal sealed class PostgresReplayRepository(AlizepDbContext db) : IReplayRepo
             .Take(1001).ToArrayAsync(ct);
     }
 
-    public Task<ReplayMovement[]> PreviousMovementsAsync(Guid org, long revision, Guid[] journals, CancellationToken ct)
+    public Task<ReplayLine[]> PreviousLinesAsync(Guid org, long revision, Guid[] versions, CancellationToken ct)
     {
-        var versions = db.JournalVersions.Where(x => x.OrganisationId == org && x.Revision <= revision);
         var valuations = db.JournalValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
         return (from entry in db.JournalEntries
                 join valuation in valuations on entry.ValuationId equals valuation.Id
-                join version in versions on valuation.VersionId equals version.Id
-                where entry.OrganisationId == org && journals.Contains(version.JournalId)
-                    && !versions.Any(n => n.JournalId == version.JournalId && n.Revision > version.Revision)
-                    && !valuations.Any(n => n.VersionId == version.Id && n.Revision > valuation.Revision)
-                select entry).GroupBy(x => x.AccountId)
-            .Select(g => new ReplayMovement(g.Key, g.Sum(x => x.Native), g.Sum(x => x.Book))).ToArrayAsync(ct);
+                where entry.OrganisationId == org && versions.Contains(valuation.VersionId)
+                    && !valuations.Any(n => n.VersionId == valuation.VersionId && n.Revision > valuation.Revision)
+                orderby valuation.VersionId, entry.Ordinal
+                select new ReplayLine(valuation.VersionId, valuation.PolicyVersion, entry.Ordinal, entry.AccountId,
+                    entry.Currency, entry.Native, entry.Book, entry.Economic, entry.RatePointId, entry.StatementReference))
+            .ToArrayAsync(ct);
     }
 
     public void AddVersion(JournalVersion version) => db.JournalVersions.Add(version);

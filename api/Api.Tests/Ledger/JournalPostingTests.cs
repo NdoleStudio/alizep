@@ -239,6 +239,14 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var change = new { journalId = original, expectedVersion = group.GetProperty("revision").GetInt64(),
             replacement = sale with { amount = "101" } };
         var accepted = await Read(await Post(fresh, path + "/corrections", new { reason = "at limit", changes = new[] { change } }));
+        await using (var snapshot = database.CreateContext())
+        {
+            var revision = accepted.GetProperty("revision").GetInt64();
+            Assert.Equal(1, await snapshot.JournalValuations.CountAsync(x => x.OrganisationId == org && x.Revision == revision, Ct));
+            var corrected = await Read(await fresh.GetAsync(path + "/journals/" + original, Ct));
+            Assert.Equal(revision, corrected.GetProperty("revision").GetInt64());
+            Assert.Equal("99.00", (await Read(await fresh.GetAsync(path + "/accounts/" + source, Ct))).GetProperty("native").GetString());
+        }
         await AuthenticationTests.AssertProblem(await Post(fresh, path + "/groups?replay=true",
             new { reference = "too-early", journals = new[] { sale } }), HttpStatusCode.Conflict, "replay_requires_background");
         await Read(await Post(fresh, append, deposit), HttpStatusCode.Created);
