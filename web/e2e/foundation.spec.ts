@@ -1110,7 +1110,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
               },
             ],
           });
-          if (background && keys.length === 1)
+          if (background === true && keys.length === 1) return route.abort();
+          if (background && keys.length === (background === true ? 2 : 1))
             return route.fulfill({
               status: 409,
               json: {
@@ -1127,7 +1128,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
                 title: "Correction jobs are not configured.",
               },
             });
-          if (keys.length === (background ? 2 : 1)) return route.abort();
+          if (keys.length === (background ? 3 : 1)) return route.abort();
           if (background) return route.fulfill({ status: 202, json: job });
           return route.fulfill({ json: { revision: 11, journals: ["sale"] } });
         },
@@ -1158,8 +1159,12 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       expect(keys).toHaveLength(0);
       await dialog.getByRole("button", { name: "Confirm correction" }).click();
       if (background) {
+        if (background === true) {
+          await dialog.getByRole("button", { name: "Retry" }).click();
+        }
         await expect(dialog.getByText(/balances stay unchanged/)).toBeVisible();
-        expect(keys).toHaveLength(1);
+        expect(keys).toHaveLength(background === true ? 2 : 1);
+        expect(new Set(keys).size).toBe(1);
         await dialog.getByRole("button", { name: "Queue correction" }).click();
         if (background === "disabled") {
           await expect(
@@ -1175,8 +1180,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       await dialog.getByRole("button", { name: "Retry" }).click();
       await expect(dialog).toHaveCount(0);
       if (background) {
-        expect(keys[0]).not.toBe(keys[1]);
-        keys.shift();
+        expect(keys[1]).not.toBe(keys[2]);
+        keys.splice(0, 2);
         await expect(page.getByText(/128 journals processed/)).toBeVisible();
         await expect(page.getByText(/Posted Order 32/)).toHaveCount(0);
         phase = "failed";

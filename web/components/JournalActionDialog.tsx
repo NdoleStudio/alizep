@@ -127,10 +127,14 @@ export function JournalActionDialog({
     },
     onError: (error, command) => {
       if (
-        command.background &&
         error instanceof ApiError &&
-        error.status === 503 &&
-        error.code === "jobs_unavailable"
+        ((command.background &&
+          error.status === 503 &&
+          error.code === "jobs_unavailable") ||
+          (!command.background &&
+            "changes" in command.body &&
+            error.status === 409 &&
+            error.code === "replay_requires_background"))
       ) {
         setUncertain(false);
         return;
