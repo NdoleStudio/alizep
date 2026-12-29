@@ -53,6 +53,11 @@ internal sealed class PostgresRateRepository(AlizepDbContext db) : IRateReposito
              equals new { version.OrganisationId, version.Id }
          where entry.OrganisationId == org && rate.Currency == currency && version.EffectiveAt >= start
              && (until == null || version.EffectiveAt < until)
+             && version.Kind != "void"
+             && !db.JournalVersions.Any(n => n.OrganisationId == org && n.JournalId == version.JournalId
+                 && n.Revision > version.Revision)
+             && !db.JournalValuations.Any(n => n.OrganisationId == org && n.VersionId == valuation.VersionId
+                 && n.Revision > valuation.Revision)
          select entry.Ordinal).AnyAsync(ct);
 
     public void Add(RatePoint point) => db.RatePoints.Add(point);

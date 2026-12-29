@@ -83,6 +83,20 @@ export interface ConfirmRateRequest {
   previewId: string;
 }
 
+export interface CorrectionReceipt {
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  journals: string[];
+}
+
+export interface CorrectionRequest {
+  reason: string;
+  changes: JournalChange[];
+}
+
 export interface CreateAccountRequest {
   code: string;
   name: string;
@@ -186,6 +200,19 @@ export interface HttpValidationProblemDetails {
   traceId: string;
 }
 
+export interface JournalChange {
+  /** @format uuid */
+  journalId: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  expectedVersion: number | string;
+  /** @default false */
+  void?: boolean;
+  replacement?: null | JournalRequest;
+}
+
 export interface JournalEntryResponse {
   /** @format uuid */
   accountId: string;
@@ -286,6 +313,11 @@ export interface JournalPostingResponse {
    * @pattern ^-?(?:0|[1-9]\d*)$
    */
   revision: number | string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  version: number | string;
   /** @format date-time */
   effectiveAt: string;
   kind: string;
@@ -724,6 +756,182 @@ export class Api<
       this.request<MeResponse, ProblemDetails>({
         path: `/v1/me`,
         method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+  };
+  journals = {
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name CorrectJournals
+     * @request POST:/v1/organisations/{organisationId}/corrections
+     * @secure
+     */
+    correctJournals: (
+      organisationId: string,
+      data: CorrectionRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        CorrectionReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/corrections`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name CreateJournalGroup
+     * @request POST:/v1/organisations/{organisationId}/groups
+     * @secure
+     */
+    createJournalGroup: (
+      organisationId: string,
+      data: CreateJournalGroupRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalGroupReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/groups`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name ListJournalGroups
+     * @request GET:/v1/organisations/{organisationId}/groups
+     * @secure
+     */
+    listJournalGroups: (
+      organisationId: string,
+      query?: {
+        /** @format uuid */
+        after?: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+        /**
+         * @format int32
+         * @default 50
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        limit?: number | string;
+        reference?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalGroupPage,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/groups`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name AppendJournal
+     * @request POST:/v1/organisations/{organisationId}/groups/{id}/journals
+     * @secure
+     */
+    appendJournal: (
+      organisationId: string,
+      id: string,
+      data: JournalRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalGroupReceipt,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/groups/${id}/journals`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name GetJournalGroup
+     * @request GET:/v1/organisations/{organisationId}/groups/{id}
+     * @secure
+     */
+    getJournalGroup: (
+      organisationId: string,
+      id: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalGroupResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/groups/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Journals
+     * @name GetJournal
+     * @request GET:/v1/organisations/{organisationId}/journals/{id}
+     * @secure
+     */
+    getJournal: (
+      organisationId: string,
+      id: string,
+      query?: {
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        JournalPostingResponse,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/journals/${id}`,
+        method: "GET",
+        query: query,
         secure: true,
         format: "json",
         ...params,
@@ -1220,155 +1428,5 @@ export class Api<
           ...params,
         },
       ),
-  };
-  journals = {
-    /**
-     * No description
-     *
-     * @tags Journals
-     * @name CreateJournalGroup
-     * @request POST:/v1/organisations/{organisationId}/groups
-     * @secure
-     */
-    createJournalGroup: (
-      organisationId: string,
-      data: CreateJournalGroupRequest,
-      params: RequestParams = {},
-    ) =>
-      this.request<
-        JournalGroupReceipt,
-        HttpValidationProblemDetails | ProblemDetails
-      >({
-        path: `/v1/organisations/${organisationId}/groups`,
-        method: "POST",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Journals
-     * @name ListJournalGroups
-     * @request GET:/v1/organisations/{organisationId}/groups
-     * @secure
-     */
-    listJournalGroups: (
-      organisationId: string,
-      query?: {
-        /** @format uuid */
-        after?: string;
-        /**
-         * @format int64
-         * @pattern ^-?(?:0|[1-9]\d*)$
-         */
-        revision?: number | string;
-        /**
-         * @format int32
-         * @default 50
-         * @pattern ^-?(?:0|[1-9]\d*)$
-         */
-        limit?: number | string;
-        reference?: string;
-      },
-      params: RequestParams = {},
-    ) =>
-      this.request<
-        JournalGroupPage,
-        HttpValidationProblemDetails | ProblemDetails
-      >({
-        path: `/v1/organisations/${organisationId}/groups`,
-        method: "GET",
-        query: query,
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Journals
-     * @name AppendJournal
-     * @request POST:/v1/organisations/{organisationId}/groups/{id}/journals
-     * @secure
-     */
-    appendJournal: (
-      organisationId: string,
-      id: string,
-      data: JournalRequest,
-      params: RequestParams = {},
-    ) =>
-      this.request<
-        JournalGroupReceipt,
-        HttpValidationProblemDetails | ProblemDetails
-      >({
-        path: `/v1/organisations/${organisationId}/groups/${id}/journals`,
-        method: "POST",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Journals
-     * @name GetJournalGroup
-     * @request GET:/v1/organisations/{organisationId}/groups/{id}
-     * @secure
-     */
-    getJournalGroup: (
-      organisationId: string,
-      id: string,
-      params: RequestParams = {},
-    ) =>
-      this.request<
-        JournalGroupResponse,
-        HttpValidationProblemDetails | ProblemDetails
-      >({
-        path: `/v1/organisations/${organisationId}/groups/${id}`,
-        method: "GET",
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Journals
-     * @name GetJournal
-     * @request GET:/v1/organisations/{organisationId}/journals/{id}
-     * @secure
-     */
-    getJournal: (
-      organisationId: string,
-      id: string,
-      query?: {
-        /**
-         * @format int64
-         * @pattern ^-?(?:0|[1-9]\d*)$
-         */
-        revision?: number | string;
-      },
-      params: RequestParams = {},
-    ) =>
-      this.request<
-        JournalPostingResponse,
-        HttpValidationProblemDetails | ProblemDetails
-      >({
-        path: `/v1/organisations/${organisationId}/journals/${id}`,
-        method: "GET",
-        query: query,
-        secure: true,
-        format: "json",
-        ...params,
-      }),
   };
 }

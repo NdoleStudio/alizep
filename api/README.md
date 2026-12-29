@@ -7,9 +7,9 @@ organisation-scoped API-key creation, metadata listing, authentication and
 revocation. The sibling `web` is the static Next.js/Clerk React foundation.
 The API also exposes the ledger's account chart, versioned rate schedule, and
 forward journal posting for opening balances, collections and expenses.
-The API publishes per-account movement totals for completed days. Historical
-replay, cumulative balances, migration of legacy financial data, and background
-jobs are not implemented. This is not a production-ready deployment.
+The API publishes daily movements and supports bounded journal corrections,
+account statements and wallet valuations. Legacy financial imports and
+background jobs are not implemented. This is not a production-ready deployment.
 
 ## Accounts and exchange rates
 
@@ -115,8 +115,20 @@ remaining refundable quantity. The refund uses its own effective quote.
   `native` and `economic` values are preserved separately.
 
 Future-effective events are rejected. Posting before existing activity in the same wallet returns
-`409 replay_required`. Corrections and historical replay
-are not available in this slice.
+`409 replay_required` for new events. To replace or void existing events,
+send `POST /corrections` with an `Idempotency-Key`, a nonempty `reason`, and
+`changes` containing 1 to 50 distinct `journalId` values. Each change includes
+`expectedVersion` (the journal's `version`, not its valuation `revision`) and
+either `void: true` or a full `replacement` journal object. Provider identity
+and sequence remain fixed. Retained or revised refunds must still match the
+original currency, category, ordering and refundable quantity. Correct or
+void dependent refunds in the same command when necessary.
+
+The API prepares the connected wallet history in a revision-pinned snapshot
+outside the write lock and publishes balances, audit and new versions together.
+It conservatively includes later activity on both sides of transfers. If more
+than 1,000 journals are involved, `409 replay_requires_background` leaves the
+ledger unchanged. Read the old revision to inspect a voided posting.
 
 ## Account statements
 

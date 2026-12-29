@@ -1,0 +1,256 @@
+using System.Text.Json;
+using Api.Data;
+using Api.Reporting;
+
+namespace Api.Ledger;
+
+internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository journals, IPostingRepository posting,
+    IStatementRepository statements, IReplayRepository history, TimeProvider clock)
+{
+    internal sealed record Change(long ExpectedVersion, JournalInput? Replacement);
+    internal sealed record Position(WalletPosition Value, DateTimeOffset? Last);
+    internal sealed record Plan(DateTimeOffset Start, JournalVersion[] Versions, List<(JournalValuation, JournalEntry[])> Valuations,
+        Dictionary<Guid, Position> Positions, Guid[] Changed);
+    internal sealed record Preparation(Plan? Plan, IResult? Error);
+    private sealed class MissingReference : Exception;
+
+    public async Task<Preparation> PrepareAsync(Organisation org, long revision, Dictionary<Guid, Change> changes,
+        string reason, CancellationToken ct)
+    {
+        await using var snapshot = await store.BeginSnapshotAsync(ct);
+        try
+        {
+            if (await store.RevisionAsync(org.Id, ct) != revision)
+                return new(null, LedgerAdministration.Stale());
+            return new(await BuildAsync(org, revision, changes, reason, ct), null);
+        }
+        catch (MissingReference)
+        {
+            return new(null, Results.NotFound());
+        }
+        catch (JournalProblem error)
+        {
+            // Preserve receipt-first handling if another writer completed this command during preparation.
+            return new(null, error.Result);
+        }
+    }
+
+    private async Task<Plan> BuildAsync(Organisation org, long revision, Dictionary<Guid, Change> changes,
+        string reason, CancellationToken ct)
+    {
+        var versions = new Dictionary<Guid, JournalVersion>();
+        var originalAccounts = new Dictionary<Guid, HashSet<Guid>>();
+        var wallets = new HashSet<Guid>();
+        var changed = new HashSet<Guid>();
+        var start = DateTimeOffset.MaxValue;
+        var originals = new Dictionary<Guid, PublishedJournal>();
+        var replacements = new Dictionary<Guid, JournalInput?>();
+        foreach (var (id, change) in changes)
+        {
+            var original = await journals.ReadAsync(org.Id, id, revision, ct)
+                ?? throw new MissingReference();
+            var version = original.Version;
+            originals.Add(id, original);
+            if (version.Revision != change.ExpectedVersion)
+                throw JournalProblem.Conflict("stale_version", "The journal has been replaced. Refresh and try again.");
+            var prior = Parse(version.Facts);
+            originalAccounts.Add(id, original.Entries.Select(x => x.AccountId).Concat(Wallets(prior))
+                .Concat(prior.Fees.Select(x => x.CategoryId)).Append(prior.CategoryId ?? Guid.Empty).ToHashSet());
+            var replacement = change.Replacement;
+            if (replacement is not null)
+            {
+                if (replacement.EffectiveAt > clock.GetUtcNow())
+                    throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.");
+                if (replacement.RefundOf != prior.RefundOf || replacement.FeeIndex != prior.FeeIndex
+                    || prior.RefundOf.HasValue && replacement.Kind != prior.Kind)
+                    throw JournalProblem.Invalid("refundOf", "Corrections cannot redirect a refund to a different source.");
+                if (prior.RefundOf.HasValue)
+                    replacement = replacement with { CategoryId = prior.CategoryId };
+                if (replacement.Source is not null && replacement.Source != original.Journal.Source ||
+                    replacement.ExternalId is not null && replacement.ExternalId != original.Journal.ExternalId)
+                    throw JournalProblem.Invalid("externalId", "Corrections cannot change provider identity.");
+                replacement = replacement with { Source = original.Journal.Source, ExternalId = original.Journal.ExternalId };
+                wallets.UnionWith(Wallets(replacement));
+            }
+            replacements.Add(id, replacement);
+            wallets.UnionWith(Wallets(prior));
+            changed.UnionWith(original.Entries.Select(x => x.AccountId));
+            var effective = replacement?.EffectiveAt ?? version.EffectiveAt;
+            if (version.EffectiveAt < start) start = version.EffectiveAt;
+            if (effective < start) start = effective;
+            versions.Add(id, new JournalVersion
+            {
+                OrganisationId = org.Id, JournalId = id, Revision = revision + 1, SupersedesId = version.Id,
+                Reason = reason, Kind = replacement?.Kind ?? "void", EffectiveAt = effective,
+                RefundOf = replacement?.RefundOf, FeeIndex = replacement?.FeeIndex,
+                RefundAmount = replacement?.RefundOf is null ? null : replacement.Amount,
+                Facts = replacement is null ? "{}" : JsonSerializer.Serialize(replacement, JsonSerializerOptions.Web)
+            });
+        }
+
+        var evaluated = new HashSet<Guid>(changes.Keys);
+        await ValidateLinksAsync(org.Id, revision, originals, replacements, evaluated, ct);
+        var events = new Dictionary<Guid, ReplayEvent>();
+        var scanned = new HashSet<Guid>();
+        while (wallets.Count > scanned.Count)
+        {
+            var frontier = wallets.Except(scanned).ToArray();
+            scanned.UnionWith(frontier);
+            var candidates = await history.AffectedAsync(org.Id, revision, start, frontier, 1001, ct);
+            foreach (var item in candidates)
+            {
+                if (!events.TryAdd(item.JournalId, item)) continue;
+                if (evaluated.Add(item.JournalId) && evaluated.Count > 1000)
+                    throw JournalProblem.Conflict("replay_requires_background", "The affected history exceeds the synchronous replay limit.");
+                wallets.UnionWith(Wallets(Parse(item.Facts)));
+            }
+        }
+        changed.UnionWith(await history.PreviousAccountsAsync(org.Id, revision, events.Keys.ToArray(), ct));
+        foreach (var (id, version) in versions)
+        {
+            if (!events.TryGetValue(id, out var previous))
+                throw new InvalidOperationException("The journal is absent from its wallet history.");
+            changed.Add(id);
+            if (version.Kind == "void")
+                events.Remove(id);
+            else
+                events[id] = previous with { VersionId = version.Id, EffectiveAt = version.EffectiveAt,
+                    Facts = version.Facts, Kind = version.Kind, Version = version.Revision };
+        }
+        var ordered = events.Values.OrderBy(x => x.EffectiveAt).ThenBy(x => x.Sequence)
+            .Select(x => (Event: x, Input: Parse(x.Facts))).ToArray();
+        var ids = new HashSet<Guid>(wallets);
+        foreach (var (_, input) in ordered)
+        {
+            if (input.CategoryId is { } category) ids.Add(category);
+            ids.UnionWith(input.Fees.Select(x => x.CategoryId));
+        }
+        var chart = await posting.AccountsAsync(org.Id, ids.ToArray(), ct);
+        if (chart.Count != ids.Count)
+            throw new MissingReference();
+        var archived = chart.Values.Where(x => x.Archived).Select(x => x.Id).ToHashSet();
+        // Use detached calculation inputs so replay never changes archive state or tracked balances.
+        var accounts = chart.Values.ToDictionary(x => x.Id, x => new LedgerAccount
+        {
+            OrganisationId = org.Id, Id = x.Id, Code = x.Code, Name = x.Name, Kind = x.Kind,
+            Classification = x.Classification, Currency = x.Currency, Role = x.Role, ParentId = x.ParentId
+        });
+        var system = await posting.SystemAccountsAsync(org.Id, ct);
+        foreach (var wallet in wallets)
+        {
+            if (accounts[wallet].Kind != "wallet")
+                throw JournalProblem.Invalid("walletId", "Use a wallet account.");
+            var last = await history.LastBeforeAsync(org.Id, revision, wallet, start, ct);
+            var opening = last.HasValue
+                ? await statements.PositionAtAsync(org.Id, wallet, revision, last.Value, ct) : default;
+            accounts[wallet].RestorePosition(opening, last);
+        }
+        var valuations = new List<(JournalValuation, JournalEntry[])>();
+        foreach (var (item, input) in ordered)
+        {
+            if (originalAccounts.TryGetValue(item.JournalId, out var allowed))
+            {
+                var used = Wallets(input).Concat(input.Fees.Select(x => x.CategoryId)).Append(input.CategoryId ?? Guid.Empty);
+                if (used.Any(x => archived.Contains(x) && !allowed.Contains(x)))
+                    throw JournalProblem.Conflict("account_archived", "Restore the new account before using it.");
+            }
+            var wallet = accounts[input.WalletId];
+            var calc = await JournalEndpoints.CalculateAsync(posting, org.Id, revision, org.BaseCurrency, input,
+                wallet, accounts, system, null, ct);
+            wallet.SetPosition(calc.Position, input.EffectiveAt);
+            if (input.DestinationWalletId is { } target)
+                accounts[target].SetPosition(calc.DestinationPosition!.Value, input.EffectiveAt);
+            var valuation = new JournalValuation { OrganisationId = org.Id, VersionId = item.VersionId, Revision = revision + 1 };
+            var entries = calc.Lines.Select((x, i) => new JournalEntry
+            {
+                OrganisationId = org.Id, ValuationId = valuation.Id, Ordinal = i + 1, AccountId = x.AccountId,
+                Currency = x.Currency, Native = x.Native, Book = x.Book, Economic = x.Economic,
+                RatePointId = x.RatePointId, StatementReference = x.StatementReference
+            }).ToArray();
+            valuations.Add((valuation, entries));
+            changed.Add(item.JournalId);
+            changed.UnionWith(entries.Select(x => x.AccountId));
+        }
+        var positions = new Dictionary<Guid, Position>();
+        foreach (var id in wallets)
+        {
+            var account = accounts[id];
+            var value = new WalletPosition(account.Native!.Value, account.Book!.Value);
+            if (archived.Contains(id) && value != default)
+                throw JournalProblem.Conflict("account_archived", "Restore the wallet before leaving a nonzero position.");
+            positions.Add(id, new(value, account.LastEffectiveAt));
+        }
+        changed.UnionWith(wallets);
+        return new(start, versions.Values.ToArray(), valuations, positions, changed.ToArray());
+    }
+
+    private async Task ValidateLinksAsync(Guid org, long revision, Dictionary<Guid, PublishedJournal> originals,
+        Dictionary<Guid, JournalInput?> replacements, HashSet<Guid> evaluated, CancellationToken ct)
+    {
+        foreach (var sourceId in originals.Values.Select(x => x.Version.RefundOf ?? x.Journal.Id).Distinct())
+        {
+            var links = await history.RefundsAsync(org, revision, sourceId, ct);
+            if (links.Length == 0) continue;
+            var original = originals.GetValueOrDefault(sourceId) ?? await journals.ReadAsync(org, sourceId, revision, ct)
+                ?? throw new MissingReference();
+            if (evaluated.Add(sourceId) && evaluated.Count > 1000)
+                throw JournalProblem.Conflict("replay_requires_background", "Too many linked events.");
+            var source = replacements.TryGetValue(sourceId, out var replacement) ? replacement : Parse(original.Version.Facts);
+            var refunded = new Dictionary<int, decimal>();
+            foreach (var link in links)
+            {
+                if (evaluated.Add(link.JournalId) && evaluated.Count > 1000)
+                    throw JournalProblem.Conflict("replay_requires_background", "Too many linked events.");
+                var refund = replacements.TryGetValue(link.JournalId, out var updated) ? updated : Parse(link.Facts);
+                if (refund is null) continue;
+                if (source is null || source.EffectiveAt > refund.EffectiveAt ||
+                    source.EffectiveAt == refund.EffectiveAt && original.Journal.Sequence >= link.Sequence)
+                    throw LinkConflict();
+                var (category, maximum) = refund.Kind switch
+                {
+                    "customerRefund" when source.Kind == "collection" => (source.CategoryId, source.Amount),
+                    "providerRefund" when source.Kind == "expense" => (source.CategoryId, source.Amount),
+                    "feeRecovery" when refund.FeeIndex is { } i && i < source.Fees.Length =>
+                        (source.Fees[i].CategoryId, source.Fees[i].Amount),
+                    _ => throw LinkConflict()
+                };
+                var wallets = await posting.AccountsAsync(org, [source.WalletId, refund.WalletId], ct);
+                if (!wallets.TryGetValue(source.WalletId, out var from) || !wallets.TryGetValue(refund.WalletId, out var to))
+                    throw new MissingReference();
+                var index = refund.FeeIndex ?? -1;
+                var total = refunded.GetValueOrDefault(index) + refund.Amount;
+                if (category != refund.CategoryId || from.Currency != to.Currency || total > maximum)
+                    throw LinkConflict();
+                refunded[index] = total;
+            }
+        }
+    }
+
+    private static JournalProblem LinkConflict() => JournalProblem.Conflict("linked_refunds",
+        "Correct linked refunds together with their original amounts, categories and dates.");
+
+    public async Task<IResult> PublishAsync(LedgerCommand command, Preparation prepared, CancellationToken ct)
+    {
+        if (prepared.Error is not null) return prepared.Error;
+        var plan = prepared.Plan!;
+        var accounts = await posting.AccountsAsync(command.Organisation.Id, plan.Positions.Keys.ToArray(), ct);
+        foreach (var (id, position) in plan.Positions)
+        {
+            accounts[id].RestorePosition(position.Value, position.Last);
+            posting.SavePosition(accounts[id]);
+        }
+        foreach (var version in plan.Versions) history.AddVersion(version);
+        foreach (var (valuation, entries) in plan.Valuations) history.AddValuation(valuation, entries);
+        return command.Accept(command.Key, new CorrectionReceipt(command.Revision + 1,
+            plan.Versions.Select(x => x.JournalId).ToArray()), changedIds: plan.Changed, effectiveFrom: plan.Start);
+    }
+
+    private static JournalInput Parse(string facts) => JsonSerializer.Deserialize<JournalInput>(facts, JsonSerializerOptions.Web)
+        ?? throw new InvalidOperationException("Invalid journal facts.");
+
+    private static IEnumerable<Guid> Wallets(JournalInput input)
+    {
+        yield return input.WalletId;
+        if (input.DestinationWalletId is { } destination) yield return destination;
+    }
+}

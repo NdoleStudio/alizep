@@ -32,6 +32,13 @@ internal static class JournalModel
         });
         model.Entity<JournalVersion>(e =>
         {
+            e.Property(x => x.Reason).HasMaxLength(512);
+            e.HasAlternateKey(x => new { x.OrganisationId, x.JournalId, x.Id });
+            e.HasOne<JournalVersion>().WithMany()
+                .HasForeignKey(x => new { x.OrganisationId, x.JournalId, x.SupersedesId })
+                .HasPrincipalKey(x => new { x.OrganisationId, x.JournalId, x.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.OrganisationId, x.SupersedesId }).IsUnique();
             e.ToTable("JournalVersions", t => t.HasCheckConstraint("CK_JournalVersions_Refund", """
                 ("RefundOf" IS NULL AND "RefundAmount" IS NULL AND "FeeIndex" IS NULL
                     AND "Kind" NOT IN ('customerRefund', 'providerRefund', 'feeRecovery'))

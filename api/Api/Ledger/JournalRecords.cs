@@ -23,6 +23,8 @@ public sealed class LedgerJournal
 
 public sealed class JournalVersion
 {
+    public Guid? SupersedesId { get; init; }
+    public string? Reason { get; init; }
     public Guid? RefundOf { get; init; }
     public int? FeeIndex { get; init; }
     public decimal? RefundAmount { get; init; }

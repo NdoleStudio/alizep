@@ -22,7 +22,7 @@ public sealed record JournalGroupResponse(Guid Id, string Reference, string? Des
     string? ExternalId, Guid[] Journals);
 public sealed record JournalGroupItem(Guid Id, string Reference, string? Description);
 public sealed record JournalGroupPage(long Revision, JournalGroupItem[] Items, Guid? Next);
-public sealed record JournalPostingResponse(Guid Id, Guid GroupId, long Sequence, long Revision,
+public sealed record JournalPostingResponse(Guid Id, Guid GroupId, long Sequence, long Revision, long Version,
     DateTimeOffset EffectiveAt, string Kind, string? Source, string? ExternalId, JournalFactsResponse Facts,
     JournalEntryResponse[] Entries);
 public sealed record JournalFactsResponse(Guid WalletId, string Amount, Guid? CategoryId, string? BaseValue,
