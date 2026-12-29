@@ -173,6 +173,269 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("expense refunds and selected fee recoveries retain the original journal", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const group = { id: "order", reference: "Purchase", journals: ["expense"] };
+    const posted: unknown[] = [];
+    await page.route("https://api.alizep.test/**/groups**", (route) => {
+      const req = route.request();
+      if (req.method() === "GET")
+        return route.fulfill({
+          json: req.url().endsWith("/groups/order")
+            ? group
+            : { items: [group], next: null, revision: 3 },
+        });
+      posted.push(req.postDataJSON());
+      return route.fulfill({
+        status: 201,
+        json: {
+          id: "order",
+          revision: 3 + posted.length,
+          journals: [`returned-${posted.length}`],
+        },
+      });
+    });
+    await page.route("https://api.alizep.test/**/journals/expense", (route) =>
+      route.fulfill({
+        json: {
+          id: "expense",
+          groupId: "order",
+          effectiveAt: "2026-10-01T00:00:00Z",
+          kind: "expense",
+          version: 3,
+          revision: 3,
+          facts: {
+            amount: "30.00",
+            walletId: "cash",
+            categoryId: "cost",
+            fees: [
+              { categoryId: "one", amount: "1.00" },
+              { categoryId: "two", amount: "2.00" },
+            ],
+          },
+          entries: [
+            {
+              accountId: "cash",
+              native: "-30.00",
+              book: "-30.00",
+              currency: "XAF",
+              ordinal: 1,
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/accounts/cash", (route) =>
+      route.fulfill({
+        json: {
+          id: "cash",
+          name: "Cash",
+          currency: "XAF",
+          code: "BANK",
+          kind: "wallet",
+          archived: false,
+        },
+      }),
+    );
+    const dialog = page.getByRole("dialog");
+    await page.goto(
+      "/tests/browser/index.html?page=transactions&scenario=member",
+    );
+    await page.getByRole("button", { name: "Purchase" }).click();
+    await expect(dialog.getByText("cash", { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Refund|Recover fee|Void journal/ }),
+    ).toHaveCount(0);
+    await page.goto("/tests/browser/index.html?page=transactions");
+    for (const [choice, label, amount] of [
+      [/^Refund$/, "refund", "5.00"],
+      [/Recover fee 2/, "fee recovery", "1.50"],
+    ] as const) {
+      await page.getByRole("button", { name: "Purchase" }).click();
+      await dialog.getByRole("button", { name: choice }).click();
+      await dialog.getByLabel("Refund amount", { exact: false }).fill(amount);
+      await dialog.getByRole("button", { name: `Review ${label}` }).click();
+      await dialog.getByRole("button", { name: `Confirm ${label}` }).click();
+      await expect(dialog).toHaveCount(0);
+    }
+    expect(posted[0]).toMatchObject({
+      kind: "providerRefund",
+      walletId: "cash",
+      refundOf: "expense",
+      amount: "5.00",
+    });
+    expect(posted[0]).not.toHaveProperty("feeIndex");
+    expect(posted[1]).toMatchObject({
+      kind: "feeRecovery",
+      walletId: "cash",
+      refundOf: "expense",
+      feeIndex: 1,
+      amount: "1.50",
+    });
+  });
+  test("journal actions link refunds to their source and void the selected version only after review", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const group = { id: "order", reference: "Invoice A", journals: ["sale"] };
+    const other = {
+      id: "other",
+      reference: "Invoice B",
+      journals: ["other-sale"],
+    };
+    const requests: string[] = [];
+    await page.route("https://api.alizep.test/**/groups**", async (route) => {
+      const req = route.request();
+      if (req.method() === "GET")
+        return route.fulfill({
+          json: req.url().endsWith("/groups/order")
+            ? group
+            : req.url().endsWith("/groups/other")
+              ? other
+              : { items: [group, other], next: null, revision: 9 },
+        });
+      expect(req.url()).toContain("/groups/order/journals");
+      expect(req.postDataJSON()).toMatchObject({
+        kind: "customerRefund",
+        refundOf: "sale",
+        walletId: "cash",
+        amount: "4.25",
+      });
+      requests.push(req.headers()["idempotency-key"]);
+      if (requests.length === 1) return route.abort();
+      if (requests.length === 2)
+        return route.fulfill({
+          status: 201,
+          json: { id: "order", revision: 10, journals: [""] },
+        });
+      return route.fulfill({
+        status: 201,
+        json: { id: "order", revision: 10, journals: ["refund"] },
+      });
+    });
+    await page.route("https://api.alizep.test/**/journals/*sale", (route) =>
+      route.fulfill({
+        json: {
+          id: route.request().url().endsWith("/sale") ? "sale" : "other-sale",
+          groupId: route.request().url().endsWith("/sale") ? "order" : "other",
+          effectiveAt: "2026-10-01T00:00:00Z",
+          kind: "collection",
+          version: 3,
+          revision: 9,
+          facts: {
+            amount: "8.50",
+            walletId: "cash",
+            categoryId: "sales",
+            fees: [],
+          },
+          entries: [
+            {
+              accountId: "cash",
+              native: "8.50",
+              book: "8.50",
+              currency: "XAF",
+              ordinal: 1,
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/accounts/cash", (route) =>
+      route.fulfill({
+        json: {
+          id: "cash",
+          name: "Cash",
+          currency: "XAF",
+          code: "BANK",
+          kind: "wallet",
+          archived: false,
+        },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/corrections", (route) => {
+      const req = route.request();
+      const linked = req.postDataJSON().changes[0].journalId === "sale";
+      expect(req.postDataJSON()).toEqual({
+        reason: "Duplicate charge",
+        changes: [
+          {
+            journalId: linked ? "sale" : "other-sale",
+            expectedVersion: 3,
+            void: true,
+          },
+        ],
+      });
+      requests.push(req.headers()["idempotency-key"]);
+      if (linked)
+        return route.fulfill({
+          status: 409,
+          json: {
+            code: "linked_refunds",
+            title: "Correct linked refunds together",
+          },
+        });
+      return route.fulfill({
+        json: { revision: 11, journals: ["other-sale"] },
+      });
+    });
+    const dialog = page.getByRole("dialog");
+    for (const scenario of ["member", "admin"]) {
+      await page.goto(
+        `/tests/browser/index.html?page=transactions&scenario=${scenario}`,
+      );
+      await page.getByRole("button", { name: "Invoice A" }).click();
+      await expect(dialog.getByText("cash", { exact: true })).toBeVisible();
+      if (scenario === "member")
+        await expect(
+          dialog.getByRole("button", { name: /Refund|Void journal/ }),
+        ).toHaveCount(0);
+    }
+    await dialog
+      .getByRole("button", { name: "Refund", exact: true })
+      .click({ timeout: 5000 });
+    await dialog.getByLabel("Refund amount", { exact: false }).fill("4.25");
+    await dialog.getByRole("button", { name: "Review refund" }).click();
+    expect(requests).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Confirm refund" }).click();
+    await dialog.getByRole("button", { name: "Close for now" }).click();
+    await page.getByRole("button", { name: "Invoice B" }).click();
+    await expect(dialog.getByText("cash", { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Refund|Void journal/ }),
+    ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Resume" }).click();
+    await dialog.getByRole("button", { name: "Retry" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Posting could not be confirmed",
+    );
+    await dialog.getByRole("button", { name: "Retry" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(new Set(requests).size).toBe(1);
+    for (const invoice of ["Invoice A", "Invoice B"]) {
+      await page.getByRole("button", { name: invoice }).click();
+      await dialog.getByRole("button", { name: "Void journal" }).click();
+      await expect(
+        dialog.getByLabel("Reason", { exact: false }),
+      ).toHaveAttribute("maxlength", "512");
+      await dialog
+        .getByLabel("Reason", { exact: false })
+        .fill("Duplicate charge");
+      await dialog.getByRole("button", { name: "Review void" }).click();
+      expect(requests).toHaveLength(invoice === "Invoice A" ? 3 : 4);
+      await dialog.getByRole("button", { name: "Confirm void" }).click();
+      if (invoice === "Invoice A") {
+        await expect(
+          dialog.getByText("Correct linked refunds together"),
+        ).toBeVisible();
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+      }
+      await expect(dialog).toHaveCount(0);
+    }
+    expect(new Set(requests).size).toBe(3);
+  });
   test("daily reports keep the selected publication across pages and restrict publication", async ({
     page,
   }) => {
