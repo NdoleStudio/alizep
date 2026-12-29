@@ -1431,14 +1431,16 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
   }) => {
     await fixture(page);
     const valuations: string[] = [];
+    const pendingQuote = Promise.withResolvers<void>();
     await page.route(
       "https://api.alizep.test/**/accounts/cash/valuation?*",
-      (route) => {
+      async (route) => {
         const params = new URL(route.request().url()).searchParams;
         expect(params.get("revision")).toBe("7");
         const at = params.get("at")!;
         valuations.push(at);
-        if (at === "2026-10-01T12:00:00Z")
+        if (at === "2026-10-01T12:00:00Z") {
+          await pendingQuote.promise;
           return route.fulfill({
             status: 409,
             json: {
@@ -1446,6 +1448,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
               title: "No reporting quote is available at this instant.",
             },
           });
+        }
         return route.fulfill({
           json: {
             accountId: "cash",
@@ -1540,7 +1543,15 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(dialog.getByText("Market value: 273.60 XAF")).toBeVisible();
     await expect(dialog.getByText("Unrealised FX: 45.60 XAF")).toBeVisible();
     await at.fill("2026-10-01T12:00");
-    await value.click();
+    await value.focus();
+    await page.keyboard.press("Enter");
+    try {
+      await expect(dialog.getByText("Loading valuation…")).toBeVisible();
+      await expect(value).toBeFocused();
+      await page.keyboard.press("Enter");
+    } finally {
+      pendingQuote.resolve();
+    }
     await expect(dialog.getByText(/No reporting quote/)).toBeVisible();
     await expect(dialog.getByText("Market value: 273.60 XAF")).toHaveCount(0);
     expect(valuations).toEqual([
