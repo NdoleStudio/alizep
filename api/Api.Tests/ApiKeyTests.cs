@@ -23,6 +23,36 @@ public sealed class ApiKeyTests(PostgresFixture database)
     private static string Route(Guid id) => $"/v1/organisations/{id}/api-keys";
 
     [Fact]
+    public async Task Audit_history_is_admin_only_paged_and_excludes_key_material()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = NewOrg();
+        using var admin = app.ClerkClient(clerk);
+        var org = await Workspace(admin);
+        var created = await Create(admin, org);
+        using var key = KeyClient(app, created.Token);
+        using var member = app.ClerkClient(clerk, "member");
+        using var outsider = app.ClerkClient(NewOrg());
+        var other = await Workspace(outsider);
+        var path = $"/v1/organisations/{org}/audit-events";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await key.GetAsync(path, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(path, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync(path, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(path + "?limit=101", Ct)).StatusCode);
+        var first = await admin.GetFromJsonAsync<JsonElement>(path + "?limit=1", Ct);
+        var cursor = first.GetProperty("next").GetGuid();
+        var last = await admin.GetFromJsonAsync<JsonElement>($"{path}?after={cursor}&limit=1", Ct);
+        var rows = new[] { first, last }.Select(page => Assert.Single(page.GetProperty("items").EnumerateArray())).ToArray();
+        Assert.Equal(2, rows.Select(x => x.GetProperty("id").GetGuid()).Distinct().Count());
+        Assert.Contains(rows, x => x.GetProperty("action").GetString() == "key.created"
+            && x.GetProperty("targetId").GetGuid() == created.Key.Id);
+        Assert.Contains(rows, x => x.GetProperty("action").GetString() == "workspace.created");
+        Assert.DoesNotContain(created.Token, first.GetRawText() + last.GetRawText());
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await outsider.GetAsync($"/v1/organisations/{other}/audit-events?after={cursor}", Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task Creation_returns_random_secret_once_and_persists_only_hash_with_atomic_audit()
     {
         await using var factory = new FoundationFactory(database.ConnectionString);

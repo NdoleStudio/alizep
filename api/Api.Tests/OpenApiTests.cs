@@ -17,7 +17,7 @@ public sealed class OpenApiTests
         var root = document.RootElement;
         Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
         var paths = root.GetProperty("paths");
-        Assert.Equal(23, paths.EnumerateObject().Count());
+        Assert.Equal(24, paths.EnumerateObject().Count());
         Assert.False(paths.TryGetProperty("/internal/clerk/webhook", out _));
         Assert.All(paths.EnumerateObject(), path => Assert.StartsWith("/v1/", path.Name));
         var names = new HashSet<string>();
@@ -52,7 +52,7 @@ public sealed class OpenApiTests
         }
         Assert.Equal(new[] { "AppendJournal", "ArchiveAccount", "ConfirmRate", "CorrectJournals", "CreateAccount", "CreateApiKey",
             "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetAccountStatement", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
-            "GetJournalGroup", "GetMe", "GetOrganisation", "GetReportJob", "GetReportJobDay", "GetWalletValuation", "ListAccounts", "ListApiKeys", "ListJournalGroups",
+            "GetJournalGroup", "GetMe", "GetOrganisation", "GetReportJob", "GetReportJobDay", "GetWalletValuation", "ListAccounts", "ListApiKeys", "ListAuditEvents", "ListJournalGroups",
             "ListRates", "PreviewRate", "PublishDailyMovements", "RestoreAccount", "ResumeReportJob", "RevokeApiKey", "StartReportJob" },
             names.Order(StringComparer.Ordinal).ToArray());
         var components = root.GetProperty("components");
