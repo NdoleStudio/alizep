@@ -45,7 +45,7 @@ public sealed class ReportJobTests(PostgresFixture database)
             Assert.Equal(expected, response.StatusCode);
             return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         }
-        async Task Deliver(Guid id)
+        async Task Deliver(Guid id, Func<Task> afterFirst)
         {
             for (var i = 0; i < queue.Deliveries.Count && i < 30; i++)
             {
@@ -53,6 +53,13 @@ public sealed class ReportJobTests(PostgresFixture database)
                 if (message.JobId != id) continue;
                 await using var scope = host.Services.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(message, Ct);
+                if (message.Chunk == 0)
+                {
+                    var progress = await admin.GetFromJsonAsync<JsonElement>($"{root}/correction-jobs/{id}", Ct);
+                    Assert.Equal("queued", progress.GetProperty("state").GetString());
+                    Assert.Equal(1, progress.GetProperty("completedChunks").GetInt32());
+                    await afterFirst();
+                }
             }
             var status = await admin.GetFromJsonAsync<JsonElement>($"{root}/correction-jobs/{id}", Ct);
             Assert.Equal("completed", status.GetProperty("state").GetString());
@@ -69,7 +76,13 @@ public sealed class ReportJobTests(PostgresFixture database)
         var groupId = receipt.GetProperty("groupId").GetGuid();
         var original = receipt.GetProperty("journals")[0].GetGuid();
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{root}/groups/{groupId}", Ct)).StatusCode);
-        await Deliver(receipt.GetProperty("id").GetGuid());
+        await Deliver(receipt.GetProperty("id").GetGuid(), async () =>
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{root}/groups/{groupId}", Ct)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{root}/journals/{original}", Ct)).StatusCode);
+            var before = await admin.GetFromJsonAsync<JsonElement>($"{root}/accounts/{wallet}", Ct);
+            Assert.Equal("1500.00", before.GetProperty("native").GetString());
+        });
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"{root}/groups/{groupId}", Ct)).StatusCode);
         var duplicate = await Post("/correction-jobs/groups", group, HttpStatusCode.Conflict);
         Assert.Equal("external_id_exists", duplicate.GetProperty("code").GetString());
@@ -77,7 +90,15 @@ public sealed class ReportJobTests(PostgresFixture database)
         var append = $"/correction-jobs/groups/{groupId}/journals";
         var queued = await Post(append, refund, HttpStatusCode.Accepted);
         Assert.Equal(groupId, queued.GetProperty("groupId").GetGuid());
-        await Deliver(queued.GetProperty("id").GetGuid());
+        await Deliver(queued.GetProperty("id").GetGuid(), async () =>
+        {
+            var reserved = queued.GetProperty("journals")[0].GetGuid();
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"{root}/journals/{reserved}", Ct)).StatusCode);
+            var existing = await admin.GetFromJsonAsync<JsonElement>($"{root}/groups/{groupId}", Ct);
+            Assert.Equal(original, Assert.Single(existing.GetProperty("journals").EnumerateArray()).GetGuid());
+            var before = await admin.GetFromJsonAsync<JsonElement>($"{root}/accounts/{wallet}", Ct);
+            Assert.Equal("1510.00", before.GetProperty("native").GetString());
+        });
         var excessive = await Post(append, refund, HttpStatusCode.Conflict);
         Assert.Equal("refund_exceeds_original", excessive.GetProperty("code").GetString());
         var balance = await admin.GetFromJsonAsync<JsonElement>($"{root}/accounts/{wallet}", Ct);
