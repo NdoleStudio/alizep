@@ -144,6 +144,34 @@ It conservatively includes later activity on both sides of transfers. If more
 than 1,000 journals are involved, `409 replay_requires_background` leaves the
 ledger unchanged. Read the old revision to inspect a voided posting.
 
+## Explicit ledger workload
+
+From the repository root with the pinned .NET SDK and Docker, run the
+synthetic benchmark separately from normal CI:
+
+```powershell
+dotnet build api\Api.slnx -c Release --no-restore
+$env:ALIZEP_BENCHMARK_DAYS = '1'
+dotnet api\Api.Tests\bin\Release\net10.0\Api.Tests.dll -explicit only -class Api.Tests.Ledger.LedgerWorkloadTests -showLiveOutput -noColor
+```
+
+The explicit test creates two workspaces in disposable PostgreSQL. Each day
+per workspace seeds 1,000 sales as 40 groups of 25 sales, each with a
+collection, provider expense and both fees. The measured phase uses two
+writers per workspace posting individual sales, a concurrent account reader,
+then one backdated sale per workspace. It verifies journal counts and both
+wallet balances. HTTP samples include in-process API work; advisory-lock
+command duration includes the database round trip, not just time waiting
+for a lock. Both organisations finish seeding before measurements start;
+replay and verification run in separate phases after all readers and writers
+finish. Two replay samples are not a latency budget.
+
+The default is one day. Use `365` only on an isolated, adequately sized
+benchmark host: this creates 730,000 historical sales across two workspaces.
+Record host resources, database size, query plans, rows read and resource
+utilisation alongside results. Neither the small run nor a passing test
+establishes a production SLA.
+
 ## Account statements
 
 `GET /reports/wallet-overview` reads current active wallets at one workspace
