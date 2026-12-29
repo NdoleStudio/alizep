@@ -64,7 +64,7 @@ internal static class JournalModel
         model.Entity<CorrectionJob>(e =>
         {
             e.ToTable("CorrectionJobs", t => t.HasCheckConstraint("CK_CorrectionJobs_State",
-                "\"State\" IN ('queued','running','failed','completed') AND \"Attempts\" >= 0 AND \"Chunk\" >= 0 AND \"Dispatch\" >= 0 AND \"Evaluated\" >= 0"));
+                "\"State\" IN ('queued','running','failed','completed','preview') AND \"Attempts\" >= 0 AND \"Chunk\" >= 0 AND \"Dispatch\" >= 0 AND \"Evaluated\" >= 0"));
             e.HasKey(x => new { x.OrganisationId, x.Id });
             e.HasOne<ValuationBatch>().WithOne().HasForeignKey<CorrectionJob>(x => new { x.OrganisationId, x.Id })
                 .OnDelete(DeleteBehavior.Restrict);
@@ -112,6 +112,10 @@ internal static class JournalModel
                 .OnDelete(DeleteBehavior.Restrict);
             e.HasOne<RatePoint>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.RatePointId })
                 .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<ValuationBatch>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.ProposedRateId })
+                .OnDelete(DeleteBehavior.Restrict);
+            e.ToTable("JournalEntries", t => t.HasCheckConstraint("CK_JournalEntries_Quote",
+                "\"ProposedRateId\" IS NULL OR \"RatePointId\" IS NULL"));
             e.HasIndex(x => new { x.OrganisationId, x.AccountId, x.ValuationId });
             e.Property(x => x.Native).HasPrecision(22, 2);
             e.Property(x => x.Book).HasPrecision(22, 2);

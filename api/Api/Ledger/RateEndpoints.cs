@@ -13,6 +13,7 @@ public sealed record RateChangeRequest(string Currency, string EffectiveFrom, [p
 public sealed record ConfirmRateRequest(Guid PreviewId);
 public sealed record RateResponse(Guid Id, string Currency, DateTimeOffset EffectiveFrom, string? Rate, long Revision);
 public sealed record RatePage(long Revision, RateResponse[] Items, Guid? Next);
+public sealed record RateJobStatus(Guid Id, long SourceRevision, string State, int Evaluated, string? Failure, RatePreviewResponse? Preview);
 public sealed record RateWalletChange(Guid AccountId, string Currency, string NativeChange, string BookChange);
 public sealed record RateImpact(int JournalCount, string OperatingProfitChange, string RealisedFxChange, RateWalletChange[] Wallets);
 public sealed record RatePreviewResponse(Guid PreviewId, long Revision, string Currency,
@@ -25,10 +26,94 @@ internal static class RateEndpoints
     public static void MapRateEndpoints(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/v1/organisations/{organisationId:guid}/rates").WithTags("Rates");
+        Describe<CorrectionJobReceipt>(group.MapPost("/preview-jobs", QueuePreviewAsync), "QueueRatePreview", AuthConstants.ClerkAdmin, 202);
+        Describe<RateJobStatus>(group.MapGet("/preview-jobs/{id:guid}", ReadPreviewAsync), "GetRatePreviewJob", AuthConstants.ClerkAdmin);
+        Describe<RateResponse>(group.MapPost("/preview-jobs/{id:guid}/confirm", PublishPreviewAsync), "ConfirmRatePreviewJob", AuthConstants.ClerkAdmin);
         Describe<RatePage>(group.MapGet("", ListAsync), "ListRates", AuthConstants.FinancialRead);
         Describe<RatePreviewResponse>(group.MapPost("/preview", PreviewAsync), "PreviewRate", AuthConstants.ClerkAdmin);
         Describe<RateResponse>(group.MapPost("/confirm", ConfirmAsync), "ConfirmRate", AuthConstants.ClerkAdmin);
     }
+
+    private static async Task<IResult> QueuePreviewAsync(Guid organisationId, RateChangeRequest request, ClaimsPrincipal user,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IRateRepository rates,
+        ICorrectionJobRepository jobs, ICorrectionWorker worker, CancellationToken ct)
+    {
+        if (!TryInstant(request.EffectiveFrom, out var start))
+            return Invalid("effectiveFrom", "Supply an ISO instant with an explicit offset.");
+        decimal? rate;
+        try { rate = request.Rate is null ? null : LedgerMath.ParseRate(request.Rate); }
+        catch (Exception error) when (error is FormatException or ArgumentOutOfRangeException)
+        {
+            return Invalid("rate", "Use a positive decimal rate with up to 12 fractional digits.");
+        }
+        var currency = request.Currency;
+        Guid? created = null;
+        var result = await ledger.WriteAsync(organisationId, user, key, "ratePreview.requested",
+            new { currency, start, rate = Format(rate) }, async cmd =>
+            {
+                if (!worker.Enabled) return CorrectionEndpoints.Unavailable();
+                if (!Supported(currency) || currency == cmd.Organisation.BaseCurrency)
+                    return Invalid("currency", "Select a supported foreign currency.");
+                var prior = await rates.QuoteAsync(organisationId, cmd.Revision, currency, start, ct);
+                if (rate is null && prior?.EffectiveFrom != start) return Results.NotFound();
+                if (prior?.EffectiveFrom == start && prior.Rate == rate)
+                    return Conflict("rate_unchanged", "That rate point already has this value.");
+                var until = await rates.NextAsync(organisationId, cmd.Revision, currency, start, ct);
+                var previous = await rates.VersionAtAsync(organisationId, cmd.Revision, currency, start, ct);
+                var wallets = await rates.WalletsAsync(organisationId, currency, ct);
+                if (wallets.Length == 0 || cmd.Revision == 0)
+                    return Conflict("no_rate_dependencies", "Use a synchronous preview for this currency.");
+                var point = new RatePoint
+                {
+                    OrganisationId = organisationId, Currency = currency, EffectiveFrom = start,
+                    Rate = rate, Revision = cmd.Revision + 1, PreviousId = previous?.Id
+                };
+                var effective = rate.HasValue ? point : start == DateTimeOffset.MinValue ? null :
+                    await rates.QuoteAsync(organisationId, cmd.Revision, currency, start.AddTicks(-10), ct);
+                var progress = new ReplayProgress(start, [], [], [], wallets.ToHashSet(), [point.Id])
+                {
+                    Schedule = new(point, until, effective),
+                    Preview = new RatePreviewResponse(point.Id, cmd.Revision, currency, start, until, Format(prior?.Rate),
+                        Format(effective?.Rate), Format(rate), null)
+                };
+                var job = new CorrectionJob
+                {
+                    OrganisationId = organisationId, Id = point.Id, Actor = cmd.Actor, SourceRevision = cmd.Revision, RatePreview = true,
+                    CreatedAt = cmd.RecordedAt, DueAt = cmd.RecordedAt, Progress = JsonSerializer.Serialize(progress, JsonSerializerOptions.Web)
+                };
+                jobs.Add(job);
+                created = job.Id;
+                return cmd.Accept(job.Id, new CorrectionJobReceipt(job.Id, cmd.Revision), 202,
+                    location: $"/v1/organisations/{organisationId}/rates/preview-jobs/{job.Id}");
+            }, ct);
+        if (created.HasValue) await worker.DispatchAsync(organisationId, created.Value, ct);
+        return result;
+    }
+
+    private static Task<IResult> ReadPreviewAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
+        LedgerAdministration ledger, ICorrectionJobRepository jobs, CancellationToken ct) =>
+        ledger.ReadAsync(organisationId, user, async (_, current) =>
+        {
+            var job = await jobs.FindAsync(organisationId, id, ct);
+            if (job is null || !job.RatePreview || job.Actor != "clerk:" + user.FindFirstValue("sub")) return Results.NotFound();
+            var preview = job.State == "preview"
+                ? JsonSerializer.Deserialize<ReplayProgress>(job.Progress, JsonSerializerOptions.Web)?.Preview : null;
+            if (job.State == "preview" && current != job.SourceRevision) return Stale();
+            return Results.Ok(new RateJobStatus(id, job.SourceRevision, job.State, job.Evaluated, job.Failure, preview));
+        }, ct);
+
+    private static Task<IResult> PublishPreviewAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
+        [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, ICorrectionJobRepository jobs,
+        ICorrectionWorker worker, CancellationToken ct) =>
+        ledger.WriteAsync(organisationId, user, key, "ratePreview.confirmed", id, async cmd =>
+        {
+            if (!worker.Enabled) return CorrectionEndpoints.Unavailable();
+            var job = await jobs.FindAsync(organisationId, id, ct);
+            if (job is null || !job.RatePreview || job.Actor != cmd.Actor) return Results.NotFound();
+            if (job.SourceRevision != cmd.Revision) return Stale();
+            var point = await jobs.ConfirmRateAsync(organisationId, id, cmd.Actor, cmd.Revision, cmd.RecordedAt, ct);
+            return point is null ? Conflict("preview_not_ready", "Wait for a complete preview.") : cmd.Accept(id, Response(point));
+        }, ct);
 
     private static Task<IResult> ListAsync(Guid organisationId, ClaimsPrincipal user, LedgerAdministration ledger,
         IRateRepository db, CancellationToken ct, string? currency = null, string? at = null, long? revision = null,

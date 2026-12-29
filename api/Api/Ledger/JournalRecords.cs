@@ -66,5 +66,6 @@ public sealed class JournalEntry
     public required decimal Book { get; init; }
     public required decimal Economic { get; init; }
     public Guid? RatePointId { get; init; }
+    public Guid? ProposedRateId { get; init; }
     public string? StatementReference { get; init; }
 }

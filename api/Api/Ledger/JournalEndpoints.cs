@@ -83,7 +83,7 @@ internal static class JournalEndpoints
             return Results.Ok(new JournalPostingResponse(id, journal.GroupId, journal.Sequence, valuation.Revision!.Value, version.Revision,
                 version.EffectiveAt, version.Kind, journal.Source, journal.ExternalId, facts,
                 entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,
-                    x.Currency, Money(x.Native), Money(x.Book), Money(x.Economic), x.RatePointId, x.StatementReference)).ToArray()));
+                    x.Currency, Money(x.Native), Money(x.Book), Money(x.Economic), x.RatePointId ?? x.ProposedRateId, x.StatementReference)).ToArray()));
         }, ct);
 
     private static async Task<IResult> QueueAppendAsync(Guid organisationId, Guid id, ClaimsPrincipal user, JournalRequest request,

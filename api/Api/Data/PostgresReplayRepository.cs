@@ -65,7 +65,7 @@ internal sealed class PostgresReplayRepository(AlizepDbContext db) : IReplayRepo
                     && !valuations.Any(n => n.VersionId == valuation.VersionId && n.Revision > valuation.Revision)
                 orderby valuation.VersionId, entry.Ordinal
                 select new ReplayLine(valuation.VersionId, valuation.PolicyVersion, entry.Ordinal, entry.AccountId,
-                    entry.Currency, entry.Native, entry.Book, entry.Economic, entry.RatePointId, entry.StatementReference))
+                    entry.Currency, entry.Native, entry.Book, entry.Economic, entry.RatePointId ?? entry.ProposedRateId, entry.StatementReference))
             .ToArrayAsync(ct);
     }
 
