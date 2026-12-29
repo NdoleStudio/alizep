@@ -89,6 +89,18 @@ public sealed class JournalPostingTests(PostgresFixture database)
             HttpStatusCode.BadRequest, "validation_failed");
         await using var db = database.CreateContext();
         Assert.Equal(2, await db.Journals.CountAsync(x => x.OrganisationId == id, Ct));
+        var pinned = route + "&revision=" + result.GetProperty("revision").GetInt64();
+        await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "same-time",
+            journals = new[] { new { kind = "expense", walletId = wallet, categoryId = cost, effectiveAt = Later, amount = "6" } }
+        }), HttpStatusCode.Created);
+        var latest = await Read(await member.GetAsync(route, Ct));
+        Assert.Equal("450.00", latest.GetProperty("native").GetString());
+        Assert.Equal("225.00", latest.GetProperty("book").GetString());
+        Assert.Equal("270.00", latest.GetProperty("marketValue").GetString());
+        var historical = await Read(await member.GetAsync(pinned, Ct));
+        Assert.Equal(result.GetRawText(), historical.GetRawText());
     }
 
     [Fact]
