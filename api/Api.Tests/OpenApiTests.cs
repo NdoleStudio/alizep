@@ -17,7 +17,7 @@ public sealed class OpenApiTests
         var root = document.RootElement;
         Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
         var paths = root.GetProperty("paths");
-        Assert.Equal(26, paths.EnumerateObject().Count());
+        Assert.Equal(27, paths.EnumerateObject().Count());
         Assert.False(paths.TryGetProperty("/internal/clerk/webhook", out _));
         Assert.All(paths.EnumerateObject(), path => Assert.StartsWith("/v1/", path.Name));
         var names = new HashSet<string>();
@@ -30,7 +30,7 @@ public sealed class OpenApiTests
             var security = operation.GetProperty("security");
             var acceptsApiKey = name is "GetOrganisation" or "GetAccount" or "GetAccountStatement" or "ListAccounts" or "ListRates"
                 or "CreateJournalGroup" or "AppendJournal" or "GetJournal" or "GetJournalGroup" or "ListJournalGroups" or "GetDailyMovements"
-                or "GetMonthlyOperating" or "GetWalletOverview" or "GetWalletValuation" or "CorrectJournals" or "GetReportJob" or "GetReportJobDay";
+                or "GetMonthlyOperating" or "GetWalletOverview" or "GetWalletValuation" or "CorrectJournals" or "GetReportJob" or "GetReportJobDay" or "GetReportMonth";
             Assert.Equal(acceptsApiKey ? 2 : 1, security.GetArrayLength());
             Assert.Single(security[0].EnumerateObject());
             Assert.True(security[0].TryGetProperty("ClerkBearer", out _));
@@ -42,7 +42,7 @@ public sealed class OpenApiTests
             Assert.True(operation.GetProperty("responses").TryGetProperty("401", out _));
             if (name is "CreateAccount" or "ArchiveAccount" or "RestoreAccount" or "PreviewRate" or "ConfirmRate"
                 or "CreateJournalGroup" or "AppendJournal" or "PublishDailyMovements" or "CorrectJournals"
-                or "StartReportJob" or "ResumeReportJob")
+                or "StartReportJob" or "StartReportMonth" or "ResumeReportJob")
             {
                 var header = Assert.Single(operation.GetProperty("parameters").EnumerateArray(),
                     parameter => parameter.GetProperty("in").GetString() == "header");
@@ -52,8 +52,8 @@ public sealed class OpenApiTests
         }
         Assert.Equal(new[] { "AppendJournal", "ArchiveAccount", "ConfirmRate", "CorrectJournals", "CreateAccount", "CreateApiKey",
             "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetAccountStatement", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
-            "GetJournalGroup", "GetMe", "GetMonthlyOperating", "GetOrganisation", "GetReportJob", "GetReportJobDay", "GetWalletOverview", "GetWalletValuation", "ListAccounts", "ListApiKeys", "ListAuditEvents", "ListJournalGroups",
-            "ListRates", "PreviewRate", "PublishDailyMovements", "RestoreAccount", "ResumeReportJob", "RevokeApiKey", "StartReportJob" },
+            "GetJournalGroup", "GetMe", "GetMonthlyOperating", "GetOrganisation", "GetReportJob", "GetReportJobDay", "GetReportMonth", "GetWalletOverview", "GetWalletValuation", "ListAccounts", "ListApiKeys", "ListAuditEvents", "ListJournalGroups",
+            "ListRates", "PreviewRate", "PublishDailyMovements", "RestoreAccount", "ResumeReportJob", "RevokeApiKey", "StartReportJob", "StartReportMonth" },
             names.Order(StringComparer.Ordinal).ToArray());
         var components = root.GetProperty("components");
         var bearer = components.GetProperty("securitySchemes").GetProperty("ClerkBearer");

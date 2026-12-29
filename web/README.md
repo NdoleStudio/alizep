@@ -313,6 +313,9 @@ job. Members can follow progress by selecting the same day. The last published
 report stays visible until the replacement is ready.
 Monthly operating results use a complete set of daily publications at one
 revision. Select **View month** again to check for a newer complete report.
+With report jobs enabled, Admins can **Queue missing days** for a completed
+month. Progress tracks the accepted revision even if later postings arrive.
+Open a failed date in the daily report to inspect the job.
 
 In Accounts, open a wallet statement and enter a UTC instant to **Value
 wallet**. The valuation uses the displayed statement revision, independently

@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@clerk/react";
 import {
   Alert,
   Box,
@@ -8,8 +9,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { OperatingSummary } from "@/components/OperatingSummary";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { ApiError } from "@/lib/api";
@@ -20,6 +21,7 @@ export function MonthlyReport() {
   const api = useApi();
   const [month, setMonth] = useState("");
   const [selected, setSelected] = useState("");
+  const [commands] = useState(() => new Map<string, string>());
   const query = useQuery({
     queryKey: ["monthly", id, selected],
     enabled: !!selected,
@@ -66,6 +68,9 @@ export function MonthlyReport() {
           View month
         </Button>
       </Stack>
+      {selected && (
+        <MonthDispatch key={selected} month={selected} commands={commands} />
+      )}
       {query.isFetching && (
         <Typography role="status">Loading monthly results…</Typography>
       )}
@@ -139,6 +144,120 @@ export function MonthlyReport() {
           </>
         )
       )}
+    </Stack>
+  );
+}
+
+function MonthDispatch({
+  month,
+  commands,
+}: {
+  month: string;
+  commands: Map<string, string>;
+}) {
+  const { id } = useWorkspace();
+  const admin = useAuth().orgRole === "org:admin";
+  const client = useQueryClient();
+  const api = useApi();
+  const [revision, setRevision] = useState<string | number>();
+  const status = useQuery({
+    queryKey: ["month-jobs", id, month, revision],
+    queryFn: async ({ signal }) =>
+      (await api.reports.getReportMonth(id, { month, revision }, { signal }))
+        .data,
+    refetchInterval: ({ state }) =>
+      state.data?.enabled && Number(state.data.pending) > 0 ? 5000 : false,
+  });
+  const current = status.data;
+  const complete =
+    !!current && String(current.days) === String(current.published);
+  useEffect(() => {
+    if (complete)
+      void client.invalidateQueries({ queryKey: ["monthly", id, month] });
+  }, [client, complete, id, month]);
+  const start = useMutation({
+    mutationFn: async () => {
+      const key = commands.get(month) ?? crypto.randomUUID();
+      commands.set(month, key);
+      const receipt = (
+        await api.reports.startReportMonth(
+          id,
+          { month },
+          { headers: { "Idempotency-Key": key } },
+        )
+      ).data;
+      if (receipt?.month !== month || receipt.sourceRevision == null)
+        throw new Error("Incomplete month receipt");
+      return receipt;
+    },
+    onSuccess: async (receipt) => {
+      commands.delete(month);
+      setRevision(receipt.sourceRevision);
+      await client.invalidateQueries({ queryKey: ["month-jobs", id, month] });
+    },
+    onError: async (error) => {
+      if (
+        error instanceof ApiError &&
+        ((error.status >= 400 && error.status < 500 && error.status !== 408) ||
+          error.code === "jobs_unavailable")
+      ) {
+        commands.delete(month);
+        await status.refetch();
+      }
+    },
+  });
+  const retry = commands.has(month);
+  if (status.isError)
+    return (
+      <Alert
+        severity="warning"
+        action={<Button onClick={() => void status.refetch()}>Retry</Button>}
+      >
+        Could not load month progress.
+      </Alert>
+    );
+  if (!current || (!current.enabled && !retry)) return null;
+  const missing =
+    Number(current.published) +
+      Number(current.pending) +
+      current.failed.length <
+    Number(current.days);
+  return (
+    <Stack spacing={1} sx={{ alignItems: "flex-start" }}>
+      <Typography role="status" variant="body2">
+        {current.published} of {current.days} days published · {current.pending}{" "}
+        pending · Revision {current.sourceRevision}
+      </Typography>
+      {current.failed.length > 0 && (
+        <Alert severity="warning">
+          Failed days: {current.failed.join(", ")}. Open each day to check its
+          job.
+        </Alert>
+      )}
+      {start.isError && (
+        <Alert severity="error">
+          {retry
+            ? "Could not confirm the month request. Retry with the same key."
+            : start.error instanceof ApiError
+              ? Object.values(start.error.fieldErrors).flat().join(" ") ||
+                start.error.message
+              : "Could not queue the month."}
+        </Alert>
+      )}
+      {admin &&
+        (retry ||
+          missing ||
+          String(current.sourceRevision) !==
+            String(current.ledgerRevision)) && (
+          <Button disabled={start.isPending} onClick={() => start.mutate()}>
+            {retry
+              ? "Retry month request"
+              : String(current.sourceRevision) !==
+                  String(current.ledgerRevision)
+                ? "Queue latest revision"
+                : "Queue missing days"}
+          </Button>
+        )}
     </Stack>
   );
 }

@@ -475,6 +475,56 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     }
     expect(new Set(requests).size).toBe(3);
   });
+  test("monthly dispatch retries one command and tracks its revision after ledger changes", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const keys: string[] = [];
+    const month = "2026-02";
+    await page.route(
+      "https://api.alizep.test/**/reports/monthly-operating**",
+      (route) => route.fulfill({ status: 404, json: { title: "Not found" } }),
+    );
+    await page.route(
+      "https://api.alizep.test/**/reports/jobs/month**",
+      (route) => {
+        const req = route.request();
+        if (req.method() === "POST") {
+          expect(req.postDataJSON()).toEqual({ month });
+          keys.push(req.headers()["idempotency-key"]);
+          if (keys.length === 1) return route.abort();
+          return route.fulfill({
+            status: 202,
+            json: { month, sourceRevision: 7, created: 26 },
+          });
+        }
+        const pinned = new URL(req.url()).searchParams.get("revision") === "7";
+        return route.fulfill({
+          json: {
+            enabled: true,
+            days: 28,
+            sourceRevision: 7,
+            ledgerRevision: pinned ? 8 : 7,
+            published: 2,
+            pending: pinned ? 25 : 0,
+            failed: pinned ? ["2026-02-13"] : [],
+          },
+        });
+      },
+    );
+    await page.goto("/tests/browser/index.html?page=reports&scenario=admin");
+    await page.getByLabel("Report month").fill(month);
+    await page.getByRole("button", { name: "View month" }).click();
+    await page.getByRole("button", { name: "Queue missing days" }).click();
+    await page.getByRole("button", { name: "Retry month request" }).click();
+    await expect(
+      page.getByText(/2 of 28 days published.*25 pending.*Revision 7/),
+    ).toBeVisible();
+    await expect(page.getByText(/Failed days: 2026-02-13/)).toBeVisible();
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[0]).toBe(keys[1]);
+  });
   test("monthly reporting distinguishes incomplete coverage from a complete older revision", async ({
     page,
   }) => {
@@ -485,6 +535,21 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       profit: "68.00",
       realisedFx: "-2.00",
     };
+    await page.route(
+      "https://api.alizep.test/**/reports/jobs/month**",
+      (route) =>
+        route.fulfill({
+          json: {
+            enabled: true,
+            days: 28,
+            sourceRevision: 5,
+            ledgerRevision: 5,
+            published: 0,
+            pending: 0,
+            failed: [],
+          },
+        }),
+    );
     await page.route(
       "https://api.alizep.test/**/reports/monthly-operating**",
       (route) => {
@@ -519,6 +584,9 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     ).toBeVisible();
     await expect(page.getByText("68.00 XAF", { exact: true })).toBeVisible();
     await expect(page.getByText("2026-02-28")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Queue missing days" }),
+    ).toHaveCount(0);
     await noOverflow(page);
   });
   test("daily reports switch to synchronous publication when dispatch is disabled", async ({

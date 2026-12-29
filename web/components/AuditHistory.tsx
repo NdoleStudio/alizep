@@ -23,6 +23,7 @@ const labels = new Map([
   ["rate.confirmed", "Exchange rate confirmed"],
   ["dailyMovements.published", "Daily report published"],
   ["reportJob.requested", "Report queued"],
+  ["reportMonth.requested", "Monthly reports requested"],
   ["reportJob.resumed", "Report resumed"],
   ["reportJob.completed", "Background report completed"],
 ]);
