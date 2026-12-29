@@ -230,20 +230,24 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       },
     );
     await page.goto("/tests/browser/index.html?page=accounts&scenario=member");
-    await page
-      .getByRole("button", { name: "View statement for Cash wallet" })
-      .click({ timeout: 5000 });
+    const trigger = page.getByRole("button", {
+      name: "View statement for Cash wallet",
+    });
+    await trigger.focus();
+    await trigger.press("Enter");
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText("Payment A")).toBeVisible();
     await dialog.getByRole("button", { name: "Load more entries" }).click();
     await expect(dialog.getByText("Payment B")).toBeVisible();
     await expect(dialog.getByText("Payment A")).toBeVisible();
+    await expect(dialog.getByText("20.00 NGN", { exact: true })).toHaveCount(2);
     await expect(
-      dialog.getByText("20.00 NGN", { exact: true }).first(),
+      dialog.getByText("10.00 XAF book", { exact: true }),
     ).toBeVisible();
     await noOverflow(page);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
   });
   test("account chart preserves exact values and restricts changes to admins", async ({
     page,
