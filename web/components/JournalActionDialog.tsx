@@ -27,6 +27,7 @@ import type {
   JournalPostingResponse,
   JournalRequest,
   CorrectionRequest,
+  CorrectionJobReceipt,
 } from "@/lib/generated/api";
 
 export type JournalAction = {
@@ -41,16 +42,19 @@ type Command = {
   key: string;
   body: JournalRequest | CorrectionRequest;
   replay?: boolean;
+  background?: boolean;
 };
 
 export function JournalActionDialog({
   action,
   close,
   onSuccess,
+  onQueued,
 }: {
   action: JournalAction;
   close: () => void;
   onSuccess: (revision: number | string) => void;
+  onQueued: (receipt: CorrectionJobReceipt) => void;
 }) {
   const { id, baseCurrency } = useWorkspace();
   const { journal, kind } = action;
@@ -84,8 +88,18 @@ export function JournalActionDialog({
         .data,
   });
   const save = useMutation({
-    mutationFn: async ({ key, body, replay }: Command) => {
+    mutationFn: async ({ key, body, replay, background }: Command) => {
       const params = { headers: { "Idempotency-Key": key } };
+      if (background && "changes" in body) {
+        const { data } = await api.journals.startCorrectionJob(
+          id,
+          body,
+          params,
+        );
+        if (!data?.id || data.sourceRevision == null)
+          throw new Error("Incomplete correction receipt");
+        return data;
+      }
       const result =
         "changes" in body
           ? await api.journals.correctJournals(id, body, params)
@@ -121,6 +135,10 @@ export function JournalActionDialog({
         setUncertain(true);
     },
     onSuccess: (revision) => {
+      if (typeof revision === "object") {
+        onQueued(revision);
+        return;
+      }
       for (const name of [
         "accounts",
         "transactions",
@@ -146,6 +164,14 @@ export function JournalActionDialog({
       </Alert>
     );
   const voiding = kind === "void";
+  const needsBackground =
+    review &&
+    "changes" in review.body &&
+    !review.background &&
+    !uncertain &&
+    save.error instanceof ApiError &&
+    save.error.status === 409 &&
+    save.error.code === "replay_requires_background";
   const needsReplay =
     review &&
     !("changes" in review.body) &&
@@ -489,7 +515,13 @@ export function JournalActionDialog({
               change realised FX.
             </Alert>
           )}
-          {save.isError && !needsReplay && (
+          {(needsBackground || review?.background) && (
+            <Alert severity="info">
+              This correction needs background processing. Published balances
+              stay unchanged until the entire correction succeeds.
+            </Alert>
+          )}
+          {save.isError && !needsReplay && !needsBackground && (
             <Alert severity="error">
               {uncertain
                 ? "Posting could not be confirmed. Retry the same command."
@@ -524,18 +556,22 @@ export function JournalActionDialog({
             }
             disabled={save.isPending}
             onClick={() => {
-              const command = needsReplay
-                ? { ...review, key: crypto.randomUUID(), replay: true }
-                : review;
+              const command = needsBackground
+                ? { ...review, key: crypto.randomUUID(), background: true }
+                : needsReplay
+                  ? { ...review, key: crypto.randomUUID(), replay: true }
+                  : review;
               setReview(command);
               save.mutate(command);
             }}
           >
             {uncertain
               ? "Retry"
-              : needsReplay || review.replay
-                ? "Post and recalculate"
-                : `Confirm ${label}`}
+              : needsBackground || review.background
+                ? "Queue correction"
+                : needsReplay || review.replay
+                  ? "Post and recalculate"
+                  : `Confirm ${label}`}
           </Button>
         ) : (
           <Button

@@ -310,6 +310,12 @@ and idempotency key cover the entire correction, up to 50 journals.
 Refunds and fee recoveries accept an optional UTC time. Leaving it blank
 uses the instant you open review. If the wallet has later activity, choose
 **Post and recalculate** to confirm historical replay explicitly.
+If a correction exceeds the immediate replay limit, **Queue correction**
+submits it separately on installations with correction workers enabled.
+Acceptance does not update balances. Track the job in Transactions or use
+**Find a background correction** with its ID. Admins can also find IDs in
+Settings audit history and resume exhausted deliveries. A stale revision
+requires a new review against the latest journal versions.
 Reports shows
 the last published daily movements for a workspace-local day, with the
 source and ledger revisions displayed separately. Admins can publish a
