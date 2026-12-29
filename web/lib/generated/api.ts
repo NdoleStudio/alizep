@@ -425,6 +425,29 @@ export interface StatementItem {
   runningBook: string;
 }
 
+export interface WalletValuation {
+  /** @format uuid */
+  accountId: string;
+  currency: string;
+  baseCurrency: string;
+  /** @format date-time */
+  at: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  /** @format date-time */
+  recordedAt: string | null;
+  native: string;
+  book: string;
+  /** @format uuid */
+  ratePointId: string | null;
+  rate: string | null;
+  marketValue: string;
+  unrealisedFx: string;
+}
+
 export type QueryParamsType = Record<string | number, any>;
 export type ResponseFormat = keyof Omit<Body, "body" | "bodyUsed">;
 
@@ -741,6 +764,39 @@ export class Api<
         HttpValidationProblemDetails | ProblemDetails
       >({
         path: `/v1/organisations/${organisationId}/accounts/${id}/statement`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetWalletValuation
+     * @request GET:/v1/organisations/{organisationId}/accounts/{id}/valuation
+     * @secure
+     */
+    getWalletValuation: (
+      organisationId: string,
+      id: string,
+      query: {
+        at: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        WalletValuation,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/accounts/${id}/valuation`,
         method: "GET",
         query: query,
         secure: true,

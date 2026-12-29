@@ -51,6 +51,72 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Reporting_quote_values_the_wallet_without_changing_its_book_or_posting_fx()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        using var member = app.ClerkClient(clerk, "member");
+        var id = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "NGN");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        var group = await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "valuation",
+            journals = new object[]
+            {
+                new { kind = "openingFunds", walletId = wallet, effectiveAt = Start, amount = "656", baseValue = "328" },
+                new { kind = "expense", walletId = wallet, categoryId = cost, effectiveAt = Later, amount = "200", rate = "0.5" }
+            }
+        }), HttpStatusCode.Created);
+        var route = path + $"/accounts/{wallet}/valuation?at={Later}";
+        await AuthenticationTests.AssertProblem(await member.GetAsync(route, Ct), HttpStatusCode.Conflict, "missing_rate");
+        var preview = await Read(await Post(admin, path + "/rates/preview", new { currency = "NGN", effectiveFrom = Later, rate = "0.6" }));
+        var quote = await Read(await Post(admin, path + "/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() }));
+        var account = path + "/accounts/" + wallet;
+        var before = await Read(await admin.GetAsync(account, Ct));
+        var result = await Read(await member.GetAsync(route, Ct));
+        Assert.Equal("456.00", result.GetProperty("native").GetString());
+        Assert.Equal("228.00", result.GetProperty("book").GetString());
+        Assert.Equal("273.60", result.GetProperty("marketValue").GetString());
+        Assert.Equal("45.60", result.GetProperty("unrealisedFx").GetString());
+        Assert.Equal(quote.GetProperty("id").GetGuid(), result.GetProperty("ratePointId").GetGuid());
+        Assert.Equal(before.GetRawText(), (await Read(await admin.GetAsync(account, Ct))).GetRawText());
+        await AuthenticationTests.AssertProblem(await member.GetAsync(route + "&revision=" + group.GetProperty("revision").GetInt64(), Ct),
+            HttpStatusCode.Conflict, "missing_rate");
+        await AuthenticationTests.AssertProblem(await member.GetAsync(path + $"/accounts/{cost}/valuation?at={Later}", Ct),
+            HttpStatusCode.BadRequest, "validation_failed");
+        await using var db = database.CreateContext();
+        Assert.Equal(2, await db.Journals.CountAsync(x => x.OrganisationId == id, Ct));
+    }
+
+    [Fact]
+    public async Task Debt_valuation_excludes_later_entries_and_preserves_the_signed_difference()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var wallet = await Account(admin, path, "DEBT", "wallet", "asset", "NGN");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        var preview = await Read(await Post(admin, path + "/rates/preview", new { currency = "NGN", effectiveFrom = Start, rate = "0.7" }));
+        await Read(await Post(admin, path + "/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() }));
+        await Read(await Post(admin, path + "/groups", new
+        {
+            reference = "debt",
+            journals = new object[]
+            {
+                new { kind = "openingDebt", walletId = wallet, effectiveAt = Start, amount = "50", baseValue = "30" },
+                new { kind = "expense", walletId = wallet, categoryId = cost, effectiveAt = Later, amount = "10" }
+            }
+        }), HttpStatusCode.Created);
+        var result = await Read(await admin.GetAsync(path + $"/accounts/{wallet}/valuation?at={Start}", Ct));
+        Assert.Equal("-50.00", result.GetProperty("native").GetString());
+        Assert.Equal("-35.00", result.GetProperty("marketValue").GetString());
+        Assert.Equal("-5.00", result.GetProperty("unrealisedFx").GetString());
+    }
+
+    [Fact]
     public async Task Statement_pins_running_balances_across_pages_and_a_new_posting()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
