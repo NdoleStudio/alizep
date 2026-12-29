@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { useApi } from "@/lib/use-api";
 import { ApiError } from "@/lib/api";
+import { OperatingSummary } from "@/components/OperatingSummary";
 
 type Cursor = { after: string; publicationId: string };
 type Command = {
@@ -315,46 +316,10 @@ function Snapshot({
             </Alert>
           )}
           {first.operating && (
-            <Box
-              component="dl"
-              sx={{
-                display: "grid",
-                gap: 2,
-                py: 1,
-                gridTemplateColumns: {
-                  xs: "repeat(2,minmax(0,1fr))",
-                  md: "repeat(4,minmax(0,1fr))",
-                },
-              }}
-            >
-              {[
-                ["Income", first.operating.income],
-                ["Expenses", first.operating.expenses],
-                ["Operating profit", first.operating.profit],
-                ["Realised FX", first.operating.realisedFx],
-              ].map(([label, value]) => (
-                <Box key={label}>
-                  <Typography
-                    component="dt"
-                    variant="body2"
-                    color="text.secondary"
-                  >
-                    {label}
-                  </Typography>
-                  <Typography
-                    component="dd"
-                    sx={{
-                      m: 0,
-                      fontWeight: 600,
-                      fontVariantNumeric: "tabular-nums",
-                      overflowWrap: "anywhere",
-                    }}
-                  >
-                    {value} {first.baseCurrency}
-                  </Typography>
-                </Box>
-              ))}
-            </Box>
+            <OperatingSummary
+              totals={first.operating}
+              currency={first.baseCurrency}
+            />
           )}
           {!first.items.length && (
             <Typography>No movements on this day.</Typography>

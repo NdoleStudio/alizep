@@ -389,6 +389,36 @@ export interface MeResponse {
   role: string | null;
 }
 
+export interface MonthlyOperatingReport {
+  month: string;
+  baseCurrency: string;
+  timeZone: string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  sourceRevision: number | string;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  ledgerRevision: number | string;
+  /** @format date-time */
+  sourceRecordedAt: string | null;
+  /** @format date-time */
+  publicationRecordedAt: string;
+  operating: OperatingTotals;
+  days: OperatingDay[];
+}
+
+export interface OperatingDay {
+  /** @format date */
+  date: string;
+  /** @format uuid */
+  publicationId: string;
+  operating: OperatingTotals;
+}
+
 export interface OperatingTotals {
   income: string;
   expenses: string;
@@ -1065,6 +1095,38 @@ export class Api<
       }),
   };
   reports = {
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetMonthlyOperating
+     * @request GET:/v1/organisations/{organisationId}/reports/monthly-operating
+     * @secure
+     */
+    getMonthlyOperating: (
+      organisationId: string,
+      query: {
+        month: string;
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        MonthlyOperatingReport,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/monthly-operating`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
     /**
      * No description
      *

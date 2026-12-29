@@ -475,6 +475,52 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     }
     expect(new Set(requests).size).toBe(3);
   });
+  test("monthly reporting distinguishes incomplete coverage from a complete older revision", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const operating = {
+      income: "7210.00",
+      expenses: "7142.00",
+      profit: "68.00",
+      realisedFx: "-2.00",
+    };
+    await page.route(
+      "https://api.alizep.test/**/reports/monthly-operating**",
+      (route) => {
+        const month = new URL(route.request().url()).searchParams.get("month");
+        if (month !== "2026-02")
+          return route.fulfill({ status: 404, json: { title: "Not found" } });
+        return route.fulfill({
+          json: {
+            month,
+            baseCurrency: "XAF",
+            timeZone: "Africa/Douala",
+            sourceRevision: 4,
+            ledgerRevision: 5,
+            publicationRecordedAt: "2026-03-01T05:00:00Z",
+            operating,
+            days: [{ date: "2026-02-28", publicationId: "last", operating }],
+          },
+        });
+      },
+    );
+    await page.goto("/tests/browser/index.html?page=reports&scenario=member");
+    const month = page.getByLabel("Report month");
+    await month.fill("2026-01");
+    await page.getByRole("button", { name: "View month" }).click();
+    await expect(
+      page.getByText(/No complete report for 2026-01/),
+    ).toBeVisible();
+    await month.fill("2026-02");
+    await page.getByRole("button", { name: "View month" }).click();
+    await expect(
+      page.getByText(/Report revision 4.*Ledger revision 5/),
+    ).toBeVisible();
+    await expect(page.getByText("68.00 XAF", { exact: true })).toBeVisible();
+    await expect(page.getByText("2026-02-28")).toBeVisible();
+    await noOverflow(page);
+  });
   test("daily reports switch to synchronous publication when dispatch is disabled", async ({
     page,
   }) => {

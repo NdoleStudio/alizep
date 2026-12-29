@@ -3,6 +3,7 @@
 import { Stack, Typography } from "@mui/material";
 import { WorkspaceBoundary } from "@/components/WorkspaceBoundary";
 import { DailyReport } from "@/components/DailyReport";
+import { MonthlyReport } from "@/components/MonthlyReport";
 
 export default function ReportsPage() {
   return (
@@ -10,6 +11,7 @@ export default function ReportsPage() {
       <Typography variant="h1">Daily movements</Typography>
       <WorkspaceBoundary>
         <DailyReport />
+        <MonthlyReport />
       </WorkspaceBoundary>
     </Stack>
   );

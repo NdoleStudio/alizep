@@ -209,6 +209,15 @@ debit, expenses are debit less credit, and profit excludes realised FX, which
 is shown separately. Wallet transfers and equity are not operating income.
 Continuation pages omit the calculation; retain the first page's totals.
 
+`GET /reports/monthly-operating?month=YYYY-MM` returns the latest complete
+month at one source revision. Every workspace-local day must have a published
+snapshot, including empty days. Until a replacement is complete, the prior
+month remains readable with its source revision and current ledger revision.
+Pass `revision` for an exact revision, not an upper bound. An incomplete
+selection returns 404. The response includes each day's publication ID,
+operating amounts, separate realised FX and the latest publication timestamp
+among the selected days. It does not publish missing days or mutate the ledger.
+
 `POST /reports/jobs` accepts the same day as synchronous publication and an
 `Idempotency-Key`. A Clerk Admin receives a `202` job receipt only when
 dispatch is enabled. `GET /reports/jobs/{id}` uses financial read access.

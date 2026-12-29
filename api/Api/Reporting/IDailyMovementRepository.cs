@@ -4,10 +4,12 @@ public sealed record DailyMovementTotal(Guid AccountId, string Currency, decimal
     decimal BookDebit, decimal BookCredit);
 
 public sealed record MovementClassification(string Classification, bool IsFx, decimal BookNet);
+public sealed record ClassifiedDay(DailyMovementReport Report, MovementClassification[] Movements);
 
 public interface IDailyMovementRepository
 {
     Task<MovementClassification[]> ClassifyAsync(Guid org, Guid reportId, CancellationToken ct);
+    Task<ClassifiedDay[]?> CompleteMonthAsync(Guid org, DateOnly first, long current, long? revision, CancellationToken ct);
     Task<DailyMovementReport?> FindAsync(Guid org, DateOnly date, long revision, Guid? publicationId, CancellationToken ct);
     Task<DailyMovementRow[]?> PageAsync(Guid org, Guid reportId, Guid? after, int take, CancellationToken ct);
     Task<DateTimeOffset?> RecordedAtAsync(Guid org, long revision, CancellationToken ct);
