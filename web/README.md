@@ -307,6 +307,9 @@ references are preserved. The API checks the journal version and linked refunds.
 For linked changes within a group, use **Include in correction** on each
 journal, then review the selected amounts or voids together. A single reason
 and idempotency key cover the entire correction, up to 50 journals.
+Refunds and fee recoveries accept an optional UTC time. Leaving it blank
+uses the instant you open review. If the wallet has later activity, choose
+**Post and recalculate** to confirm historical replay explicitly.
 Reports shows
 the last published daily movements for a workspace-local day, with the
 source and ledger revisions displayed separately. Admins can publish a
