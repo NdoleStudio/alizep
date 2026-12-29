@@ -1,9 +1,14 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Api.Data;
 using Api.Ledger;
 using Api.Tests.Support;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Api.Tests.Ledger;
@@ -14,6 +19,64 @@ public sealed class JournalPostingTests(PostgresFixture database)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private const string Start = "2026-10-01T00:00:00Z";
     private const string Later = "2026-10-02T00:00:00Z";
+
+    [Fact]
+    public async Task Forward_commit_between_preparation_and_publication_invalidates_insert_without_partial_writes()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var wallet = await Account(admin, root, "BANK", "wallet", "asset", "XAF");
+        var sales = await Account(admin, root, "SALES", "category", "income");
+        var sale = new { kind = "collection", effectiveAt = Later, walletId = wallet, categoryId = sales, amount = "10" };
+        await Read(await Post(admin, root + "/groups", new { reference = "first", journals = new[] { sale } }), HttpStatusCode.Created);
+        var pause = new PauseBeforeWrite();
+        await using var delayed = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<AlizepDbContext>((_, options) => options.AddInterceptors(pause))));
+        using var writer = delayed.CreateClient();
+        writer.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
+        var request = new { reference = "historical", journals = new[] { sale with { effectiveAt = Start, amount = "3" } } };
+        var route = root + "/groups?replay=true";
+        var key = Guid.NewGuid();
+        var pending = Post(writer, route, request, key);
+        try
+        {
+            await pause.Prepared.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await Read(await Post(admin, root + "/groups", new { reference = "second", journals = new[] { sale } }), HttpStatusCode.Created);
+        }
+        finally
+        {
+            pause.Release.TrySetResult();
+        }
+        await AuthenticationTests.AssertProblem(await pending, HttpStatusCode.Conflict, "stale_revision");
+        await using var db = database.CreateContext();
+        Assert.False(await db.JournalGroups.AnyAsync(x => x.OrganisationId == org && x.Reference == "historical", Ct));
+        Assert.False(await db.LedgerReceipts.AnyAsync(x => x.OrganisationId == org && x.Key == key, Ct));
+        Assert.Equal(2, await db.JournalValuations.CountAsync(x => x.OrganisationId == org, Ct));
+        Assert.Equal("20.00", (await Read(await admin.GetAsync(root + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
+        await Read(await Post(admin, route, request, key), HttpStatusCode.Created);
+        Assert.Equal("23.00", (await Read(await admin.GetAsync(root + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
+        Assert.Equal(3, await db.Journals.Where(x => x.OrganisationId == org).Select(x => x.Sequence).Distinct().CountAsync(Ct));
+    }
+
+    private sealed class PauseBeforeWrite : DbCommandInterceptor
+    {
+        public TaskCompletionSource Prepared { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal))
+            {
+                Prepared.TrySetResult();
+                await Release.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
+            }
+            return result;
+        }
+    }
 
     [Fact]
     public async Task Historical_group_revalues_later_spending_once_and_preserves_original_revision()
