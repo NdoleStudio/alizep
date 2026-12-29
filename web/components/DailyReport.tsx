@@ -15,7 +15,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { useApi } from "@/lib/use-api";
 import { ApiError } from "@/lib/api";
@@ -26,6 +26,9 @@ export function DailyReport() {
   const { timeZone } = useWorkspace();
   const [date, setDate] = useState("");
   const [selected, setSelected] = useState("");
+  const [commands] = useState(
+    () => new Map<string, { key: string; uncertain: boolean }>(),
+  );
   return (
     <Stack spacing={3}>
       <Typography color="text.secondary">
@@ -54,18 +57,25 @@ export function DailyReport() {
           View day
         </Button>
       </Stack>
-      {selected && <Snapshot key={selected} date={selected} />}
+      {selected && (
+        <Snapshot key={selected} date={selected} commands={commands} />
+      )}
     </Stack>
   );
 }
 
-function Snapshot({ date }: { date: string }) {
+function Snapshot({
+  date,
+  commands,
+}: {
+  date: string;
+  commands: Map<string, { key: string; uncertain: boolean }>;
+}) {
   const { id } = useWorkspace();
   const admin = useAuth().orgRole === "org:admin";
   const api = useApi();
   const client = useQueryClient();
   const key = ["daily", id, date] as const;
-  const retry = useRef<string | null>(null);
   const query = useInfiniteQuery({
     queryKey: key,
     initialPageParam: undefined as Cursor | undefined,
@@ -83,6 +93,7 @@ function Snapshot({ date }: { date: string }) {
     refetchOnReconnect: false,
   });
   const first = query.data?.pages[0];
+  const ledgerRevision = query.data?.pages.at(-1)?.ledgerRevision;
   const names = useQuery({
     queryKey: ["accounts", id, "names"],
     enabled: !!first?.items.length,
@@ -106,21 +117,42 @@ function Snapshot({ date }: { date: string }) {
   });
   const publish = useMutation({
     mutationFn: async () => {
-      retry.current ??= crypto.randomUUID();
-      return (
+      const command = commands.get(date) ?? {
+        key: crypto.randomUUID(),
+        uncertain: false,
+      };
+      commands.set(date, command);
+      const receipt = (
         await api.reports.publishDailyMovements(
           id,
           { date },
-          { headers: { "Idempotency-Key": retry.current } },
+          { headers: { "Idempotency-Key": command.key } },
         )
       ).data;
+      if (
+        !receipt?.id ||
+        receipt.date !== date ||
+        receipt.sourceRevision == null
+      )
+        throw new Error("Invalid report receipt");
+      return receipt;
     },
     onSuccess: async () => {
-      retry.current = null;
+      commands.delete(date);
       await client.resetQueries({ queryKey: key, exact: true });
     },
     onError: async (error) => {
-      if (error instanceof ApiError && error.status < 500) retry.current = null;
+      const command = commands.get(date);
+      if (command) {
+        if (
+          !(error instanceof ApiError) ||
+          error.status < 400 ||
+          error.status === 408 ||
+          error.status >= 500
+        )
+          command.uncertain = true;
+        else if (!command.uncertain) commands.delete(date);
+      }
       if (
         error instanceof ApiError &&
         error.code === "report_already_published"
@@ -131,7 +163,7 @@ function Snapshot({ date }: { date: string }) {
   const missing =
     !first && query.error instanceof ApiError && query.error.status === 404;
   const behind =
-    first && String(first.sourceRevision) !== String(first.ledgerRevision);
+    first && String(first.sourceRevision) !== String(ledgerRevision);
   return (
     <Stack spacing={2}>
       <Stack
@@ -183,7 +215,7 @@ function Snapshot({ date }: { date: string }) {
         <>
           <Typography color="text.secondary" variant="body2">
             Report revision {first.sourceRevision} · Ledger revision{" "}
-            {first.ledgerRevision} · Recorded {first.publicationRecordedAt}
+            {ledgerRevision} · Recorded {first.publicationRecordedAt}
           </Typography>
           {behind && (
             <Alert severity="info">

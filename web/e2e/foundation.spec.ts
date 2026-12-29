@@ -178,6 +178,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
   }) => {
     await fixture(page);
     let published = false;
+    const publicationKeys: string[] = [];
     await page.route("https://api.alizep.test/**/accounts**", (route) =>
       route.fulfill({
         json: {
@@ -197,6 +198,18 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         if (req.method() === "POST") {
           expect(req.headers()["idempotency-key"]).toMatch(/^[a-f0-9-]{36}$/);
           expect(req.postDataJSON()).toEqual({ date: "2026-10-01" });
+          publicationKeys.push(req.headers()["idempotency-key"]);
+          if (publicationKeys.length === 1)
+            return route.fulfill({
+              status: 201,
+              contentType: "application/json",
+              body: "{",
+            });
+          if (publicationKeys.length === 2)
+            return route.fulfill({
+              status: 408,
+              json: { title: "Request timeout" },
+            });
           published = true;
           return route.fulfill({
             status: 201,
@@ -217,7 +230,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
             date: "2026-10-01",
             baseCurrency: "XAF",
             sourceRevision: 2,
-            ledgerRevision: 3,
+            ledgerRevision: second ? 3 : 2,
             timeZone: "Africa/Douala",
             publicationRecordedAt: "2026-10-02T08:00:00Z",
             sourceRecordedAt: "2026-10-02T07:00:00Z",
@@ -249,12 +262,23 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       ).toBeVisible();
       const publish = page.getByRole("button", { name: "Publish day" });
       if (scenario === "member") await expect(publish).toHaveCount(0);
-      else await publish.click();
+      else {
+        await publish.click();
+        await expect(page.getByRole("alert")).toBeVisible();
+        await publish.click();
+        await expect(page.getByRole("alert")).toContainText("Request timeout");
+        await publish.click();
+      }
     }
     await expect(page.getByText("Cash wallet")).toBeVisible();
-    await expect(page.getByText(/Ledger revision 3/)).toBeVisible();
+    expect(new Set(publicationKeys).size).toBe(1);
+    await expect(page.getByText(/Ledger revision 2/)).toBeVisible();
     await page.getByRole("button", { name: "Load more movements" }).click();
     await expect(page.getByText("Fees", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Ledger revision 3/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Publish day" }),
+    ).toBeVisible();
     await noOverflow(page);
   });
   test("replacement preserves a microsecond effective instant", async ({
