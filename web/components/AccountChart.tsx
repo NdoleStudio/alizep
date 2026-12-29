@@ -22,6 +22,7 @@ import {
 } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { AccountStatementDialog } from "@/components/AccountStatementDialog";
 import { ApiError } from "@/lib/api";
 import type {
   AccountResponse,
@@ -55,6 +56,7 @@ export function AccountChart() {
   });
   const accounts = chart.data?.pages.flatMap((page) => page.items) ?? [];
   const [editing, setEditing] = useState(false);
+  const [statement, setStatement] = useState<AccountResponse | null>(null);
   const retry = useRef<{ body: string; key: string } | null>(null);
   const save = useMutation({
     mutationFn: async (action: Action) => {
@@ -149,6 +151,16 @@ export function AccountChart() {
               <Typography variant="body2" color="text.secondary">
                 {account.code} · {account.classification} · {account.kind}
               </Typography>
+              {account.kind !== "group" && (
+                <Button
+                  size="small"
+                  sx={{ px: 0, textTransform: "none" }}
+                  aria-label={`View statement for ${account.name}`}
+                  onClick={() => setStatement(account)}
+                >
+                  View statement
+                </Button>
+              )}
             </Box>
             <Box
               sx={{
@@ -189,6 +201,12 @@ export function AccountChart() {
         >
           Load more accounts
         </Button>
+      )}
+      {statement && (
+        <AccountStatementDialog
+          account={statement}
+          onClose={() => setStatement(null)}
+        />
       )}
       {editing && admin && (
         <AccountForm
