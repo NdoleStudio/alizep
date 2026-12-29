@@ -161,18 +161,33 @@ public sealed class JournalPostingTests(PostgresFixture database)
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
         var org = await ApiKeyTests.Workspace(admin);
         var root = $"/v1/organisations/{org}";
-        var wallet = await Account(admin, root, "CASH", "wallet", "asset", "XAF");
+        var wallet = await Account(admin, root, "CASH", "wallet", "asset", "NGN");
         var cost = await Account(admin, root, "COST", "category", "expense");
+        var opening = new { kind = "openingFunds", effectiveAt = Start, walletId = wallet, amount = "100.25", baseValue = "50.12" };
         var group = await Read(await Post(admin, root + "/groups", new
         {
             reference = "rehearsal",
             journals = new object[]
             {
-                new { kind = "openingFunds", effectiveAt = Start, walletId = wallet, amount = "100.25" },
-                new { kind = "expense", effectiveAt = Later, walletId = wallet, categoryId = cost, amount = "10.01" }
+                opening,
+                new { kind = "expense", effectiveAt = Later, walletId = wallet, categoryId = cost, amount = "10.01", rate = "0.6" }
             }
         }), HttpStatusCode.Created);
         var original = group.GetProperty("revision").GetInt64();
+        var expense = root + "/journals/" + group.GetProperty("journals")[1].GetGuid();
+        var booked = await Read(await admin.GetAsync(expense, Ct));
+        var replay = await Read(await Post(admin, root + "/corrections", new
+        {
+            reason = "Correct opening book value",
+            changes = new[] { new { journalId = group.GetProperty("journals")[0].GetGuid(), expectedVersion = original,
+                replacement = opening with { baseValue = "70.12" } } }
+        }));
+        var revalued = replay.GetProperty("revision").GetInt64();
+        var updated = await Read(await admin.GetAsync(expense, Ct));
+        Assert.Equal(original, updated.GetProperty("version").GetInt64());
+        Assert.Equal(revalued, updated.GetProperty("revision").GetInt64());
+        Assert.NotEqual(booked.GetProperty("entries")[0].GetProperty("book").GetString(),
+            updated.GetProperty("entries")[0].GetProperty("book").GetString());
         var correction = await Read(await Post(admin, root + "/corrections", new
         {
             reason = "duplicate",
@@ -207,6 +222,11 @@ public sealed class JournalPostingTests(PostgresFixture database)
         Assert.Equal("100.25", before[0].GetProperty("balance").GetString());
         Assert.Equal("10.01", before[1].GetProperty("withdrawals").GetString());
         Assert.Equal("90.24", before[1].GetProperty("balance").GetString());
+        var repriced = await Export(org, revalued);
+        Assert.Equal("NGN", repriced[1].GetProperty("currency").GetString());
+        Assert.Equal("100.25", repriced[1].GetProperty("deposits").GetString());
+        Assert.Equal("10.01", repriced[1].GetProperty("withdrawals").GetString());
+        Assert.Equal("90.24", repriced[1].GetProperty("balance").GetString());
         var after = await Export(org, current);
         Assert.Equal("0.00", after[1].GetProperty("withdrawals").GetString());
         Assert.Equal("100.25", after[1].GetProperty("deposits").GetString());
