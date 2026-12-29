@@ -22,6 +22,10 @@ import {
   type Proposal,
 } from "@/components/TransactionEditor";
 import type { JournalGroupItem } from "@/lib/generated/api";
+import {
+  JournalActionDialog,
+  type JournalAction,
+} from "@/components/JournalActionDialog";
 
 type Cursor = { after: string; revision: string | number };
 
@@ -34,6 +38,7 @@ export function Transactions() {
   const [editing, setEditing] = useState(false);
   const [unresolved, setUnresolved] = useState<Proposal | null>(null);
   const [posted, setPosted] = useState<string | null>(null);
+  const [action, setAction] = useState<JournalAction | null>(null);
   const history = useInfiniteQuery({
     queryKey: ["transactions", id, filter],
     initialPageParam: undefined as Cursor | undefined,
@@ -71,7 +76,7 @@ export function Transactions() {
         <Button type="submit" variant="outlined">
           Search
         </Button>
-        {admin && (
+        {admin && !action && (
           <Button
             variant="contained"
             onClick={() => {
@@ -141,8 +146,29 @@ export function Transactions() {
           Load more transactions
         </Button>
       )}
+      {action && admin && (
+        <JournalActionDialog
+          action={action}
+          close={() => setAction(null)}
+          onSuccess={(revision) => {
+            setAction(null);
+            setPosted(`${action.reference} · revision ${revision}`);
+          }}
+        />
+      )}
       {selected && (
-        <GroupDetails group={selected} close={() => setSelected(null)} />
+        <GroupDetails
+          group={selected}
+          close={() => setSelected(null)}
+          act={
+            admin && !unresolved
+              ? (choice) => {
+                  setSelected(null);
+                  setAction(choice);
+                }
+              : undefined
+          }
+        />
       )}
       {editing && admin && (
         <TransactionEditor
@@ -159,9 +185,11 @@ export function Transactions() {
 function GroupDetails({
   group,
   close,
+  act,
 }: {
   group: JournalGroupItem;
   close: () => void;
+  act?: (choice: JournalAction) => void;
 }) {
   const { id, baseCurrency } = useWorkspace();
   const api = useApi();
@@ -201,6 +229,50 @@ function GroupDetails({
             <Typography>
               {detail.data.kind} · {detail.data.effectiveAt}
             </Typography>
+            {act && detail.data.facts && (
+              <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
+                {["expense", "collection"].includes(detail.data.kind) && (
+                  <Button
+                    onClick={() =>
+                      act({
+                        kind: "refund",
+                        journal: detail.data,
+                        reference: group.reference,
+                      })
+                    }
+                  >
+                    Refund
+                  </Button>
+                )}
+                {detail.data.facts.fees.map((fee, i) => (
+                  <Button
+                    key={i}
+                    onClick={() =>
+                      act({
+                        kind: "recovery",
+                        feeIndex: i,
+                        journal: detail.data,
+                        reference: group.reference,
+                      })
+                    }
+                  >
+                    Recover fee {i + 1} ({fee.amount})
+                  </Button>
+                ))}
+                <Button
+                  color="error"
+                  onClick={() =>
+                    act({
+                      kind: "void",
+                      journal: detail.data,
+                      reference: group.reference,
+                    })
+                  }
+                >
+                  Void journal
+                </Button>
+              </Stack>
+            )}
             {detail.data.entries.map((line) => (
               <Box
                 key={line.ordinal}

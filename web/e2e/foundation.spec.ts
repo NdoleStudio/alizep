@@ -172,6 +172,112 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("journal actions link refunds to their source and void the selected version only after review", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const group = { id: "order", reference: "Invoice A", journals: ["sale"] };
+    const requests: string[] = [];
+    await page.route("https://api.alizep.test/**/groups**", async (route) => {
+      const req = route.request();
+      if (req.method() === "GET")
+        return route.fulfill({
+          json: req.url().endsWith("/groups/order")
+            ? group
+            : { items: [group], next: null, revision: 9 },
+        });
+      expect(req.url()).toContain("/groups/order/journals");
+      expect(req.postDataJSON()).toMatchObject({
+        kind: "customerRefund",
+        refundOf: "sale",
+        walletId: "cash",
+        amount: "4.25",
+      });
+      requests.push(req.headers()["idempotency-key"]);
+      return route.fulfill({
+        status: 201,
+        json: { id: "order", revision: 10, journals: ["refund"] },
+      });
+    });
+    await page.route("https://api.alizep.test/**/journals/sale", (route) =>
+      route.fulfill({
+        json: {
+          id: "sale",
+          groupId: "order",
+          effectiveAt: "2026-10-01T00:00:00Z",
+          kind: "collection",
+          version: 3,
+          revision: 9,
+          facts: {
+            amount: "8.50",
+            walletId: "cash",
+            categoryId: "sales",
+            fees: [],
+          },
+          entries: [
+            {
+              accountId: "cash",
+              native: "8.50",
+              book: "8.50",
+              currency: "XAF",
+              ordinal: 1,
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/accounts/cash", (route) =>
+      route.fulfill({
+        json: {
+          id: "cash",
+          name: "Cash",
+          currency: "XAF",
+          code: "BANK",
+          kind: "wallet",
+          archived: false,
+        },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/corrections", (route) => {
+      const req = route.request();
+      expect(req.postDataJSON()).toEqual({
+        reason: "Duplicate charge",
+        changes: [{ journalId: "sale", expectedVersion: 3, void: true }],
+      });
+      requests.push(req.headers()["idempotency-key"]);
+      return route.fulfill({ json: { revision: 11, journals: ["sale"] } });
+    });
+    const dialog = page.getByRole("dialog");
+    for (const scenario of ["member", "admin"]) {
+      await page.goto(
+        `/tests/browser/index.html?page=transactions&scenario=${scenario}`,
+      );
+      await page.getByRole("button", { name: "Invoice A" }).click();
+      await expect(dialog.getByText("cash", { exact: true })).toBeVisible();
+      if (scenario === "member")
+        await expect(
+          dialog.getByRole("button", { name: /Refund|Void journal/ }),
+        ).toHaveCount(0);
+    }
+    await dialog
+      .getByRole("button", { name: "Refund", exact: true })
+      .click({ timeout: 5000 });
+    await dialog.getByLabel("Refund amount", { exact: false }).fill("4.25");
+    await dialog.getByRole("button", { name: "Review refund" }).click();
+    expect(requests).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Confirm refund" }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole("button", { name: "Invoice A" }).click();
+    await dialog.getByRole("button", { name: "Void journal" }).click();
+    await dialog
+      .getByLabel("Reason", { exact: false })
+      .fill("Duplicate charge");
+    await dialog.getByRole("button", { name: "Review void" }).click();
+    expect(requests).toHaveLength(1);
+    await dialog.getByRole("button", { name: "Confirm void" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(new Set(requests).size).toBe(2);
+  });
   test("replacement preserves a microsecond effective instant", async ({
     page,
   }) => {
