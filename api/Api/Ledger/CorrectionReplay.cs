@@ -1,11 +1,10 @@
 using System.Text.Json;
 using Api.Data;
-using Api.Reporting;
 
 namespace Api.Ledger;
 
 internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository journals, IPostingRepository posting,
-    IStatementRepository statements, IReplayRepository history, TimeProvider clock)
+    IReplayRepository history, TimeProvider clock)
 {
     internal sealed record Change(long ExpectedVersion, JournalInput? Replacement);
     internal sealed record Position(WalletPosition Value, DateTimeOffset? Last);
@@ -108,7 +107,9 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 wallets.UnionWith(Wallets(Parse(item.Facts)));
             }
         }
-        changed.UnionWith(await history.PreviousAccountsAsync(org.Id, revision, events.Keys.ToArray(), ct));
+        var suffix = (await history.PreviousMovementsAsync(org.Id, revision, events.Keys.ToArray(), ct))
+            .ToDictionary(x => x.AccountId);
+        changed.UnionWith(suffix.Keys);
         foreach (var (id, version) in versions)
         {
             if (!events.TryGetValue(id, out var previous))
@@ -139,14 +140,16 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             Classification = x.Classification, Currency = x.Currency, Role = x.Role, ParentId = x.ParentId
         });
         var system = await posting.SystemAccountsAsync(org.Id, ct);
+        var priorActivity = await history.LastBeforeAsync(org.Id, revision, wallets.ToArray(), start, ct);
         foreach (var wallet in wallets)
         {
             if (accounts[wallet].Kind != "wallet")
                 throw JournalProblem.Invalid("walletId", "Use a wallet account.");
-            var last = await history.LastBeforeAsync(org.Id, revision, wallet, start, ct);
-            var opening = last.HasValue
-                ? await statements.PositionAtAsync(org.Id, wallet, revision, last.Value, ct) : default;
-            accounts[wallet].RestorePosition(opening, last);
+            // Both operands come from the same snapshot, so no full-history prefix scan is needed.
+            var prior = suffix.GetValueOrDefault(wallet);
+            var opening = new WalletPosition(chart[wallet].Native!.Value - (prior?.Native ?? 0m),
+                chart[wallet].Book!.Value - (prior?.Book ?? 0m));
+            accounts[wallet].RestorePosition(opening, priorActivity[wallet]);
         }
         var valuations = new List<(JournalValuation, JournalEntry[])>();
         foreach (var (item, input) in ordered)
@@ -198,13 +201,18 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 ?? throw new MissingReference();
             if (evaluated.Add(sourceId) && evaluated.Count > 1000)
                 throw JournalProblem.Conflict("replay_requires_background", "Too many linked events.");
+            evaluated.UnionWith(links.Select(x => x.JournalId));
+            if (evaluated.Count > 1000)
+                throw JournalProblem.Conflict("replay_requires_background", "Too many linked events.");
             var source = replacements.TryGetValue(sourceId, out var replacement) ? replacement : Parse(original.Version.Facts);
             var refunded = new Dictionary<int, decimal>();
-            foreach (var link in links)
+            var proposed = links.Select(link => (Link: link, Refund: replacements.TryGetValue(link.JournalId, out var updated)
+                ? updated : Parse(link.Facts))).ToArray();
+            var walletIds = proposed.Where(x => x.Refund is not null).Select(x => x.Refund!.WalletId)
+                .Concat(source is null ? Array.Empty<Guid>() : [source.WalletId]).Distinct().ToArray();
+            var wallets = await posting.AccountsAsync(org, walletIds, ct);
+            foreach (var (link, refund) in proposed)
             {
-                if (evaluated.Add(link.JournalId) && evaluated.Count > 1000)
-                    throw JournalProblem.Conflict("replay_requires_background", "Too many linked events.");
-                var refund = replacements.TryGetValue(link.JournalId, out var updated) ? updated : Parse(link.Facts);
                 if (refund is null) continue;
                 if (source is null || source.EffectiveAt > refund.EffectiveAt ||
                     source.EffectiveAt == refund.EffectiveAt && original.Journal.Sequence >= link.Sequence)
@@ -217,13 +225,12 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                         (source.Fees[i].CategoryId, source.Fees[i].Amount),
                     _ => throw LinkConflict()
                 };
-                var wallets = await posting.AccountsAsync(org, [source.WalletId, refund.WalletId], ct);
                 if (!wallets.TryGetValue(source.WalletId, out var from) || !wallets.TryGetValue(refund.WalletId, out var to))
                     throw new MissingReference();
                 var index = refund.FeeIndex ?? -1;
                 var total = refunded.GetValueOrDefault(index) + refund.Amount;
-                if (updated is not null)
-                    replacements[link.JournalId] = updated with { CategoryId = category };
+                if (replacements.ContainsKey(link.JournalId))
+                    replacements[link.JournalId] = refund with { CategoryId = category };
                 else if (category != refund.CategoryId)
                     throw LinkConflict();
                 if (from.Currency != to.Currency || total > maximum)

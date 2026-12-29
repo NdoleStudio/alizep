@@ -71,6 +71,54 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Replay_limit_counts_distinct_transfers_and_linked_refunds_and_rejects_without_side_effects()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        var org = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{org}";
+        var source = await Account(admin, path, "A", "wallet", "asset", "XAF");
+        var target = await Account(admin, path, "B", "wallet", "asset", "XAF");
+        var income = await Account(admin, path, "IN", "category", "income");
+        var sale = new { kind = "collection", walletId = source, amount = "100", effectiveAt = Start, categoryId = income };
+        var group = await Read(await Post(admin, path + "/groups", new { reference = "order", journals = new[] { sale } }), HttpStatusCode.Created);
+        var original = group.GetProperty("journals")[0].GetGuid();
+        var append = path + "/groups/" + group.GetProperty("id").GetGuid() + "/journals";
+        await Read(await Post(admin, append, new { kind = "customerRefund", walletId = source, amount = "1",
+            refundOf = original, effectiveAt = Later }), HttpStatusCode.Created);
+        await Read(await Post(admin, append, new { kind = "transfer", walletId = source, destinationWalletId = target,
+            amount = "1", effectiveAt = Later }), HttpStatusCode.Created);
+        var deposit = sale with { walletId = target, effectiveAt = Later, amount = "1" };
+        for (var remaining = 997; remaining > 0; remaining -= 50)
+        {
+            using var client = app.ClerkClient(clerk);
+            await Read(await Post(client, path + "/groups", new { reference = $"batch-{remaining}",
+                journals = Enumerable.Repeat(deposit, Math.Min(remaining, 50)).ToArray() }), HttpStatusCode.Created);
+        }
+        using var fresh = app.ClerkClient(clerk);
+        var change = new { journalId = original, expectedVersion = group.GetProperty("revision").GetInt64(),
+            replacement = sale with { amount = "101" } };
+        var accepted = await Read(await Post(fresh, path + "/corrections", new { reason = "at limit", changes = new[] { change } }));
+        await Read(await Post(fresh, append, deposit), HttpStatusCode.Created);
+        await using var db = database.CreateContext();
+        async Task<int[]> Counts() => [
+            await db.JournalVersions.CountAsync(x => x.OrganisationId == org, Ct),
+            await db.JournalValuations.CountAsync(x => x.OrganisationId == org, Ct),
+            await db.LedgerRevisions.CountAsync(x => x.OrganisationId == org, Ct),
+            await db.LedgerReceipts.CountAsync(x => x.OrganisationId == org, Ct),
+            await db.AuditEvents.CountAsync(x => x.OrganisationId == org, Ct)
+        ];
+        var counts = await Counts();
+        var balances = await Read(await fresh.GetAsync(path + "/accounts", Ct));
+        var next = change with { expectedVersion = accepted.GetProperty("revision").GetInt64(), replacement = sale with { amount = "102" } };
+        await AuthenticationTests.AssertProblem(await Post(fresh, path + "/corrections",
+            new { reason = "over limit", changes = new[] { next } }), HttpStatusCode.Conflict, "replay_requires_background");
+        Assert.Equal(counts, await Counts());
+        Assert.Equal(balances.GetRawText(), (await Read(await fresh.GetAsync(path + "/accounts", Ct))).GetRawText());
+    }
+
+    [Fact]
     public async Task Historical_replacement_reprices_downstream_transfers_and_void_preserves_the_original()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
