@@ -34,3 +34,6 @@ jobs:
       - name: Verify foundation including offline browser checks
         shell: pwsh
         run: ./scripts/verify-foundation.ps1
+      - name: Check Docker demo redirects on a mapped port
+        shell: pwsh
+        run: ./scripts/test-demo-redirects.ps1
