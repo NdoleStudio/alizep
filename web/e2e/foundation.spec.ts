@@ -301,6 +301,14 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     ).toBeVisible();
     await dialog.getByRole("button", { name: "Post transaction" }).click();
     await expect(dialog.getByRole("alert")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close without retry" }).click();
+    await expect(
+      page.getByRole("button", { name: "New transaction" }),
+    ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Resume posting" })
+      .click({ timeout: 5000 });
+    await expect(dialog.getByText("Example", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Retry posting" }).click();
     await expect(dialog.getByRole("alert")).toContainText(
       "Posting could not be confirmed",

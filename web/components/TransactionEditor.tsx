@@ -34,7 +34,7 @@ const kinds = {
   transfer: "Transfer",
   exchange: "Currency exchange",
 };
-type Proposal = { body: CreateJournalGroupRequest; key: string };
+export type Proposal = { body: CreateJournalGroupRequest; key: string };
 const event = (): JournalRequest => ({
   kind: "collection",
   walletId: "",
@@ -45,17 +45,21 @@ const event = (): JournalRequest => ({
 export function TransactionEditor({
   close,
   posted,
+  unresolved,
+  retain,
 }: {
   close: () => void;
   posted: (reference: string) => void;
+  unresolved: Proposal | null;
+  retain: (proposal: Proposal | null) => void;
 }) {
   const { id, baseCurrency } = useWorkspace();
   const api = useApi();
   const client = useQueryClient();
   const [reference, setReference] = useState("");
   const [events, setEvents] = useState<JournalRequest[]>(() => [event()]);
-  const [review, setReview] = useState<Proposal | null>(null);
-  const [uncertain, setUncertain] = useState(false);
+  const [review, setReview] = useState<Proposal | null>(unresolved);
+  const uncertain = unresolved !== null;
   const chart = useQuery({
     queryKey: ["accounts", id, "posting"],
     refetchOnWindowFocus: false,
@@ -100,7 +104,7 @@ export function TransactionEditor({
         throw new Error("Incomplete journal receipt");
       return data;
     },
-    onError: (error) => {
+    onError: (error, proposal) => {
       // A later rejection cannot disprove an earlier commit whose receipt was lost.
       if (
         !(error instanceof ApiError) ||
@@ -108,9 +112,10 @@ export function TransactionEditor({
         error.status >= 500 ||
         error.status === 408
       )
-        setUncertain(true);
+        retain(proposal);
     },
     onSuccess: (_, proposal) => {
+      retain(null);
       for (const name of ["accounts", "transactions", "statement"])
         void client.invalidateQueries({ queryKey: [name, id] });
       posted(proposal.body.reference);

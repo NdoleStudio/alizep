@@ -17,7 +17,10 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useApi } from "@/lib/use-api";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
-import { TransactionEditor } from "@/components/TransactionEditor";
+import {
+  TransactionEditor,
+  type Proposal,
+} from "@/components/TransactionEditor";
 import type { JournalGroupItem } from "@/lib/generated/api";
 
 type Cursor = { after: string; revision: string | number };
@@ -29,6 +32,7 @@ export function Transactions() {
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<JournalGroupItem | null>(null);
   const [editing, setEditing] = useState(false);
+  const [unresolved, setUnresolved] = useState<Proposal | null>(null);
   const [posted, setPosted] = useState<string | null>(null);
   const history = useInfiniteQuery({
     queryKey: ["transactions", id, filter],
@@ -75,10 +79,16 @@ export function Transactions() {
               setEditing(true);
             }}
           >
-            New transaction
+            {unresolved ? "Resume posting" : "New transaction"}
           </Button>
         )}
       </Stack>
+      {unresolved && !editing && (
+        <Alert severity="warning" sx={{ overflowWrap: "anywhere" }}>
+          Posting {unresolved.body.reference} is unconfirmed. Resume here before
+          leaving this page to retry without duplicating it.
+        </Alert>
+      )}
       {posted && (
         <Alert severity="success" onClose={() => setPosted(null)}>
           Posted {posted}.
@@ -135,7 +145,12 @@ export function Transactions() {
         <GroupDetails group={selected} close={() => setSelected(null)} />
       )}
       {editing && admin && (
-        <TransactionEditor close={() => setEditing(false)} posted={setPosted} />
+        <TransactionEditor
+          close={() => setEditing(false)}
+          posted={setPosted}
+          unresolved={unresolved}
+          retain={setUnresolved}
+        />
       )}
     </Stack>
   );
