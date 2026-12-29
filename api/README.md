@@ -44,7 +44,11 @@ with `financial:read` can read them. Access to another organisation returns 404.
 Send a nonempty UUID in `Idempotency-Key` for every POST, including preview.
 Use a new UUID for confirmation and for any changed command. Retry an identical
 command with the same key to obtain the original response. A scheduled rate
-change that would affect a posted journal returns `409 replay_required`.
+change affecting posted journals previews the evaluated journal count, changes
+in operating profit and realised FX, and signed native and book deltas per wallet.
+Confirmation recomputes and checks the preview before atomically publishing the
+rate point, valuations and wallet positions. Explicit deal rates take precedence.
+Retiring a necessary quote without a predecessor returns `409 missing_rate`.
 
 For example, send this body to `POST /accounts` to create an NGN wallet:
 

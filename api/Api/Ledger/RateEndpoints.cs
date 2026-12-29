@@ -13,8 +13,10 @@ public sealed record RateChangeRequest(string Currency, string EffectiveFrom, [p
 public sealed record ConfirmRateRequest(Guid PreviewId);
 public sealed record RateResponse(Guid Id, string Currency, DateTimeOffset EffectiveFrom, string? Rate, long Revision);
 public sealed record RatePage(long Revision, RateResponse[] Items, Guid? Next);
+public sealed record RateWalletChange(Guid AccountId, string Currency, string NativeChange, string BookChange);
+public sealed record RateImpact(int JournalCount, string OperatingProfitChange, string RealisedFxChange, RateWalletChange[] Wallets);
 public sealed record RatePreviewResponse(Guid PreviewId, long Revision, string Currency,
-    DateTimeOffset EffectiveFrom, DateTimeOffset? EffectiveUntil, string? Before, string? After, string? Rate);
+    DateTimeOffset EffectiveFrom, DateTimeOffset? EffectiveUntil, string? Before, string? After, string? Rate, RateImpact? Impact);
 
 internal static class RateEndpoints
 {
@@ -61,7 +63,7 @@ internal static class RateEndpoints
 
     private static Task<IResult> PreviewAsync(Guid organisationId, RateChangeRequest request, ClaimsPrincipal user,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IRateRepository db,
-        CancellationToken ct)
+        CorrectionReplay replay, CancellationToken ct)
     {
         if (!TryInstant(request.EffectiveFrom, out var start))
             return Task.FromResult(Invalid("effectiveFrom", "Use an ISO 8601 timestamp with an offset and up to six fractional digits."));
@@ -76,11 +78,11 @@ internal static class RateEndpoints
         }
         var input = new { request.Currency, start, rate = Format(rate) };
         return ledger.WriteAsync(organisationId, user, key, PreviewOperation, input,
-            (org, revision, previewId) => PreparePreviewAsync(db, org, revision, previewId, request.Currency, start, rate, ct),
+            (org, revision, previewId) => PreparePreviewAsync(db, replay, org, revision, previewId, request.Currency, start, rate, ct),
             (cmd, preview) => Task.FromResult(preview.Error ?? cmd.Accept(cmd.Key, preview.Value!)), ct);
     }
 
-    private static async Task<(RatePreviewResponse? Value, IResult? Error)> PreparePreviewAsync(IRateRepository db,
+    private static async Task<(RatePreviewResponse? Value, IResult? Error)> PreparePreviewAsync(IRateRepository db, CorrectionReplay replay,
         Organisation org, long revision, Guid previewId, string currency, DateTimeOffset start, decimal? rate,
         CancellationToken ct)
     {
@@ -94,34 +96,51 @@ internal static class RateEndpoints
             return (null, Conflict("rate_unchanged", "That rate point already has this value."));
         var until = await db.NextAsync(org.Id, revision, currency, start, ct);
         var resulting = rate ?? await db.BeforeAsync(org.Id, revision, currency, start, ct);
+        var prepared = await replay.PrepareRateAsync(org, revision, new RatePoint
+        {
+            OrganisationId = org.Id, Currency = currency, EffectiveFrom = start, Rate = rate, Revision = revision + 1
+        }, until, ct);
+        if (prepared.Error is not null) return (null, prepared.Error);
         return (new RatePreviewResponse(previewId, revision, currency, start, until,
-            Format(prior?.Rate), Format(resulting), Format(rate)), null);
+            Format(prior?.Rate), Format(resulting), Format(rate), prepared.Plan?.Impact), null);
     }
+
+    private sealed record Confirmation(RatePoint? Point, CorrectionReplay.Plan? Plan, IResult? Error);
 
     private static Task<IResult> ConfirmAsync(Guid organisationId, ConfirmRateRequest request, ClaimsPrincipal user,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger, IRateRepository db, ILedgerStore store,
-        CancellationToken ct) =>
-        ledger.WriteAsync(organisationId, user, key, "rate.confirmed", request, async cmd =>
+        CorrectionReplay replay, CancellationToken ct) =>
+        ledger.WriteAsync<Confirmation>(organisationId, user, key, "rate.confirmed", request, async (org, revision, _) =>
         {
-            var receipt = await store.ReceiptAsync(organisationId, cmd.Actor, request.PreviewId, ct);
+            var actor = "clerk:" + user.FindFirstValue("sub");
+            var receipt = await store.ReceiptAsync(organisationId, actor, request.PreviewId, ct);
             if (receipt?.Operation != PreviewOperation)
-                return Results.NotFound();
+                return new(null, null, Results.NotFound());
             var preview = JsonSerializer.Deserialize<RatePreviewResponse>(receipt.Response, JsonSerializerOptions.Web)
                 ?? throw new InvalidOperationException("Invalid persisted rate preview.");
-            if (preview.Revision != cmd.Revision)
-                return Stale();
-            if (await db.HasPostingsAsync(organisationId, preview.Currency, preview.EffectiveFrom, preview.EffectiveUntil, ct))
-                return Conflict("replay_required", "Changing a rate used in a posted journal requires historical replay.");
+            if (preview.Revision != revision)
+                return new(null, null, Stale());
             // Include retired versions here: reinstating a removed point extends the same chain.
-            var previous = await db.VersionAtAsync(organisationId, cmd.Revision, preview.Currency, preview.EffectiveFrom, ct);
+            var previous = await db.VersionAtAsync(organisationId, revision, preview.Currency, preview.EffectiveFrom, ct);
             var point = new RatePoint
             {
                 OrganisationId = organisationId, Currency = preview.Currency, EffectiveFrom = preview.EffectiveFrom,
                 Rate = preview.Rate is null ? null : LedgerMath.ParseRate(preview.Rate),
-                PreviousId = previous?.Id, Revision = cmd.Revision + 1
+                PreviousId = previous?.Id, Revision = revision + 1
             };
+            var proposed = await replay.PrepareRateAsync(org, revision, point, preview.EffectiveUntil, ct);
+            if (proposed.Error is not null) return new(null, null, proposed.Error);
+            if (JsonSerializer.Serialize(preview.Impact) != JsonSerializer.Serialize(proposed.Plan?.Impact))
+                return new(null, null, Stale());
+            return new(point, proposed.Plan, null);
+        }, async (cmd, prepared) =>
+        {
+            if (prepared.Error is not null) return prepared.Error;
+            var point = prepared.Point!;
             db.Add(point);
-            return cmd.Accept(point.Id, Response(point), changedIds: [point.Id], effectiveFrom: point.EffectiveFrom);
+            if (prepared.Plan is { } plan) await replay.StageAsync(cmd, plan, ct);
+            return cmd.Accept(point.Id, Response(point), changedIds: [point.Id, .. prepared.Plan?.Changed ?? []],
+                effectiveFrom: point.EffectiveFrom);
         }, ct);
 
     internal static bool TryInstant(string? text, out DateTimeOffset instant) =>

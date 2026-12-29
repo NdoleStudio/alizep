@@ -43,7 +43,8 @@ internal sealed class PostgresRateRepository(AlizepDbContext db) : IRateReposito
         Active(org, revision, currency).Where(x => x.EffectiveFrom < at)
             .OrderByDescending(x => x.EffectiveFrom).Select(x => x.Rate).FirstOrDefaultAsync(ct);
 
-    public Task<bool> HasPostingsAsync(Guid org, string currency, DateTimeOffset start, DateTimeOffset? until, CancellationToken ct) =>
+    public Task<JournalVersion[]> DependenciesAsync(Guid org, long revision, string currency, DateTimeOffset start,
+        DateTimeOffset? until, int limit, CancellationToken ct) =>
         (from entry in db.JournalEntries
          join rate in db.RatePoints on new { entry.OrganisationId, Id = entry.RatePointId }
              equals new { rate.OrganisationId, Id = (Guid?)rate.Id }
@@ -53,12 +54,12 @@ internal sealed class PostgresRateRepository(AlizepDbContext db) : IRateReposito
              equals new { version.OrganisationId, version.Id }
          where entry.OrganisationId == org && rate.Currency == currency && version.EffectiveAt >= start
              && (until == null || version.EffectiveAt < until)
-             && version.Kind != "void"
+             && version.Kind != "void" && version.Revision <= revision && valuation.Revision <= revision
              && !db.JournalVersions.Any(n => n.OrganisationId == org && n.JournalId == version.JournalId
-                 && n.Revision > version.Revision)
+                 && n.Revision > version.Revision && n.Revision <= revision)
              && !db.JournalValuations.Any(n => n.OrganisationId == org && n.VersionId == valuation.VersionId
-                 && n.Revision > valuation.Revision)
-         select entry.Ordinal).AnyAsync(ct);
+                 && n.Revision > valuation.Revision && n.Revision <= revision)
+         select version).AsNoTracking().Distinct().Take(limit).ToArrayAsync(ct);
 
     public void Add(RatePoint point) => db.RatePoints.Add(point);
 }

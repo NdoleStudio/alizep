@@ -281,7 +281,8 @@ internal static class JournalEndpoints
 
     internal static async Task<JournalCalculator> CalculateAsync(IPostingRepository posting, Guid org, long revision,
         string baseCurrency, JournalInput input,
-        LedgerAccount wallet, Dictionary<Guid, LedgerAccount> accounts, Dictionary<string, Guid> system, int? index, CancellationToken ct)
+        LedgerAccount wallet, Dictionary<Guid, LedgerAccount> accounts, Dictionary<string, Guid> system, int? index, CancellationToken ct,
+        CorrectionReplay.ScheduleChange? schedule = null)
     {
         try
         {
@@ -309,7 +310,7 @@ internal static class JournalEndpoints
                 ValidateCategory(accounts[input.Fees[i].CategoryId], "expense", $"fees[{i}].categoryId");
             var (rate, ratePoint) = input.Kind == "exchange"
                 ? (input.Rate ?? 1m, (Guid?)null)
-                : await ResolveQuoteAsync(posting, org, revision, input, wallet, currency, baseCurrency, ct);
+                : await ResolveQuoteAsync(posting, org, revision, input, wallet, currency, baseCurrency, schedule, ct);
             var position = new WalletPosition(wallet.Native!.Value, wallet.Book!.Value);
             var calc = new JournalCalculator(wallet.Id, currency, baseCurrency, position, system, rate, ratePoint);
             calc.Post(input, destination is null ? null : (destination.Id, destination.Currency!,
@@ -350,7 +351,7 @@ internal static class JournalEndpoints
     }
 
     private static async Task<(decimal Rate, Guid? Point)> ResolveQuoteAsync(IPostingRepository posting, Guid org, long revision, JournalInput input,
-        LedgerAccount wallet, string currency, string baseCurrency, CancellationToken ct)
+        LedgerAccount wallet, string currency, string baseCurrency, CorrectionReplay.ScheduleChange? schedule, CancellationToken ct)
     {
         if (input.Kind is "openingFunds" or "openingDebt")
         {
@@ -372,7 +373,9 @@ internal static class JournalEndpoints
             return (dealRate, null);
         if (input.Kind == "transfer" && input.Fees.Length == 0 && wallet.Native >= input.Amount)
             return (1m, null);
-        var quote = await posting.QuoteAsync(org, revision, currency, input.EffectiveAt, ct);
+        var quote = schedule is not null && schedule.Point.Currency == currency && input.EffectiveAt >= schedule.Point.EffectiveFrom
+            && (!schedule.Until.HasValue || input.EffectiveAt < schedule.Until)
+                ? schedule.Effective : await posting.QuoteAsync(org, revision, currency, input.EffectiveAt, ct);
         if (quote?.Rate is not { } scheduled)
             throw JournalProblem.Conflict("missing_rate", "No applicable exchange rate.");
         return (scheduled, quote.Id);

@@ -390,6 +390,19 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
           json: {
             ...input,
             previewId: `preview-${previews}`,
+            impact: {
+              journalCount: 2,
+              operatingProfitChange: "-15.00",
+              realisedFxChange: "10.00",
+              wallets: [
+                {
+                  accountId: "wallet",
+                  currency: "NGN",
+                  nativeChange: "0.00",
+                  bookChange: "-5.00",
+                },
+              ],
+            },
             revision: previews,
             before: null,
             after: input.rate,
@@ -414,6 +427,13 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await dialog.getByLabel("Rate in XAF", { exact: false }).fill(input.rate);
     await dialog.getByRole("button", { name: "Preview rate" }).click();
     await expect(dialog.getByText(`After: ${input.rate} XAF`)).toBeVisible();
+    await expect(
+      dialog.getByText("Operating profit change: -15.00 XAF"),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText("Realised FX change: 10.00 XAF"),
+    ).toBeVisible();
+    await expect(dialog.getByText(/Book change: -5.00 XAF/)).toBeVisible();
     await dialog.getByRole("button", { name: "Confirm rate" }).click();
     await dialog.getByRole("button", { name: "Preview again" }).click();
     await expect(dialog.getByRole("alert")).toContainText(
