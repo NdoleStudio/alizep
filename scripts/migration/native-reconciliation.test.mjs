@@ -14,6 +14,7 @@ const wallet = {
   organisationId: "workspace",
   walletId: "bank",
   sourceCount: 2,
+  revision: "42",
 };
 const cutoffs = ["2026-10-02T00:00:00.000Z", "2026-10-03T00:00:00.000Z"];
 const source = [
@@ -38,6 +39,7 @@ const target = cutoffs.map((until, i) => ({
   organisationId: "workspace",
   walletId: "bank",
   currency: "XAF",
+  revision: "42",
   until,
   deposits: "7210.01",
   withdrawals: i ? "72.00" : "0.00",
@@ -70,14 +72,18 @@ test("fails closed on duplicates, missing evidence, mixed tenants or ambiguous a
   await assert.rejects(run(source.slice(1)), /count mismatch/i);
   await assert.rejects(run(source, target.slice(1)), /missing/i);
   await assert.rejects(run(source, [...target, target[1]]), /duplicate/i);
-  for (const patch of [
-    { organisation_id: "other" },
-    { amount: 0.5 },
-    { amount: -10 },
-    { currency: { symbol: "FCFA", in_cents: false } },
-    { direction: "Unknown" },
+  await assert.rejects(
+    run(source, [target[0], { ...target[1], revision: "43" }]),
+    /revision/i,
+  );
+  for (const [patch, error] of [
+    [{ organisation_id: "other" }, /unmapped source account/i],
+    [{ amount: 0.5 }, /invalid source amount/i],
+    [{ amount: -10 }, /invalid source amount/i],
+    [{ currency: { symbol: "FCFA", in_cents: false } }, /currency or scale/i],
+    [{ direction: "Unknown" }, /unknown direction/i],
   ])
-    await assert.rejects(run([{ ...source[0], ...patch }]));
+    await assert.rejects(run([{ ...source[0], ...patch }, source[1]]), error);
   await assert.rejects(
     run(source, [{ ...target[0], balance: 7210.01 }, target[1]]),
   );
@@ -132,4 +138,9 @@ test("offline command distinguishes matches, mismatches and incomplete input", (
     "-1",
   );
   assert.equal(run([]).status, 2);
+  writeFileSync(
+    files[1],
+    lines(source).replace("721001", "721001.000000000001"),
+  );
+  assert.equal(run(target).status, 2);
 });

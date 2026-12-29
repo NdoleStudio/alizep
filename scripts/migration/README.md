@@ -17,7 +17,7 @@ cutoffs. Include the final freeze boundary as the last cutoff. Example:
 {
   "wallets": [{
     "organisation_id": "legacy-org", "account_id": "cash", "symbol": "FCFA",
-    "organisationId": "workspace", "walletId": "bank", "sourceCount": 1
+    "organisationId": "workspace", "walletId": "bank", "sourceCount": 1, "revision": "42"
   }],
   "cutoffs": ["2026-10-02T00:00:00.000Z"]
 }
@@ -40,10 +40,11 @@ partition large rehearsals by wallet and separately verify full scope coverage.
 `target.jsonl` requires one row per wallet per cutoff, including inactive
 wallets. Use independent cumulative native debits (deposits), credits
 (withdrawals) and closing balance from the same target ledger revision. Use
-the exact cutoff strings from the scope and two-place decimal strings:
+the exact cutoff strings from the scope and two-place decimal strings. Pin
+the same revision string for all wallets and evidence in each workspace:
 
 ```json
-{"organisationId":"workspace","walletId":"bank","currency":"XAF","until":"2026-10-02T00:00:00.000Z","deposits":"7210.01","withdrawals":"0.00","balance":"7210.01"}
+{"organisationId":"workspace","walletId":"bank","currency":"XAF","revision":"42","until":"2026-10-02T00:00:00.000Z","deposits":"7210.01","withdrawals":"0.00","balance":"7210.01"}
 ```
 
 Exit `0` means these native checks match, `1` reports differences as target

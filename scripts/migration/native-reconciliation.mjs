@@ -61,6 +61,7 @@ export async function reconcile(wallets, cutoffs, source, target) {
   const evidence = new Map();
   const organisations = new Map();
   const targets = new Map();
+  const revisions = new Map();
   for (const wallet of wallets) {
     const account = key(wallet.organisation_id, wallet.account_id);
     check(!accounts.has(account), "Duplicate source mapping");
@@ -80,6 +81,15 @@ export async function reconcile(wallets, cutoffs, source, target) {
     );
     organisations.set(wallet.organisation_id, wallet.organisationId);
     targets.set(wallet.organisationId, wallet.organisation_id);
+    check(
+      typeof wallet.revision === "string" &&
+        /^(0|[1-9]\d{0,18})$/.test(wallet.revision) &&
+        BigInt(wallet.revision) <= 9223372036854775807n &&
+        (!revisions.has(wallet.organisationId) ||
+          revisions.get(wallet.organisationId) === wallet.revision),
+      "Invalid or inconsistent workspace revision",
+    );
+    revisions.set(wallet.organisationId, wallet.revision);
     check(currencies.has(wallet.symbol), "Unknown currency");
     const buckets = cutoffs.map((until) => {
       const id = key(wallet.organisationId, wallet.walletId, until);
@@ -137,6 +147,10 @@ export async function reconcile(wallets, cutoffs, source, target) {
       "Unexpected target scope or currency",
     );
     check(!bucket.target, "Duplicate target evidence");
+    check(
+      row.revision === revisions.get(row.organisationId),
+      "Target revision mismatch",
+    );
     bucket.target = row;
   }
   const differences = [];
@@ -169,12 +183,21 @@ export async function reconcile(wallets, cutoffs, source, target) {
   return differences;
 }
 
+function exactInteger(name, value, context) {
+  if (
+    (name === "amount" || name === "sourceCount") &&
+    typeof value === "number"
+  )
+    check(/^(0|[1-9]\d*)$/.test(context.source), "Invalid integer literal");
+  return value;
+}
+
 async function* records(path) {
   const input = createReadStream(path, { encoding: "utf8" });
   try {
     for await (const line of createInterface({ input, crlfDelay: Infinity })) {
       try {
-        yield JSON.parse(line);
+        yield JSON.parse(line, exactInteger);
       } catch {
         throw new Error("Invalid JSON record");
       }
@@ -191,7 +214,10 @@ if (import.meta.main) {
       process.argv.length === 5,
       "Expected scope.json source.jsonl target.jsonl",
     );
-    const { wallets, cutoffs } = JSON.parse(await readFile(config, "utf8"));
+    const { wallets, cutoffs } = JSON.parse(
+      await readFile(config, "utf8"),
+      exactInteger,
+    );
     const differences = await reconcile(
       wallets,
       cutoffs,
