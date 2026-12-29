@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.IdentityModel.Tokens.Jwt;
 using Api.Reporting;
 using Api.Tests.Support;
+using CloudTasksClient = Google.Cloud.Tasks.V2.CloudTasksClient;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -31,6 +32,31 @@ public sealed class ReportJobTests(PostgresFixture database)
         await AuthenticationTests.AssertProblem(await Start(admin, path, Guid.NewGuid()), HttpStatusCode.ServiceUnavailable,
             "jobs_unavailable");
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync("/internal/reports/recover", new { }, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Queue_retries_client_initialisation_after_transient_failure()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var attempts = 0;
+        await using var host = app.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ReportJobs:Enabled", "true");
+            builder.UseSetting("ReportJobs:Origin", "https://jobs.alizep.test");
+            builder.UseSetting("ReportJobs:Queue", "projects/test/locations/test/queues/test");
+            builder.UseSetting("ReportJobs:TaskIdentity", "tasks@alizep-test.iam.gserviceaccount.com");
+            builder.UseSetting("ReportJobs:RecoveryIdentity", "scheduler@alizep-test.iam.gserviceaccount.com");
+            builder.ConfigureTestServices(services => services.AddSingleton<Func<CloudTasksClient>>(() =>
+            {
+                attempts++;
+                throw new InvalidOperationException("Offline credential provider");
+            }));
+        });
+        var queue = host.Services.GetRequiredService<IReportQueue>();
+        var delivery = new ReportDelivery(Guid.NewGuid(), Guid.NewGuid(), 0, 1);
+        await Assert.ThrowsAsync<HttpRequestException>(() => queue.EnqueueAsync(delivery, Ct));
+        await Assert.ThrowsAsync<HttpRequestException>(() => queue.EnqueueAsync(delivery, Ct));
+        Assert.Equal(2, attempts);
     }
 
     [Fact]
@@ -120,8 +146,11 @@ public sealed class ReportJobTests(PostgresFixture database)
             if (delivery is null) await runner.RecoverAsync(Ct);
             else await runner.ProcessAsync(delivery, Ct);
         }
-        app.Clock.Advance(TimeSpan.FromMinutes(6));
-        await Run(null);
+        for (var delay = 0; delay < 9; delay++)
+        {
+            app.Clock.Advance(TimeSpan.FromMinutes(6));
+            await Run(null);
+        }
         var replacement = queue.Deliveries.Last(x => x.JobId == jobId);
         Assert.True(replacement.Dispatch > initial.Dispatch);
         await using var db = database.CreateContext();
@@ -203,6 +232,19 @@ public sealed class ReportJobTests(PostgresFixture database)
         await using (var recovery = host.Services.CreateAsyncScope())
             await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
         var delivery = Assert.Single(queue.Deliveries, d => d.JobId == id);
+        await using (var stalled = host.Services.CreateAsyncScope())
+        {
+            var jobs = stalled.ServiceProvider.GetRequiredService<IReportJobRepository>();
+            var claimed = await jobs.ClaimAsync(delivery, app.Clock.GetUtcNow(), Ct);
+            Assert.NotNull(claimed);
+            app.Clock.Advance(TimeSpan.FromMinutes(4));
+            await jobs.ApplyAsync(delivery with { Dispatch = claimed.Dispatch }, new ReportBatch([], null, null),
+                app.Clock.GetUtcNow(), Ct);
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(root + "/daily-movements?date=2026-10-01", Ct)).StatusCode);
+        }
+        await using (var recovery = host.Services.CreateAsyncScope())
+            await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().DispatchAsync(org, id, Ct);
+        delivery = queue.Deliveries.Last(d => d.JobId == id);
         async Task Process()
         {
             await using var scope = host.Services.CreateAsyncScope();

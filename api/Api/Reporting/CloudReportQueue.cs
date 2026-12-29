@@ -10,7 +10,7 @@ namespace Api.Reporting;
 
 internal sealed record ReportQueueOptions(string Queue, string Origin, string TaskIdentity, string RecoveryIdentity);
 
-internal sealed class CloudReportQueue(ReportQueueOptions options) : IReportQueue
+internal sealed class CloudReportQueue(ReportQueueOptions options, Func<CloudTasksClient> createClient) : IReportQueue
 {
     public bool Enabled => true;
     private readonly Lock gate = new();
@@ -19,7 +19,7 @@ internal sealed class CloudReportQueue(ReportQueueOptions options) : IReportQueu
     private CloudTasksClient Client()
     {
         lock (gate)
-            return client ??= CloudTasksClient.Create();
+            return client ??= createClient();
     }
 
     public async Task EnqueueAsync(ReportDelivery task, CancellationToken ct)
@@ -79,6 +79,7 @@ internal static class ReportQueueRegistration
             || settings.TaskIdentity == settings.RecoveryIdentity)
             throw new InvalidOperationException("Configure a queue, HTTPS service origin and distinct Google service accounts.");
         services.AddSingleton(settings);
+        services.AddSingleton<Func<CloudTasksClient>>(() => CloudTasksClient.Create());
         services.AddSingleton<IReportQueue, CloudReportQueue>();
         services.AddAuthentication().AddJwtBearer(Scheme, options =>
         {

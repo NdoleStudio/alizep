@@ -16,6 +16,7 @@ public sealed class ReportJobRunner(IReportJobRepository jobs, IOrganisationRepo
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
+            await jobs.RecordDispatchFailureAsync(delivery, ct);
             logger.LogWarning("Dispatch unavailable for report job {JobId}; recovery will retry.", id);
         }
     }

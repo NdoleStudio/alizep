@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Api.Data;
 
-internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerStore store, IDailyMovementRepository reports)
+internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerStore store, IDailyMovementRepository reports,
+    TimeProvider clock)
     : IReportJobRepository
 {
     public void Add(ReportJob job) => db.ReportJobs.Add(job);
@@ -36,7 +37,7 @@ internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerSto
         // The job row doubles as an outbox. A lost enqueue becomes eligible again after this deadline.
         var due = now.AddMinutes(5);
         var reservations = await db.Database.SqlQuery<Reservation>($"""
-            UPDATE "ReportJobs" SET "Attempts" = least("Attempts" + 1, 8), "Dispatch" = "Dispatch" + 1,
+            UPDATE "ReportJobs" SET "Dispatch" = "Dispatch" + 1,
                 "State" = CASE WHEN "Attempts" >= 8 THEN 'failed' ELSE 'queued' END,
                 "Failure" = CASE WHEN "Attempts" >= 8 THEN 'delivery_exhausted' ELSE NULL END, "DueAt" = {due}
             WHERE "OrganisationId" = {org} AND "Id" = {id} AND "DueAt" <= {now} AND "State" IN ('queued', 'running')
@@ -48,15 +49,21 @@ internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerSto
 
     private sealed record Reservation(string State, int Chunk, long Dispatch);
 
+    public async Task RecordDispatchFailureAsync(ReportDelivery delivery, CancellationToken ct) =>
+        await db.ReportJobs.Where(x => x.OrganisationId == delivery.OrganisationId && x.Id == delivery.JobId
+            && x.State == "queued" && x.Chunk == delivery.Chunk && x.Dispatch == delivery.Dispatch)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.Attempts, x => x.Attempts + 1), ct);
+
     public async Task<ReportJob?> ClaimAsync(ReportDelivery delivery, DateTimeOffset now, CancellationToken ct)
     {
         if (delivery.Dispatch <= 0) return null;
         // Delayed deliveries can claim the same queued chunk. The winning worker receives a fresh fence.
         var leaseUntil = now.AddMinutes(3);
         var claimed = await db.ReportJobs.FromSqlInterpolated($"""
-            UPDATE "ReportJobs" SET "State" = 'running', "Dispatch" = "Dispatch" + 1, "DueAt" = {leaseUntil}
+            UPDATE "ReportJobs" SET "State" = 'running', "Dispatch" = "Dispatch" + 1, "DueAt" = {leaseUntil},
+                "Attempts" = "Attempts" + 1
             WHERE "OrganisationId" = {delivery.OrganisationId} AND "Id" = {delivery.JobId}
-              AND "Chunk" = {delivery.Chunk} AND "State" = 'queued' AND "Dispatch" >= {delivery.Dispatch}
+              AND "Chunk" = {delivery.Chunk} AND "State" = 'queued' AND "Dispatch" >= {delivery.Dispatch} AND "Attempts" < 8
             RETURNING *
             """).AsNoTracking().ToArrayAsync(ct);
         return claimed.SingleOrDefault();
@@ -80,7 +87,8 @@ internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerSto
             SELECT * FROM "ReportJobs" WHERE "OrganisationId" = {org.Id} AND "Id" = {delivery.JobId} FOR UPDATE
             """).ToArrayAsync(ct);
         var job = jobs.SingleOrDefault();
-        if (job is null || job.State != "running" || job.Chunk != delivery.Chunk || job.Dispatch != delivery.Dispatch)
+        if (job is null || job.State != "running" || job.Chunk != delivery.Chunk || job.Dispatch != delivery.Dispatch
+            || job.DueAt <= clock.GetUtcNow())
             return false;
         if (!await store.IsActiveAsync(org.Id, org.ClerkOrganisationId, ct))
         {

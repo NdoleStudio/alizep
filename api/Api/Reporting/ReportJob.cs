@@ -46,6 +46,7 @@ public interface IReportJobRepository
     Task<ReportJob?> FindAsync(Guid org, Guid id, CancellationToken ct);
     Task<bool> ExistsAsync(Guid org, DateOnly date, long revision, CancellationToken ct);
     Task<ReportDelivery?> ReserveAsync(Guid org, Guid id, DateTimeOffset now, CancellationToken ct);
+    Task RecordDispatchFailureAsync(ReportDelivery delivery, CancellationToken ct);
     Task<ReportJob?> ClaimAsync(ReportDelivery delivery, DateTimeOffset now, CancellationToken ct);
     Task<ReportDelivery[]> DueAsync(DateTimeOffset now, CancellationToken ct);
     Task PruneSupersededAsync(CancellationToken ct);

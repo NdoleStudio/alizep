@@ -204,7 +204,8 @@ changes are reflected by the report's distinct ledger and source revisions.
 Recovery scans at most 20 due jobs per invocation. A missing dispatch is
 retried after five minutes. A delayed delivery may still claim the current
 chunk; the separate three-minute execution lease starts at worker claim.
-Eight unsuccessful attempts per chunk mark a job failed. Completed rows are
+Only rejected enqueues and expired worker leases count toward the eight
+attempts per chunk. Waiting in the queue does not count. Completed rows are
 published by reference, not copied under the organisation lock. If explicit
 publication wins the race, recovery removes redundant private rows in batches
 of at most 512.
