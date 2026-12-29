@@ -264,6 +264,12 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       });
       keys.push(r.headers()["idempotency-key"]);
       if (keys.length === 1) return route.abort();
+      if (keys.length === 2)
+        return route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: "{",
+        });
       return route.fulfill({
         status: 201,
         json: { id: "group", journals: ["entry"], revision: 3 },
@@ -294,10 +300,53 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await dialog.getByRole("button", { name: "Post transaction" }).click();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await dialog.getByRole("button", { name: "Retry posting" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Posting could not be confirmed",
+    );
+    await expect(dialog.getByRole("button", { name: "Edit" })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Retry posting" }).click();
     await expect(dialog).toHaveCount(0);
     expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/);
     expect(keys[0]).toBe(keys[1]);
+    expect(keys[0]).toBe(keys[2]);
     await noOverflow(page);
+  });
+  test("transaction entries identify both accounts sharing one statement reference", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const group = { id: "order", reference: "Order ABC", journals: ["sale"] };
+    await page.route("https://api.alizep.test/**/groups**", (route) =>
+      route.fulfill({
+        json: route.request().url().endsWith("/groups/order")
+          ? group
+          : { items: [group], next: null, revision: 2 },
+      }),
+    );
+    await page.route("https://api.alizep.test/**/journals/sale", (route) =>
+      route.fulfill({
+        json: {
+          kind: "collection",
+          effectiveAt: "2026-12-01T00:00:00Z",
+          entries: ["wallet", "sales"].map((accountId, i) => ({
+            accountId,
+            ordinal: i + 1,
+            currency: "XAF",
+            native: i ? "-1.00" : "1.00",
+            book: i ? "-1.00" : "1.00",
+            statementReference: "bank reference",
+          })),
+        },
+      }),
+    );
+    await page.goto(
+      "/tests/browser/index.html?page=transactions&scenario=member",
+    );
+    await page.getByRole("button", { name: "Order ABC" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("wallet", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("sales", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("bank reference")).toHaveCount(2);
   });
   test("an admin reviews the exact new rate again after a stale confirmation", async ({
     page,

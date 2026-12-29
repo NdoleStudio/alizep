@@ -191,9 +191,12 @@ function GroupDetails({
                 key={line.ordinal}
                 sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}
               >
-                <Typography>
-                  {line.statementReference ?? line.accountId}
-                </Typography>
+                <Typography>{line.accountId}</Typography>
+                {line.statementReference && (
+                  <Typography variant="body2" color="text.secondary">
+                    {line.statementReference}
+                  </Typography>
+                )}
                 <Typography sx={{ fontVariantNumeric: "tabular-nums" }}>
                   {line.native} {line.currency} · Book: {line.book}{" "}
                   {baseCurrency}

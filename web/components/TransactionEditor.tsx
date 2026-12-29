@@ -96,7 +96,9 @@ export function TransactionEditor({
   const accounts = chart.data ?? [];
   const uncertain =
     save.isError &&
-    (!(save.error instanceof ApiError) || save.error.status >= 500);
+    (!(save.error instanceof ApiError) ||
+      save.error.status < 400 ||
+      save.error.status >= 500);
   const account = (key?: string | null) => accounts.find((x) => x.id === key);
   return (
     <Dialog
