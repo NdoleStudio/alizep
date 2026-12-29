@@ -15,12 +15,13 @@ import {
   Typography,
 } from "@mui/material";
 import {
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
@@ -43,19 +44,40 @@ function message(error: unknown) {
   return "Unable to reach the API. Retry the request.";
 }
 
+function refreshPublishedRate(client: QueryClient, id: string) {
+  return Promise.all(
+    [
+      "rates",
+      "accounts",
+      "transactions",
+      "journal",
+      "group",
+      "statement",
+      "daily",
+      "monthly",
+      "report-job",
+      "month-jobs",
+      "audit",
+    ].map((name) => client.invalidateQueries({ queryKey: [name, id] })),
+  );
+}
+
 function BackgroundPreview({
   proposal,
   existingId,
+  resumeKeys,
   close,
   review,
 }: {
   proposal?: RateChangeRequest;
   existingId: string | null;
+  resumeKeys: Map<string, string>;
   close: () => void;
   review: (preview: RatePreviewResponse) => void;
 }) {
   const { id, baseCurrency } = useWorkspace();
   const api = useApi();
+  const client = useQueryClient();
   const [key] = useState(() => crypto.randomUUID());
   const queue = useMutation({
     mutationFn: async () => {
@@ -73,9 +95,11 @@ function BackgroundPreview({
     (existingId ? { id: existingId, sourceRevision: null } : null);
   const status = useQuery({
     queryKey: ["rate-preview", id, receipt?.id],
+    gcTime: 0,
     enabled: !!receipt,
     queryFn: async ({ signal }) => {
       if (!receipt) throw new Error("Missing preview receipt");
+      const priorKey = resumeKeys.get(receipt.id);
       const { data } = await api.rates.getRatePreviewJob(id, receipt.id, {
         signal,
       });
@@ -94,26 +118,46 @@ function BackgroundPreview({
             !data.preview.impact))
       )
         throw new Error("Invalid rate preview");
+      signal.throwIfAborted();
+      if (
+        priorKey &&
+        priorKey === resumeKeys.get(receipt.id) &&
+        data.state !== "failed"
+      )
+        resumeKeys.delete(receipt.id);
       return data;
     },
     refetchInterval: ({ state }) =>
       ["queued", "running"].includes(state.data?.state ?? "") ? 4000 : false,
   });
   const job = status.data;
+  useEffect(() => {
+    if (job?.state === "completed") void refreshPublishedRate(client, id);
+  }, [client, id, job?.state]);
   const ready =
     job?.state === "preview" && !status.isError ? job.preview : null;
   const resume = useMutation({
-    mutationFn: async (command: string) => {
+    mutationFn: async () => {
       if (!receipt) throw new Error("Missing preview receipt");
-      await api.journals.resumeCorrectionJob(id, receipt.id, {
+      const command = resumeKeys.get(receipt.id) ?? crypto.randomUUID();
+      resumeKeys.set(receipt.id, command);
+      const { data } = await api.journals.resumeCorrectionJob(id, receipt.id, {
         headers: { "Idempotency-Key": command },
       });
+      if (
+        data?.id !== receipt.id ||
+        String(data.sourceRevision) !== String(job?.sourceRevision)
+      )
+        throw new Error("Invalid resume receipt");
+      resumeKeys.delete(receipt.id);
     },
     onSettled: async () => {
       await status.refetch();
     },
   });
   const busy = queue.isPending || resume.isPending;
+  const resumeUnconfirmed =
+    resume.isError && receipt && resumeKeys.has(receipt.id);
   const stale =
     resume.error instanceof ApiError && resume.error.code === "stale_revision";
   return (
@@ -157,7 +201,7 @@ function BackgroundPreview({
               {stale || job.failure === "stale_revision"
                 ? "The ledger changed. Start a new preview."
                 : job.failure === "delivery_exhausted"
-                  ? resume.isError
+                  ? resumeUnconfirmed
                     ? message(resume.error)
                     : "Delivery stopped. Resume the preview to continue."
                   : `Preview failed: ${job.failure ?? "unknown"}.`}
@@ -205,11 +249,7 @@ function BackgroundPreview({
               job.failure === "delivery_exhausted" && (
                 <Button
                   disabled={busy || status.isFetching}
-                  onClick={() =>
-                    resume.mutate(
-                      resume.isError ? resume.variables : crypto.randomUUID(),
-                    )
-                  }
+                  onClick={() => resume.mutate()}
                 >
                   Resume preview
                 </Button>
@@ -237,6 +277,7 @@ export function RateSchedule() {
   });
   const [editing, setEditing] = useState(false);
   const [existingId, setExistingId] = useState<string | null>(null);
+  const [resumeKeys] = useState(() => new Map<string, string>());
   const [replacement, setReplacement] = useState<RateResponse | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [published, setPublished] = useState<RateResponse | null>(null);
@@ -269,19 +310,7 @@ export function RateSchedule() {
       setReplacement(null);
       setEditing(false);
       setReview(null);
-      await Promise.all(
-        [
-          "rates",
-          "accounts",
-          "transactions",
-          "journal",
-          "group",
-          "statement",
-          "daily",
-          "monthly",
-          "audit",
-        ].map((name) => client.invalidateQueries({ queryKey: [name, id] })),
-      );
+      await refreshPublishedRate(client, id);
     },
   });
   const pending = preview.isPending || confirm.isPending;
@@ -314,6 +343,7 @@ export function RateSchedule() {
       <BackgroundPreview
         proposal={existingId ? undefined : preview.variables}
         existingId={existingId}
+        resumeKeys={resumeKeys}
         close={close}
         review={(data) => {
           setExistingId(null);

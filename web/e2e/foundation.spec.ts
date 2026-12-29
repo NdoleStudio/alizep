@@ -1575,6 +1575,76 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(dialog.getByText("sales", { exact: true })).toBeVisible();
     await expect(dialog.getByText("bank reference")).toHaveCount(2);
   });
+  test("a recovered rate preview renews exhausted commands and refreshes a completed schedule", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const id = "11111111-1111-4111-8111-111111111118";
+    let state = "failed";
+    const keys: string[] = [];
+    await page.route("https://api.alizep.test/**/rates**", (route) => {
+      if (route.request().url().endsWith(`/preview-jobs/${id}`))
+        return route.fulfill({
+          json: {
+            id,
+            sourceRevision: 7,
+            state,
+            evaluated: 128,
+            failure: state === "failed" ? "delivery_exhausted" : null,
+            preview: null,
+          },
+        });
+      const items =
+        state === "completed"
+          ? [
+              {
+                id,
+                currency: "NGN",
+                effectiveFrom: "2026-10-01T00:00:00Z",
+                rate: "0.625",
+                revision: 8,
+              },
+            ]
+          : [];
+      return route.fulfill({
+        json: { items, revision: items.length ? 8 : 7, next: null },
+      });
+    });
+    await page.route(
+      `https://api.alizep.test/**/correction-jobs/${id}/resume`,
+      (route) => {
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (keys.length > 1) state = "running";
+        return route.abort();
+      },
+    );
+    await page.goto("/tests/browser/index.html?page=rates");
+    const open = async () => {
+      await page.getByText("Find a background rate preview").click();
+      await page.getByLabel("Preview ID", { exact: false }).fill(id);
+      await page.getByRole("button", { name: "Check preview" }).click();
+    };
+    await open();
+    const dialog = page.getByRole("dialog");
+    const resume = dialog.getByRole("button", { name: "Resume preview" });
+    await resume.click();
+    await expect(dialog.getByText(/Unable to reach/)).toBeVisible();
+    await resume.click();
+    await expect(dialog.getByText(/128 journals evaluated/)).toBeVisible();
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    state = "failed";
+    await dialog.getByRole("button", { name: "Refresh preview" }).click();
+    await resume.click();
+    await expect(dialog.getByText(/128 journals evaluated/)).toBeVisible();
+    expect.soft(keys[2]).not.toBe(keys[1]);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    state = "completed";
+    await open();
+    await expect(dialog.getByText("Rate already published.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByText("0.625 XAF", { exact: true })).toBeVisible();
+  });
   test("large rate previews require explicit queue, impact review and confirmation", async ({
     page,
   }) => {
