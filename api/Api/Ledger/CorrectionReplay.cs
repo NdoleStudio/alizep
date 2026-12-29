@@ -178,7 +178,53 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             });
         }
 
-        return await RecalculateAsync(org, revision, start, wallets, versions, originalAccounts, changed, evaluated, null, ct);
+        var reclassified = await ReclassifyAsync(org.Id, start, originals, replacements, versions, ct);
+        return reclassified ?? await RecalculateAsync(org, revision, start, wallets, versions, originalAccounts, changed, evaluated, null, ct);
+    }
+
+    private async Task<Plan?> ReclassifyAsync(Guid org, DateTimeOffset start,
+        Dictionary<Guid, PublishedJournal> originals, Dictionary<Guid, JournalInput?> replacements,
+        Dictionary<Guid, JournalVersion> versions, CancellationToken ct)
+    {
+        // Only the principal category may change. If it also identifies a fee, use full replay
+        // rather than guessing which of the original lines belongs to the principal.
+        var moves = new Dictionary<Guid, (Guid From, Guid To, string Classification)>();
+        foreach (var (id, replacement) in replacements)
+        {
+            var prior = Parse(originals[id].Version.Facts);
+            if (replacement?.CategoryId is not { } target || prior.CategoryId is not { } source || source == target ||
+                prior.Kind is not ("collection" or "expense" or "customerRefund" or "providerRefund") ||
+                prior.Fees.Any(x => x.CategoryId == source) || !prior.Fees.SequenceEqual(replacement.Fees) ||
+                prior with { CategoryId = target, Fees = replacement.Fees } != replacement)
+                return null;
+            moves.Add(id, (source, target, prior.Kind is "collection" or "customerRefund" ? "income" : "expense"));
+        }
+        var ids = moves.Values.Select(x => x.To).Distinct().ToArray();
+        var accounts = await posting.AccountsAsync(org, ids, ct);
+        if (accounts.Count != ids.Length) throw new MissingReference();
+        var changed = new HashSet<Guid>();
+        var valuations = new List<(JournalValuation, JournalEntry[])>();
+        foreach (var (id, move) in moves)
+        {
+            JournalEndpoints.ValidateCategory(accounts[move.To], move.Classification, "categoryId");
+            var version = versions[id];
+            var original = originals[id];
+            var valuation = new JournalValuation
+            {
+                OrganisationId = org, VersionId = version.Id, Revision = version.Revision,
+                PolicyVersion = original.Valuation.PolicyVersion
+            };
+            var entries = original.Entries.Select(line => new JournalEntry
+            {
+                OrganisationId = org, ValuationId = valuation.Id, Ordinal = line.Ordinal,
+                AccountId = line.AccountId == move.From ? move.To : line.AccountId,
+                Currency = line.Currency, Native = line.Native, Book = line.Book, Economic = line.Economic,
+                RatePointId = line.RatePointId, StatementReference = line.StatementReference
+            }).ToArray();
+            valuations.Add((valuation, entries));
+            changed.UnionWith([id, move.From, move.To]);
+        }
+        return new(start, versions.Values.ToArray(), valuations, [], changed.ToArray(), null);
     }
 
     internal sealed record ScheduleChange(RatePoint Point, DateTimeOffset? Until, RatePoint? Effective);
