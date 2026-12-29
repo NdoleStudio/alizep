@@ -1101,125 +1101,153 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       await noOverflow(page);
     });
   }
-  test("an admin corrects a sale and its linked refund in one reviewed request", async ({
-    page,
-  }) => {
-    await fixture(page);
-    const group = {
-      id: "order",
-      reference: "Order linked",
-      journals: ["sale", "refund"],
-    };
-    await page.route("https://api.alizep.test/**/groups**", (route) =>
-      route.fulfill({
-        json: route.request().url().endsWith("/groups/order")
-          ? group
-          : { items: [group], next: null, revision: 9 },
-      }),
-    );
-    await page.route("https://api.alizep.test/**/accounts/bank", (route) =>
-      route.fulfill({
-        json: { name: "Bank", currency: "XAF", code: "BANK", archived: false },
-      }),
-    );
-    const effectiveAt = "2026-10-01T12:00:00.000001Z";
-    await page.route("https://api.alizep.test/**/journals/*", (route) => {
-      const refund = route.request().url().endsWith("/refund");
-      return route.fulfill({
-        json: {
-          id: refund ? "refund" : "sale",
-          groupId: "order",
-          kind: refund ? "customerRefund" : "collection",
-          version: refund ? 7 : 3,
-          revision: 9,
-          effectiveAt,
-          facts: {
-            walletId: "bank",
-            amount: refund ? "8.00" : "10.00",
-            fees: [],
-            categoryId: "income",
-            ...(refund && { refundOf: "sale" }),
+  for (const mode of ["replace", "mixed", "void"]) {
+    test(`an admin corrects a sale and its linked refund in one reviewed request (${mode})`, async ({
+      page,
+    }) => {
+      await fixture(page);
+      const group = {
+        id: "order",
+        reference: "Order linked",
+        journals: ["sale", "refund"],
+      };
+      await page.route("https://api.alizep.test/**/groups**", (route) =>
+        route.fulfill({
+          json: route.request().url().endsWith("/groups/order")
+            ? group
+            : { items: [group], next: null, revision: 9 },
+        }),
+      );
+      await page.route("https://api.alizep.test/**/accounts/bank", (route) =>
+        route.fulfill({
+          json: {
+            name: "Bank",
+            currency: "XAF",
+            code: "BANK",
+            archived: false,
           },
-          entries: [
-            {
-              accountId: "bank",
-              ordinal: 1,
-              native: refund ? "-8.00" : "10.00",
-              currency: "XAF",
-              book: "0.00",
-            },
-          ],
-        },
-      });
-    });
-    const keys: string[] = [];
-    await page.route("https://api.alizep.test/**/corrections", (route) => {
-      const req = route.request();
-      expect(req.postDataJSON()).toEqual({
-        reason: "Correct linked amounts",
-        changes: [
-          {
-            journalId: "sale",
-            expectedVersion: 3,
-            replacement: {
-              kind: "collection",
-              effectiveAt,
+        }),
+      );
+      const effectiveAt = "2026-10-01T12:00:00.000001Z";
+      await page.route("https://api.alizep.test/**/journals/*", (route) => {
+        const refund = route.request().url().endsWith("/refund");
+        return route.fulfill({
+          json: {
+            id: refund ? "refund" : "sale",
+            groupId: "order",
+            kind: refund ? "customerRefund" : "collection",
+            version: refund ? 7 : 3,
+            revision: 9,
+            effectiveAt,
+            facts: {
               walletId: "bank",
-              amount: "6.50",
+              amount: refund ? "8.00" : "10.00",
               fees: [],
               categoryId: "income",
+              ...(refund && { refundOf: "sale" }),
             },
+            entries: [
+              {
+                accountId: "bank",
+                ordinal: 1,
+                native: refund ? "-8.00" : "10.00",
+                currency: "XAF",
+                book: "0.00",
+              },
+            ],
           },
-          {
-            journalId: "refund",
-            expectedVersion: 7,
-            replacement: {
-              kind: "customerRefund",
-              effectiveAt,
-              walletId: "bank",
-              amount: "4.00",
-              fees: [],
-              refundOf: "sale",
-            },
+        });
+      });
+      const keys: string[] = [];
+      await page.route("https://api.alizep.test/**/corrections", (route) => {
+        const req = route.request();
+        expect(req.postDataJSON()).toEqual({
+          reason: "Correct linked amounts",
+          changes: [
+            mode === "void"
+              ? { journalId: "sale", expectedVersion: 3, void: true }
+              : {
+                  journalId: "sale",
+                  expectedVersion: 3,
+                  replacement: {
+                    kind: "collection",
+                    effectiveAt,
+                    walletId: "bank",
+                    amount: "6.50",
+                    fees: [],
+                    categoryId: "income",
+                  },
+                },
+            mode !== "replace"
+              ? { journalId: "refund", expectedVersion: 7, void: true }
+              : {
+                  journalId: "refund",
+                  expectedVersion: 7,
+                  replacement: {
+                    kind: "customerRefund",
+                    effectiveAt,
+                    walletId: "bank",
+                    amount: "4.00",
+                    fees: [],
+                    refundOf: "sale",
+                  },
+                },
+          ],
+        });
+        keys.push(req.headers()["idempotency-key"]);
+        return route.fulfill({
+          json: {
+            revision: 10,
+            journals: keys.length === 1 ? ["sale", "sale"] : ["refund", "sale"],
           },
-        ],
+        });
       });
-      keys.push(req.headers()["idempotency-key"]);
-      return route.fulfill({
-        json: {
-          revision: 10,
-          journals: keys.length === 1 ? ["sale", "sale"] : ["refund", "sale"],
-        },
+      await page.goto(
+        "/tests/browser/index.html?page=transactions&scenario=admin",
+      );
+      await page.getByRole("button", { name: group.reference }).click();
+      const dialog = page.getByRole("dialog");
+      const select = dialog.getByRole("checkbox", {
+        name: "Include in correction",
       });
+      await select.check();
+      await dialog.getByRole("button", { name: "Next" }).click();
+      await expect(dialog.getByText(/customerRefund ·/)).toBeVisible();
+      await select.check();
+      await dialog.getByRole("button", { name: "Correct 2 journals" }).click();
+      if (mode === "void")
+        await dialog
+          .getByRole("checkbox", { name: "Void this journal (10.00 XAF)" })
+          .check();
+      else await dialog.getByLabel("Amount for sale").fill("6.50");
+      if (mode !== "replace")
+        await dialog
+          .getByRole("checkbox", { name: "Void this journal (8.00 XAF)" })
+          .check();
+      else await dialog.getByLabel("Amount for refund").fill("4.00");
+      await dialog
+        .getByLabel("Reason", { exact: false })
+        .fill("Correct linked amounts");
+      await dialog.getByRole("button", { name: "Review changes" }).click();
+      await expect(
+        dialog.getByText(
+          mode === "void" ? "10.00 XAF to void" : "10.00 XAF to 6.50 XAF",
+        ),
+      ).toBeVisible();
+      await expect(
+        dialog.getByText(
+          mode === "replace" ? "8.00 XAF to 4.00 XAF" : "8.00 XAF to void",
+        ),
+      ).toBeVisible();
+      expect(keys).toHaveLength(0);
+      await dialog.getByRole("button", { name: "Confirm changes" }).click();
+      await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).toBeTruthy();
+      expect(keys[0]).toBe(keys[1]);
     });
-    await page.goto(
-      "/tests/browser/index.html?page=transactions&scenario=admin",
-    );
-    await page.getByRole("button", { name: group.reference }).click();
-    const dialog = page.getByRole("dialog");
-    const select = dialog.getByRole("checkbox", {
-      name: "Include in correction",
-    });
-    await select.check();
-    await dialog.getByRole("button", { name: "Next" }).click();
-    await expect(dialog.getByText(/customerRefund ·/)).toBeVisible();
-    await select.check();
-    await dialog.getByRole("button", { name: "Correct 2 journals" }).click();
-    await dialog.getByLabel("Amount for sale").fill("6.50");
-    await dialog.getByLabel("Amount for refund").fill("4.00");
-    await dialog
-      .getByLabel("Reason", { exact: false })
-      .fill("Correct linked amounts");
-    await dialog.getByRole("button", { name: "Review changes" }).click();
-    await expect(dialog.getByText("8.00 XAF to 4.00 XAF")).toBeVisible();
-    expect(keys).toHaveLength(0);
-    await dialog.getByRole("button", { name: "Confirm changes" }).click();
-    await dialog.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(keys).toHaveLength(2);
-    expect(keys[0]).toBeTruthy();
-    expect(keys[0]).toBe(keys[1]);
-  });
+  }
   test("transaction entries identify both accounts sharing one statement reference", async ({
     page,
   }) => {
