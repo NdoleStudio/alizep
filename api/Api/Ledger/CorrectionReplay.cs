@@ -202,6 +202,8 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         var ids = moves.Values.Select(x => x.To).Distinct().ToArray();
         var accounts = await posting.AccountsAsync(org, ids, ct);
         if (accounts.Count != ids.Length) throw new MissingReference();
+        // Full replay permits archived references already used by the original journal.
+        if (accounts.Values.Any(x => x.Archived)) return null;
         var changed = new HashSet<Guid>();
         var valuations = new List<(JournalValuation, JournalEntry[])>();
         foreach (var (id, move) in moves)
