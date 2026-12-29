@@ -169,6 +169,38 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("workspace navigation keeps the organisation above the account controls", async ({
+    page,
+  }) => {
+    await fixture(page);
+    await openSettings(page);
+    const menu = page.getByRole("button", { name: "Open navigation" });
+    const switcher = page.getByRole("button", {
+      name: "Switch organisation (mock)",
+    });
+    await expect(switcher).toBeVisible();
+    const top = await switcher.boundingBox();
+    if (await menu.isVisible()) await menu.click();
+    const sidebar = page.getByRole("complementary", {
+      name: "Workspace navigation",
+    });
+    await expect(sidebar).toBeVisible();
+    const logout = sidebar.getByRole("button", {
+      name: "Sign out",
+      exact: true,
+    });
+    await expect(logout).toBeVisible();
+    const bottom = await logout.boundingBox();
+    expect(top!.x).toBeLessThan(290);
+    expect(top!.y).toBeLessThan(160);
+    expect(bottom!.y).toBeGreaterThan(page.viewportSize()!.height - 100);
+    if (
+      await page.getByRole("button", { name: "Close navigation" }).isVisible()
+    ) {
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeFocused();
+    }
+  });
   test("admin creates, copies explicitly, confirms revocation and retains history", async ({
     page,
     context,
@@ -255,14 +287,29 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await createKey(page);
     await expect(page.getByLabel("New API key")).toHaveValue(created.token);
     backend.switch();
+    const menu = page.getByRole("button", { name: "Open navigation" });
+    const mobile = await menu.isVisible();
+    if (mobile)
+      await expect(
+        page
+          .getByRole("banner")
+          .getByRole("button", { name: "Switch organisation (mock)" }),
+      ).toBeVisible();
     await page
       .getByRole("button", { name: "Switch organisation (mock)" })
       .click();
+    if (mobile) {
+      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await expect(
+        page.getByRole("complementary", { name: "Workspace navigation" }),
+      ).toHaveCount(0);
+    }
     await expect(page.getByLabel("New API key")).toHaveCount(0);
     await expect(page.getByText("No integration keys yet.")).toBeVisible();
     await createKey(page);
     await expect(page.getByLabel("New API key")).toBeVisible();
-    await page.getByRole("button", { name: "Sign out (mock)" }).click();
+    if (await menu.isVisible()) await menu.click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
     await expect(page.getByLabel("New API key")).toHaveCount(0);
   });
