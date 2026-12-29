@@ -7,8 +7,8 @@ starts with the Phase 1 foundation: organisation workspaces, Clerk authenticatio
 and roles, integration API keys, and a generated API client. The backend now
 includes the ledger's account chart, versioned exchange-rate schedule, forward
 journal posting, bounded historical corrections, account statements, wallet
-valuations and published daily movement reports. Background recalculation is
-not yet available.
+valuations and daily movement reports with optional background publication.
+Large background journal restatements are not yet available.
 
 | Component                      | Purpose                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------ |

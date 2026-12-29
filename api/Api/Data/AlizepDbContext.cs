@@ -24,6 +24,8 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
     public DbSet<DailyMovementReport> DailyMovementReports => Set<DailyMovementReport>();
     public DbSet<DailyMovementRow> DailyMovementRows => Set<DailyMovementRow>();
     public DbSet<WalletCheckpoint> WalletCheckpoints => Set<WalletCheckpoint>();
+    public DbSet<ReportJob> ReportJobs => Set<ReportJob>();
+    public DbSet<ReportSubtotal> ReportSubtotals => Set<ReportSubtotal>();
 
     internal async Task SaveStandaloneAsync(CancellationToken ct)
     {
@@ -43,6 +45,37 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
         LedgerModel.Configure(model);
         JournalModel.Configure(model);
         DailyMovementModel.Configure(model);
+        model.Entity<ReportJob>(entity =>
+        {
+            entity.ToTable("ReportJobs", table => table.HasCheckConstraint("CK_ReportJobs_State", """
+                "State" IN ('queued','running','failed','completed') AND "Attempts" >= 0 AND "Chunk" >= 0
+                AND "Dispatch" >= 0 AND "SourceRevision" >= 0
+                AND ("LastInstant" IS NULL) = ("LastJournal" IS NULL)
+                AND ("State" = 'completed') = ("PublicationId" IS NOT NULL)
+                """.ReplaceLineEndings("\n")));
+            entity.HasKey(x => new { x.OrganisationId, x.Id });
+            entity.HasOne<Organisation>().WithMany().HasForeignKey(x => x.OrganisationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<DailyMovementReport>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.PublicationId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.DueAt, x.Id }).HasFilter("\"State\" IN ('queued','running')");
+            entity.HasIndex(x => new { x.OrganisationId, x.Date, x.SourceRevision }).IsUnique();
+            entity.Property(x => x.Actor).HasMaxLength(256);
+            entity.Property(x => x.State).HasMaxLength(16);
+            entity.Property(x => x.Failure).HasMaxLength(64);
+        });
+        model.Entity<ReportSubtotal>(entity =>
+        {
+            entity.HasKey(x => new { x.OrganisationId, x.JobId, x.AccountId });
+            entity.HasOne<ReportJob>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.JobId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<LedgerAccount>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.AccountId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.Property(x => x.Currency).HasMaxLength(3);
+            entity.Property(x => x.NativeDebit).HasPrecision(28, 2);
+            entity.Property(x => x.NativeCredit).HasPrecision(28, 2);
+            entity.Property(x => x.BookDebit).HasPrecision(28, 2);
+            entity.Property(x => x.BookCredit).HasPrecision(28, 2);
+        });
         model.Entity<WalletCheckpoint>(entity =>
         {
             entity.ToTable("WalletCheckpoints", table => table.HasCheckConstraint("CK_WalletCheckpoints_Position", """

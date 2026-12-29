@@ -18,7 +18,18 @@ internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDai
 
     public async Task<DailyMovementRow[]?> PageAsync(Guid org, Guid reportId, Guid? after, int take, CancellationToken ct)
     {
-        var query = db.DailyMovementRows.AsNoTracking().Where(x => x.OrganisationId == org && x.ReportId == reportId);
+        // Job rows are invisible until publication. Switching the marker never copies a full day's accounts.
+        var asynchronous = await db.ReportJobs.AnyAsync(x => x.OrganisationId == org && x.Id == reportId
+            && x.PublicationId == reportId && x.State == "completed", ct);
+        var query = asynchronous
+            ? db.ReportSubtotals.AsNoTracking().Where(x => x.OrganisationId == org && x.JobId == reportId)
+                .Select(x => new DailyMovementRow
+                {
+                    OrganisationId = x.OrganisationId, ReportId = x.JobId, AccountId = x.AccountId,
+                    Currency = x.Currency, NativeDebit = x.NativeDebit, NativeCredit = x.NativeCredit,
+                    BookDebit = x.BookDebit, BookCredit = x.BookCredit
+                })
+            : db.DailyMovementRows.AsNoTracking().Where(x => x.OrganisationId == org && x.ReportId == reportId);
         if (after is { } cursor)
         {
             if (!await query.AnyAsync(x => x.AccountId == cursor, ct))
@@ -42,16 +53,39 @@ internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDai
         DateOnly date, long revision, CancellationToken ct)
     {
         var totals = new Dictionary<(Guid, string), DailyMovementTotal>();
-        Candidate? last = null;
+        DateTimeOffset? instant = null;
+        Guid? journal = null;
         while (true)
         {
-            var candidates = await db.Database.SqlQuery<Candidate>($"""
+            var batch = await BatchAsync(db, organisationId, timeZone, date, revision, instant, journal, ct);
+            foreach (var total in batch.Rows)
+            {
+                var key = (total.AccountId, total.Currency);
+                totals[key] = totals.TryGetValue(key, out var prior) ? total with
+                {
+                    NativeDebit = prior.NativeDebit + total.NativeDebit,
+                    NativeCredit = prior.NativeCredit + total.NativeCredit,
+                    BookDebit = prior.BookDebit + total.BookDebit,
+                    BookCredit = prior.BookCredit + total.BookCredit
+                } : total;
+            }
+            if (batch.LastJournal is null)
+                return totals.Values.ToArray();
+            instant = batch.LastInstant;
+            journal = batch.LastJournal;
+        }
+    }
+
+    internal static async Task<ReportBatch> BatchAsync(AlizepDbContext db, Guid organisationId, TimeZoneInfo timeZone,
+        DateOnly date, long revision, DateTimeOffset? instant, Guid? journal, CancellationToken ct)
+    {
+        var candidates = await db.Database.SqlQuery<Candidate>($"""
                 SELECT v."Id", v."EffectiveAt", v."JournalId" FROM "JournalVersions" AS v
                 WHERE v."OrganisationId" = {organisationId} AND v."Revision" <= {revision}
                     AND v."EffectiveAt" >= (({date}::date - 1)::timestamp AT TIME ZONE 'UTC')
                     AND v."EffectiveAt" < (({date}::date + 2)::timestamp AT TIME ZONE 'UTC')
-                    AND ({last?.EffectiveAt}::timestamptz IS NULL
-                        OR (v."EffectiveAt", v."JournalId") > ({last?.EffectiveAt}::timestamptz, {last?.JournalId}::uuid))
+                    AND ({instant}::timestamptz IS NULL
+                        OR (v."EffectiveAt", v."JournalId") > ({instant}::timestamptz, {journal}::uuid))
                     AND v."Kind" <> 'void'
                     AND NOT EXISTS (
                         SELECT 1 FROM "JournalVersions" AS newer
@@ -64,24 +98,9 @@ internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDai
             // Use one set of time-zone rules for both completed days and bucketing around offset transitions.
             var versions = candidates.Where(x => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(x.EffectiveAt, timeZone).DateTime) == date)
                 .Select(x => x.Id).ToArray();
-            if (versions.Length > 0)
-            {
-                foreach (var total in await AggregateAsync(db, organisationId, revision, versions, ct))
-                {
-                    var key = (total.AccountId, total.Currency);
-                    totals[key] = totals.TryGetValue(key, out var prior) ? total with
-                    {
-                        NativeDebit = prior.NativeDebit + total.NativeDebit,
-                        NativeCredit = prior.NativeCredit + total.NativeCredit,
-                        BookDebit = prior.BookDebit + total.BookDebit,
-                        BookCredit = prior.BookCredit + total.BookCredit
-                    } : total;
-                }
-            }
-            if (candidates.Length < BatchSize)
-                return totals.Values.ToArray();
-            last = candidates[^1];
-        }
+        var rows = versions.Length == 0 ? [] : await AggregateAsync(db, organisationId, revision, versions, ct);
+        var next = candidates.Length == BatchSize ? candidates[^1] : null;
+        return new(rows, next?.EffectiveAt, next?.JournalId);
     }
 
     private static Task<DailyMovementTotal[]> AggregateAsync(AlizepDbContext db, Guid organisationId, long revision,

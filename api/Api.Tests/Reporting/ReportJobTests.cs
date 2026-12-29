@@ -1,0 +1,246 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Security.Cryptography;
+using System.IdentityModel.Tokens.Jwt;
+using Api.Reporting;
+using Api.Tests.Support;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Api.Tests.Reporting;
+
+[Collection("Postgres")]
+public sealed class ReportJobTests(PostgresFixture database)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Disabled_jobs_never_issue_an_unexecutable_receipt()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{org}/reports/jobs";
+        await AuthenticationTests.AssertProblem(await Start(admin, path, Guid.NewGuid()), HttpStatusCode.ServiceUnavailable,
+            "jobs_unavailable");
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync("/internal/reports/recover", new { }, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Internal_workers_require_their_designated_identity_and_exact_audience()
+    {
+        const string origin = "https://jobs.alizep.test";
+        const string worker = "tasks@alizep-test.iam.gserviceaccount.com";
+        const string scheduler = "scheduler@alizep-test.iam.gserviceaccount.com";
+        using var rsa = RSA.Create(2048);
+        var signingKey = new RsaSecurityKey(rsa) { KeyId = "offline-google" };
+        await using var app = new FoundationFactory(database.ConnectionString);
+        await using var host = app.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ReportJobs:Enabled", "true");
+            builder.UseSetting("ReportJobs:Origin", origin);
+            builder.UseSetting("ReportJobs:Queue", "projects/test/locations/test/queues/test");
+            builder.UseSetting("ReportJobs:TaskIdentity", worker);
+            builder.UseSetting("ReportJobs:RecoveryIdentity", scheduler);
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IReportQueue>(new TestQueue());
+                services.PostConfigure<JwtBearerOptions>("ReportWorker", options =>
+                {
+                    var configuration = new OpenIdConnectConfiguration { Issuer = "https://accounts.google.com" };
+                    configuration.SigningKeys.Add(signingKey);
+                    options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+                });
+            });
+        });
+        using var client = host.CreateClient();
+        string Token(string who, string audience = origin) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+            issuer: "https://accounts.google.com", audience: audience, expires: DateTime.UtcNow.AddMinutes(1),
+            claims: [new("email", who), new("email_verified", "true")],
+            signingCredentials: new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256)));
+        async Task<HttpStatusCode> Send(string action, string token)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, "/internal/reports/" + action)
+            {
+                Content = JsonContent.Create(new ReportDelivery(Guid.NewGuid(), Guid.NewGuid(), 0, 1))
+            };
+            message.Headers.Authorization = new("Bearer", token);
+            using var response = await client.SendAsync(message, Ct);
+            return response.StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.Unauthorized, await Send("process", app.IssueToken("org_test")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Send("process", Token(worker, origin + "/")));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("process", Token(scheduler)));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("recover", Token(worker)));
+        Assert.Equal(HttpStatusCode.NoContent, await Send("process", Token(worker)));
+        Assert.Equal(HttpStatusCode.NoContent, await Send("recover", Token(scheduler)));
+    }
+
+    [Fact]
+    public async Task Chunks_resume_after_expired_dispatch_without_exposing_partial_or_mixed_revision_rows()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var queue = new TestQueue { Available = true };
+        await using var host = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IReportQueue>(queue)));
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = host.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var day = root + "/reports/daily-movements?date=2026-10-01";
+        async Task<JsonElement> Post(string path, object body)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, root + path) { Content = JsonContent.Create(body) };
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            using var response = await admin.SendAsync(request, Ct);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        }
+        var wallet = await Post("/accounts", new { code = "W", name = "Wallet", kind = "wallet", classification = "asset", currency = "XAF" });
+        var cost = await Post("/accounts", new { code = "C", name = "Cost", kind = "category", classification = "expense" });
+        var expense = new { kind = "expense", effectiveAt = "2026-10-01T12:00:00Z", walletId = wallet.GetProperty("id").GetGuid(),
+            categoryId = cost.GetProperty("id").GetGuid(), amount = "1" };
+        for (var i = 0; i < 11; i++)
+            await Post("/groups", new { reference = $"batch-{i}", journals = Enumerable.Repeat(expense, 50).ToArray() });
+        var receipt = await Post("/reports/jobs", new { date = "2026-10-01" });
+        var jobId = receipt.GetProperty("id").GetGuid();
+        var initial = Assert.Single(queue.Deliveries);
+        async Task Run(ReportDelivery? delivery)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var runner = scope.ServiceProvider.GetRequiredService<ReportJobRunner>();
+            if (delivery is null) await runner.RecoverAsync(Ct);
+            else await runner.ProcessAsync(delivery, Ct);
+        }
+        app.Clock.Advance(TimeSpan.FromMinutes(6));
+        await Run(null);
+        var replacement = queue.Deliveries.Last(x => x.JobId == jobId);
+        Assert.True(replacement.Dispatch > initial.Dispatch);
+        await using var db = database.CreateContext();
+        Assert.False(await db.ReportSubtotals.AnyAsync(x => x.JobId == jobId, Ct));
+        // The original message was only delayed, not lost. It can still claim the pending chunk.
+        await Run(initial);
+        Assert.Equal(2, await db.ReportSubtotals.CountAsync(x => x.JobId == jobId, Ct));
+        await Task.WhenAll(Run(replacement), Run(replacement));
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(day, Ct)).StatusCode);
+        await Post("/groups", new { reference = "during-job", journals = new[] { expense } });
+        var final = Assert.Single(queue.Deliveries, x => x.JobId == jobId && x.Chunk == 1);
+        await Run(final);
+        var page = await admin.GetFromJsonAsync<JsonElement>(day, Ct);
+        Assert.Equal(receipt.GetProperty("sourceRevision").GetInt64(), page.GetProperty("sourceRevision").GetInt64());
+        Assert.Equal(page.GetProperty("sourceRevision").GetInt64() + 1, page.GetProperty("ledgerRevision").GetInt64());
+        Assert.Equal("550.00", page.GetProperty("items").EnumerateArray()
+            .Single(x => x.GetProperty("accountId").GetGuid() == expense.categoryId).GetProperty("bookDebit").GetString());
+        Assert.Equal(2, await db.ReportSubtotals.CountAsync(x => x.JobId == jobId, Ct));
+        Assert.False(await db.DailyMovementRows.AnyAsync(x => x.OrganisationId == org, Ct));
+    }
+
+    [Fact]
+    public async Task Exhausted_delivery_is_visible_and_resume_uses_a_new_fence()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var queue = new TestQueue();
+        await using var host = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IReportQueue>(queue)));
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = host.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
+        var org = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{org}/reports/jobs";
+        var start = await Start(admin, path, Guid.NewGuid());
+        var id = (await start.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid();
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            app.Clock.Advance(TimeSpan.FromMinutes(6));
+            await using var recovery = host.Services.CreateAsyncScope();
+            await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().DispatchAsync(org, id, Ct);
+        }
+        var failed = await admin.GetFromJsonAsync<JsonElement>($"{path}/{id}", Ct);
+        Assert.Equal("failed", failed.GetProperty("state").GetString());
+        Assert.Equal("delivery_exhausted", failed.GetProperty("failure").GetString());
+        Assert.Equal(8, queue.Attempts);
+        queue.Available = true;
+        Assert.Equal(HttpStatusCode.Accepted, (await Start(admin, $"{path}/{id}/resume", Guid.NewGuid())).StatusCode);
+        var delivery = Assert.Single(queue.Deliveries);
+        Assert.True(delivery.Dispatch > 8);
+        await using var worker = host.Services.CreateAsyncScope();
+        await worker.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(delivery, Ct);
+        var completed = await admin.GetFromJsonAsync<JsonElement>($"{path}/{id}", Ct);
+        Assert.Equal("completed", completed.GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Lost_dispatch_duplicate_delivery_and_retries_produce_one_complete_report()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var queue = new TestQueue();
+        await using var host = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IReportQueue>(queue)));
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = host.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}/reports";
+        var key = Guid.NewGuid();
+        var created = await Start(admin, root + "/jobs", key);
+        Assert.Equal(HttpStatusCode.Accepted, created.StatusCode);
+        var receipt = await created.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        var id = receipt.GetProperty("id").GetGuid();
+        Assert.Equal(1, queue.Attempts);
+        var retry = await Start(admin, root + "/jobs", key);
+        Assert.Equal(receipt.GetRawText(), (await retry.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetRawText());
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(root + "/daily-movements?date=2026-10-01", Ct)).StatusCode);
+        queue.Available = true;
+        app.Clock.Advance(TimeSpan.FromMinutes(10));
+        await using (var recovery = host.Services.CreateAsyncScope())
+            await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
+        var delivery = Assert.Single(queue.Deliveries, d => d.JobId == id);
+        async Task Process()
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(delivery, Ct);
+        }
+        await Task.WhenAll(Process(), Process());
+        await Process();
+        var status = await admin.GetFromJsonAsync<JsonElement>(root + "/jobs/" + id, Ct);
+        Assert.Equal("completed", status.GetProperty("state").GetString());
+        var report = await admin.GetFromJsonAsync<JsonElement>(root + "/daily-movements?date=2026-10-01", Ct);
+        Assert.Equal(report.GetProperty("id").GetGuid(), status.GetProperty("publicationId").GetGuid());
+        await using var db = database.CreateContext();
+        Assert.Equal(1, await db.DailyMovementReports.CountAsync(x => x.OrganisationId == org, Ct));
+        Assert.Equal(1, await db.ReportJobs.CountAsync(x => x.OrganisationId == org, Ct));
+    }
+
+    private static async Task<HttpResponseMessage> Start(HttpClient admin, string path, Guid key)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = JsonContent.Create(new { date = "2026-10-01" })
+        };
+        request.Headers.Add("Idempotency-Key", key.ToString());
+        return await admin.SendAsync(request, Ct);
+    }
+
+    private sealed class TestQueue : IReportQueue
+    {
+        public bool Enabled => true;
+        public bool Available { get; set; }
+        public int Attempts { get; private set; }
+        public List<ReportDelivery> Deliveries { get; } = [];
+        public Task EnqueueAsync(ReportDelivery task, CancellationToken ct)
+        {
+            Attempts++;
+            if (!Available) throw new HttpRequestException("queue offline");
+            Deliveries.Add(task);
+            return Task.CompletedTask;
+        }
+    }
+}

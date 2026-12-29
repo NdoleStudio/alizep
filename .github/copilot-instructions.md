@@ -17,7 +17,8 @@ the account chart and versioned rate administration. Forward journal posting
 supports opening balances, collections, expenses, transfers, exchanges,
 funding and liability repayments. Phase 3A publishes daily
 movement snapshots. Statements, wallet valuations and bounded journal correction
-replay are implemented. Financial-data migration and background jobs are not.
+replay are implemented. Daily reporting has opt-in Cloud Tasks delivery and
+recovery. Financial-data migration and background journal replay are not implemented.
 Production provisioning, final CI/CD and cutover remain phase 5.
 
 ## Rewrite conventions
