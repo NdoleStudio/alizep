@@ -125,7 +125,16 @@ export function JournalActionDialog({
         throw new Error("Incomplete receipt");
       return result.data.revision;
     },
-    onError: (error) => {
+    onError: (error, command) => {
+      if (
+        command.background &&
+        error instanceof ApiError &&
+        error.status === 503 &&
+        error.code === "jobs_unavailable"
+      ) {
+        setUncertain(false);
+        return;
+      }
       if (
         !(error instanceof ApiError) ||
         error.status < 400 ||

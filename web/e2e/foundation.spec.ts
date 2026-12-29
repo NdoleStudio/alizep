@@ -1011,7 +1011,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     ).toHaveCount(0);
     await noOverflow(page);
   });
-  for (const background of [false, true]) {
+  for (const background of [false, true, "disabled"] as const) {
     test(`correct amount preserves the original journal facts and retries the reviewed replacement (background ${background})`, async ({
       page,
     }) => {
@@ -1119,6 +1119,14 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
               },
             });
           if (background) expect(req.url()).toMatch(/\/correction-jobs$/);
+          if (background === "disabled")
+            return route.fulfill({
+              status: 503,
+              json: {
+                code: "jobs_unavailable",
+                title: "Correction jobs are not configured.",
+              },
+            });
           if (keys.length === (background ? 2 : 1)) return route.abort();
           if (background) return route.fulfill({ status: 202, json: job });
           return route.fulfill({ json: { revision: 11, journals: ["sale"] } });
@@ -1153,6 +1161,16 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         await expect(dialog.getByText(/balances stay unchanged/)).toBeVisible();
         expect(keys).toHaveLength(1);
         await dialog.getByRole("button", { name: "Queue correction" }).click();
+        if (background === "disabled") {
+          await expect(
+            dialog.getByText("Correction jobs are not configured."),
+          ).toBeVisible();
+          await dialog.getByRole("button", { name: "Cancel" }).click();
+          await expect(
+            page.getByRole("button", { name: "New transaction" }),
+          ).toBeVisible();
+          return;
+        }
       }
       await dialog.getByRole("button", { name: "Retry" }).click();
       await expect(dialog).toHaveCount(0);
