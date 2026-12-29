@@ -165,6 +165,64 @@ namespace Api.Migrations
                     b.ToTable("WebhookReceipts", (string)null);
                 });
 
+            modelBuilder.Entity("Api.Ledger.CorrectionJob", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Chunk")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Dispatch")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("DueAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Evaluated")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Failure")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Progress")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<long>("SourceRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("OrganisationId", "Id");
+
+                    b.HasIndex("DueAt", "Id")
+                        .HasFilter("\"State\" IN ('queued','running')");
+
+                    b.ToTable("CorrectionJobs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CorrectionJobs_State", "\"State\" IN ('queued','running','failed','completed') AND \"Attempts\" >= 0 AND \"Chunk\" >= 0 AND \"Dispatch\" >= 0 AND \"Evaluated\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Api.Ledger.JournalEntry", b =>
                 {
                     b.Property<Guid>("OrganisationId")
@@ -859,6 +917,15 @@ namespace Api.Migrations
                     b.HasOne("Api.Data.Organisation", null)
                         .WithMany()
                         .HasForeignKey("OrganisationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Ledger.CorrectionJob", b =>
+                {
+                    b.HasOne("Api.Ledger.ValuationBatch", null)
+                        .WithOne()
+                        .HasForeignKey("Api.Ledger.CorrectionJob", "OrganisationId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

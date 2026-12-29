@@ -9,8 +9,8 @@ The API also exposes the ledger's account chart, versioned rate schedule, and
 forward journal posting for opening balances, collections and expenses.
 The API publishes daily movements and supports bounded journal corrections,
 account statements and wallet valuations. Daily publication can optionally use
-Cloud Tasks. Legacy financial imports and large background journal restatements
-are not implemented. This is not a production-ready deployment.
+Cloud Tasks. Journal corrections have a separately gated background executor.
+Legacy imports have not been performed. This is not a production-ready deployment.
 
 ## Accounts and exchange rates
 
@@ -156,6 +156,29 @@ outside the write lock and publishes balances, audit and new versions together.
 It conservatively includes later activity on both sides of transfers. If more
 than 1,000 journals are involved, `409 replay_requires_background` leaves the
 ledger unchanged. Read the old revision to inspect a voided posting.
+
+### Background correction jobs
+
+The report queue configuration and `ReportJobs__CorrectionsEnabled=true` are
+both required. Leave the latter off until all readers support batch publication.
+With jobs disabled the API returns `503 jobs_unavailable` instead of a receipt.
+A Clerk Admin can explicitly submit the same correction body to
+`POST /correction-jobs` with a new `Idempotency-Key` after a synchronous
+rejection. Retry an uncertain submission with its original key. The `202`
+receipt identifies a job and source revision, **not** a published correction.
+Financial readers can use `GET /correction-jobs/{id}` to see state, processed
+events, completed chunks, failure code and the eventual published revision.
+
+The shared authenticated worker recalculates up to 128 chronological journals
+per delivery and stops at newly connected wallets to refresh the next page.
+It checkpoints private valuations and positions. A competing ledger write
+invalidates this attempt (`stale_revision`); read the latest journals and
+review a fresh command instead of blindly retrying. No partial result becomes
+visible. Recovery removes abandoned private valuations in batches of up to
+128. Only `delivery_exhausted` jobs on the current revision can be resumed via
+`POST /correction-jobs/{id}/resume` by an Admin with a new command key.
+This route handles corrections and voids, not new groups, appends or repricing
+an exchange-rate schedule. Linked-refund validation remains bounded.
 
 ### Staged valuation visibility
 
