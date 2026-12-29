@@ -319,6 +319,9 @@ job. Members can follow progress by selecting the same day. The last published
 report stays visible until the replacement is ready.
 Monthly operating results use a complete set of daily publications at one
 revision. Select **View month** again to check for a newer complete report.
+Dashboard and Reports share the income, expense and operating profit trend
+chart. Select a measure to compare days; the table below retains the exact
+amounts. The dashboard is read-only. Use Reports to manage publication.
 With report jobs enabled, Admins can **Queue missing days** for a completed
 month. Progress tracks the accepted revision even if later postings arrive.
 Admins can resume each failed day directly from the selected revision.

@@ -682,6 +682,71 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       ).toHaveCount(scenario === "admin" ? 1 : 0);
     }
   });
+  test("dashboard charts a pinned month without offering job controls", async ({
+    page,
+  }) => {
+    await fixture(page);
+    await page.route(
+      "https://api.alizep.test/**/reports/wallet-overview",
+      (route) =>
+        route.fulfill({
+          json: { currencies: [], revision: 6, baseCurrency: "XAF" },
+        }),
+    );
+    const operating = {
+      income: "10.00",
+      expenses: "12.00",
+      profit: "-2.00",
+      realisedFx: "0.00",
+    };
+    await page.route(
+      "https://api.alizep.test/**/reports/monthly-operating**",
+      (route) =>
+        route.fulfill({
+          json: {
+            month: "2026-02",
+            baseCurrency: "XAF",
+            timeZone: "Africa/Douala",
+            sourceRevision: 4,
+            ledgerRevision: 6,
+            publicationRecordedAt: "2026-03-01T00:00:00Z",
+            operating,
+            days: [
+              { date: "2026-02-01", publicationId: "one", operating },
+              {
+                date: "2026-02-02",
+                publicationId: "two",
+                operating: {
+                  income: "0.00",
+                  expenses: "0.00",
+                  profit: "0.00",
+                  realisedFx: "0.00",
+                },
+              },
+            ],
+          },
+        }),
+    );
+    await page.goto("/tests/browser/index.html?page=dashboard&scenario=admin");
+    await page.getByLabel("Report month").fill("2026-02");
+    await page.getByRole("button", { name: "View month" }).click();
+    await expect(
+      page.getByRole("img", { name: /Operating profit by day.*2026-02/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("cell", { name: "-2.00", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Income", exact: true }).click();
+    await expect(
+      page.getByRole("img", { name: /Income by day.*XAF/ }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Expenses", exact: true }).click();
+    await expect(
+      page.getByRole("img", { name: /Expenses by day.*XAF/ }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /Queue/ })).toHaveCount(0);
+    await noOverflow(page);
+  });
   test("monthly reporting distinguishes incomplete coverage from a complete older revision", async ({
     page,
   }) => {
