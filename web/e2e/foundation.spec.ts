@@ -436,6 +436,53 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     }
     expect(new Set(requests).size).toBe(3);
   });
+  test("daily reports switch to synchronous publication when dispatch is disabled", async ({
+    page,
+  }) => {
+    await fixture(page);
+    let queuedKey: string | undefined;
+    let published = false;
+    const receipt = { id: "report", date: "2026-10-01", sourceRevision: 2 };
+    await page.route("https://api.alizep.test/**/reports/jobs**", (route) => {
+      if (route.request().method() === "POST") {
+        queuedKey = route.request().headers()["idempotency-key"];
+        return route.fulfill({
+          status: 503,
+          json: { code: "jobs_unavailable", title: "Jobs disabled" },
+        });
+      }
+      return route.fulfill({
+        json: { enabled: !queuedKey, ledgerRevision: 2, job: null },
+      });
+    });
+    await page.route(
+      "https://api.alizep.test/**/reports/daily-movements**",
+      (route) => {
+        if (route.request().method() === "POST") {
+          expect(queuedKey).toBeTruthy();
+          expect(route.request().headers()["idempotency-key"]).not.toBe(
+            queuedKey,
+          );
+          published = true;
+          return route.fulfill({ status: 201, json: receipt });
+        }
+        return published
+          ? route.fulfill({
+              json: { ...receipt, ledgerRevision: 2, items: [], next: null },
+            })
+          : route.fulfill({ status: 404, json: { title: "Not found" } });
+      },
+    );
+    await page.goto("/tests/browser/index.html?page=reports&scenario=admin");
+    await page.getByLabel("Report date").fill(receipt.date);
+    await page.getByRole("button", { name: "View day" }).click();
+    await page.getByRole("button", { name: "Queue report" }).click();
+    const publish = page.getByRole("button", { name: "Publish day" });
+    await expect(publish).toBeVisible();
+    expect(published).toBe(false);
+    await publish.click();
+    await expect(page.getByText("No movements on this day.")).toBeVisible();
+  });
   for (const outcome of ["replayed", "conflict"]) {
     test(`daily reports retry an uncertain start before resuming the discovered job (${outcome})`, async ({
       page,

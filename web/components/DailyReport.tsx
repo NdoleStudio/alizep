@@ -178,6 +178,18 @@ function Snapshot({
     },
     onError: async (error) => {
       const command = commands.get(date);
+      if (
+        command?.background &&
+        error instanceof ApiError &&
+        ((error.status === 503 && error.code === "jobs_unavailable") ||
+          (error.status === 409 &&
+            (error.code === "report_job_exists" ||
+              error.code === "job_not_failed")))
+      ) {
+        commands.delete(date);
+        await status.refetch();
+        return;
+      }
       if (command) {
         if (
           !(error instanceof ApiError) ||
@@ -192,12 +204,6 @@ function Snapshot({
       if (error.code === "report_already_published") {
         commands.delete(date);
         await client.resetQueries({ queryKey: key, exact: true });
-      } else if (
-        error.code === "report_job_exists" ||
-        error.code === "job_not_failed"
-      ) {
-        commands.delete(date);
-        await status.refetch();
       }
     },
   });
