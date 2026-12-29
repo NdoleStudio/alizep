@@ -120,7 +120,13 @@ remaining refundable quantity. The refund uses its own effective quote.
   `native` and `economic` values are preserved separately.
 
 Future-effective events are rejected. Posting before existing activity in the same wallet returns
-`409 replay_required` for new events. To replace or void existing events,
+`409 replay_required` for new events by default. To insert a historical group,
+explicitly use `POST /groups?replay=true` with a fresh idempotency key. Keep
+the same query and key on retries. This prepares the connected history outside
+the write lock, counts new and existing journals against the 1,000-event cap
+and publishes the group, new valuations and positions together. Event sequence
+follows request order; calculation follows effective instant then sequence.
+Appending to an existing group remains forward-only. To replace or void existing events,
 send `POST /corrections` with an `Idempotency-Key`, a nonempty `reason`, and
 `changes` containing 1 to 50 distinct `journalId` values. Each change includes
 `expectedVersion` (the journal's `version`, not its valuation `revision`) and

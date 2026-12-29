@@ -149,7 +149,8 @@ internal static class JournalEndpoints
 
     private static async Task<IResult> CreateAsync(Guid organisationId, ClaimsPrincipal user, CreateJournalGroupRequest request,
         [FromHeader(Name = "Idempotency-Key")] string key, LedgerAdministration ledger,
-        IJournalRepository repository, IPostingRepository posting, CancellationToken ct)
+        IJournalRepository repository, IPostingRepository posting, CorrectionReplay history, CancellationToken ct,
+        bool replay = false)
     {
         try
         {
@@ -186,8 +187,16 @@ internal static class JournalEndpoints
                     throw problem.At(i);
                 }
             }).ToArray();
-            return await ledger.WriteAsync(organisationId, user, key, "journalGroup.created",
-                new { reference, description, source, externalId, events },
+            var payload = new { reference, description, source, externalId, events };
+            if (replay)
+            {
+                var groupId = Guid.CreateVersion7();
+                return await ledger.WriteAsync(organisationId, user, key, "journalGroup.inserted", payload,
+                    (org, revision, _) => history.PrepareInsertionAsync(org, revision, groupId, events, ct),
+                    (cmd, insertion) => PublishAsync(repository, posting, cmd, reference, description, source, externalId,
+                        events, identities, ct, historical: (history, groupId, insertion)), ct);
+            }
+            return await ledger.WriteAsync(organisationId, user, key, "journalGroup.created", payload,
                 cmd => PublishAsync(repository, posting, cmd, reference, description, source, externalId, events, identities, ct), ct);
         }
         catch (JournalProblem problem)
@@ -199,7 +208,8 @@ internal static class JournalEndpoints
     private static async Task<IResult> PublishAsync(IJournalRepository repository, IPostingRepository posting, LedgerCommand cmd, string reference,
         string? description, string? source, string? externalId, JournalInput[] events,
         HashSet<(string? Source, string? ExternalId)> identities,
-        CancellationToken ct, JournalGroup? existingGroup = null)
+        CancellationToken ct, JournalGroup? existingGroup = null,
+        (CorrectionReplay Replay, Guid GroupId, CorrectionReplay.Insertion Insertion)? historical = null)
     {
         var orgId = cmd.Organisation.Id;
         var future = Array.FindIndex(events, x => x.EffectiveAt > cmd.RecordedAt);
@@ -216,6 +226,22 @@ internal static class JournalEndpoints
             if (duplicate >= 0)
                 throw JournalProblem.Conflict("external_id_exists", "This source already used the external identifier.",
                     "externalId").At(existingGroup is null ? duplicate : null);
+        }
+
+        if (historical is { } prepared)
+        {
+            if (prepared.Insertion.Prepared.Error is { } error) return error;
+            var plan = prepared.Insertion.Prepared.Plan!;
+            repository.AddGroup(new JournalGroup
+            {
+                Id = prepared.GroupId, OrganisationId = orgId, Revision = cmd.Revision + 1,
+                Reference = reference, Description = description, Source = source, ExternalId = externalId
+            });
+            foreach (var item in prepared.Insertion.Journals) repository.AddJournal(item);
+            await prepared.Replay.StageAsync(cmd, plan, ct);
+            return cmd.Accept(prepared.GroupId,
+                new JournalGroupReceipt(prepared.GroupId, cmd.Revision + 1, prepared.Insertion.Journals.Select(x => x.Id).ToArray()),
+                201, plan.Changed, plan.Start, $"/v1/organisations/{orgId}/groups/{prepared.GroupId}");
         }
 
         var ids = events.SelectMany(x => x.Fees.Select(f => f.CategoryId).Append(x.WalletId)
@@ -331,13 +357,13 @@ internal static class JournalEndpoints
         }
     }
 
-    private static string ValidateWallet(LedgerAccount wallet, DateTimeOffset effectiveAt, string field)
+    internal static string ValidateWallet(LedgerAccount wallet, DateTimeOffset? effectiveAt, string field)
     {
         if (wallet.Kind != "wallet" || wallet.Currency is not { } currency)
             throw JournalProblem.Invalid(field, "Use a wallet account.");
         if (wallet.Archived)
             throw JournalProblem.Conflict("account_archived", "Restore the wallet before posting.", field);
-        if (wallet.LastEffectiveAt > effectiveAt)
+        if (effectiveAt.HasValue && wallet.LastEffectiveAt > effectiveAt)
             throw JournalProblem.Conflict("replay_required", "Posting before existing wallet activity requires historical replay.", "effectiveAt");
         return currency;
     }

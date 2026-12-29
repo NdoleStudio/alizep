@@ -2108,6 +2108,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "replay",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "requestBody": {

@@ -902,119 +902,159 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(dialog.getByText("After: 656 XAF")).toBeVisible();
     await expect(dialog.getByText(/500001Z/)).toBeVisible();
   });
-  test("transactions preserve the exact amount and retry an uncertain post with the same key", async ({
-    page,
-  }) => {
-    await fixture(page);
-    const keys: string[] = [];
-    const wallet = {
-      id: "wallet",
-      name: "Bank",
-      currency: "XAF",
-      code: "CASH",
-      kind: "wallet",
-      classification: "asset",
-      archived: false,
-    };
-    await page.route("https://api.alizep.test/**/accounts**", (route) =>
-      route.fulfill({
-        json: {
-          items: [
-            wallet,
+  for (const mode of ["forward", "backdated"]) {
+    test(`transactions preserve the exact amount and retry an uncertain post with the same key (${mode})`, async ({
+      page,
+    }) => {
+      await fixture(page);
+      const keys: string[] = [];
+      let rejectedKey: string | undefined;
+      const wallet = {
+        id: "wallet",
+        name: "Bank",
+        currency: "XAF",
+        code: "CASH",
+        kind: "wallet",
+        classification: "asset",
+        archived: false,
+      };
+      await page.route("https://api.alizep.test/**/accounts**", (route) =>
+        route.fulfill({
+          json: {
+            items: [
+              wallet,
+              {
+                ...wallet,
+                id: "sales",
+                name: "Sales",
+                kind: "category",
+                classification: "income",
+                code: "SALES",
+              },
+            ],
+            revision: 2,
+            next: null,
+          },
+        }),
+      );
+      await page.route("https://api.alizep.test/**/groups**", async (route) => {
+        const r = route.request();
+        if (r.method() === "GET")
+          return route.fulfill({
+            json: { items: [], next: null, revision: 2 },
+          });
+        expect(r.postDataJSON()).toMatchObject({
+          reference: "Example",
+          journals: [
             {
-              ...wallet,
-              id: "sales",
-              name: "Sales",
-              kind: "category",
-              classification: "income",
-              code: "SALES",
+              kind: "collection",
+              walletId: "wallet",
+              categoryId: "sales",
+              amount: "7210.01",
             },
           ],
-          revision: 2,
-          next: null,
-        },
-      }),
-    );
-    await page.route("https://api.alizep.test/**/groups**", async (route) => {
-      const r = route.request();
-      if (r.method() === "GET")
-        return route.fulfill({ json: { items: [], next: null, revision: 2 } });
-      expect(r.postDataJSON()).toMatchObject({
-        reference: "Example",
-        journals: [
-          {
-            kind: "collection",
-            walletId: "wallet",
-            categoryId: "sales",
-            amount: "7210.01",
-          },
-        ],
-      });
-      keys.push(r.headers()["idempotency-key"]);
-      if (keys.length === 1) return route.abort();
-      if (keys.length === 2)
-        return route.fulfill({ status: 401, json: { title: "Sign in again" } });
-      if (keys.length === 3)
+        });
+        const replay = new URL(r.url()).searchParams.get("replay");
+        if (mode === "backdated" && !rejectedKey) {
+          expect(replay).toBeNull();
+          rejectedKey = r.headers()["idempotency-key"];
+          return route.fulfill({
+            status: 409,
+            json: {
+              code: "replay_required",
+              title: "Historical replay required",
+            },
+          });
+        }
+        expect(replay).toBe(mode === "backdated" ? "true" : null);
+        keys.push(r.headers()["idempotency-key"]);
+        if (keys.length === 1) return route.abort();
+        if (keys.length === 2)
+          return route.fulfill({
+            status: 401,
+            json: { title: "Sign in again" },
+          });
+        if (keys.length === 3)
+          return route.fulfill({
+            status: 201,
+            contentType: "application/json",
+            body: "{",
+          });
         return route.fulfill({
           status: 201,
-          contentType: "application/json",
-          body: "{",
+          json: { id: "group", journals: ["entry"], revision: 3 },
         });
-      return route.fulfill({
-        status: 201,
-        json: { id: "group", journals: ["entry"], revision: 3 },
       });
+      await page.goto(
+        "/tests/browser/index.html?page=transactions&scenario=member",
+      );
+      await expect(page.getByText("No transactions found.")).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "New transaction" }),
+      ).toHaveCount(0);
+      await page.goto("/tests/browser/index.html?page=transactions");
+      await page.getByRole("button", { name: "New transaction" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog
+        .getByLabel("Order reference", { exact: false })
+        .fill("Example");
+      await dialog.getByRole("combobox", { name: /Wallet/ }).click();
+      await page.getByRole("option", { name: /Bank/ }).click();
+      await dialog.getByRole("combobox", { name: /Category/ }).click();
+      await page.getByRole("option", { name: /Sales/ }).click();
+      await dialog
+        .getByLabel("Amount", { exact: false })
+        .first()
+        .fill("7210.01");
+      await dialog.getByRole("button", { name: "Review transaction" }).click();
+      await expect(
+        dialog.getByText("7210.01 XAF", { exact: true }),
+      ).toBeVisible();
+      await dialog.getByRole("button", { name: "Post transaction" }).click();
+      if (mode === "backdated") {
+        await expect(
+          dialog.getByText(/predates existing activity/),
+        ).toBeVisible();
+        expect(keys).toHaveLength(0);
+        await dialog
+          .getByRole("button", { name: "Post and recalculate" })
+          .click();
+      }
+      await expect(
+        dialog.getByText(/Posting could not be confirmed/),
+      ).toBeVisible();
+      await dialog.getByRole("button", { name: "Close without retry" }).click();
+      await expect(
+        page.getByRole("button", { name: "New transaction" }),
+      ).toHaveCount(0);
+      await page
+        .getByRole("button", { name: "Resume posting" })
+        .click({ timeout: 5000 });
+      await expect(dialog.getByText("Example", { exact: true })).toBeVisible();
+      await dialog.getByRole("button", { name: "Retry posting" }).click();
+      await expect(
+        dialog
+          .getByRole("alert")
+          .filter({ hasText: "Posting could not be confirmed" }),
+      ).toContainText("Posting could not be confirmed");
+      await expect(dialog.getByRole("button", { name: "Edit" })).toHaveCount(0);
+      await dialog.getByRole("button", { name: "Retry posting" }).click();
+      await expect(
+        dialog
+          .getByRole("alert")
+          .filter({ hasText: "Posting could not be confirmed" }),
+      ).toContainText("Posting could not be confirmed");
+      await expect(dialog.getByRole("button", { name: "Edit" })).toHaveCount(0);
+      await dialog.getByRole("button", { name: "Retry posting" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/);
+      expect(keys[0]).toBe(keys[1]);
+      expect(keys[0]).toBe(keys[2]);
+      expect(keys[0]).toBe(keys[3]);
+      if (mode === "backdated") expect(keys[0]).not.toBe(rejectedKey);
+      await noOverflow(page);
     });
-    await page.goto(
-      "/tests/browser/index.html?page=transactions&scenario=member",
-    );
-    await expect(page.getByText("No transactions found.")).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "New transaction" }),
-    ).toHaveCount(0);
-    await page.goto("/tests/browser/index.html?page=transactions");
-    await page.getByRole("button", { name: "New transaction" }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog
-      .getByLabel("Order reference", { exact: false })
-      .fill("Example");
-    await dialog.getByRole("combobox", { name: /Wallet/ }).click();
-    await page.getByRole("option", { name: /Bank/ }).click();
-    await dialog.getByRole("combobox", { name: /Category/ }).click();
-    await page.getByRole("option", { name: /Sales/ }).click();
-    await dialog.getByLabel("Amount", { exact: false }).first().fill("7210.01");
-    await dialog.getByRole("button", { name: "Review transaction" }).click();
-    await expect(
-      dialog.getByText("7210.01 XAF", { exact: true }),
-    ).toBeVisible();
-    await dialog.getByRole("button", { name: "Post transaction" }).click();
-    await expect(dialog.getByRole("alert")).toBeVisible();
-    await dialog.getByRole("button", { name: "Close without retry" }).click();
-    await expect(
-      page.getByRole("button", { name: "New transaction" }),
-    ).toHaveCount(0);
-    await page
-      .getByRole("button", { name: "Resume posting" })
-      .click({ timeout: 5000 });
-    await expect(dialog.getByText("Example", { exact: true })).toBeVisible();
-    await dialog.getByRole("button", { name: "Retry posting" }).click();
-    await expect(dialog.getByRole("alert")).toContainText(
-      "Posting could not be confirmed",
-    );
-    await expect(dialog.getByRole("button", { name: "Edit" })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Retry posting" }).click();
-    await expect(dialog.getByRole("alert")).toContainText(
-      "Posting could not be confirmed",
-    );
-    await expect(dialog.getByRole("button", { name: "Edit" })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Retry posting" }).click();
-    await expect(dialog).toHaveCount(0);
-    expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/);
-    expect(keys[0]).toBe(keys[1]);
-    expect(keys[0]).toBe(keys[2]);
-    expect(keys[0]).toBe(keys[3]);
-    await noOverflow(page);
-  });
+  }
   test("transaction entries identify both accounts sharing one statement reference", async ({
     page,
   }) => {

@@ -11,7 +11,66 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
     internal sealed record Plan(DateTimeOffset Start, JournalVersion[] Versions, List<(JournalValuation, JournalEntry[])> Valuations,
         Dictionary<Guid, Position> Positions, Guid[] Changed, RateImpact? Impact);
     internal sealed record Preparation(Plan? Plan, IResult? Error);
+    internal sealed record Insertion(Preparation Prepared, LedgerJournal[] Journals);
     private sealed class MissingReference : Exception;
+
+    public async Task<Insertion> PrepareInsertionAsync(Organisation org, long revision, Guid groupId,
+        JournalInput[] inputs, CancellationToken ct)
+    {
+        await using var snapshot = await store.BeginSnapshotAsync(ct);
+        try
+        {
+            if (await store.RevisionAsync(org.Id, ct) != revision)
+                return new(new(null, LedgerAdministration.Stale()), []);
+            var wallets = inputs.SelectMany(Wallets).ToHashSet();
+            var accounts = await posting.AccountsAsync(org.Id, wallets.ToArray(), ct);
+            if (accounts.Count != wallets.Count) throw new MissingReference();
+            var sequence = await journals.LastSequenceAsync(org.Id, ct);
+            var added = new List<LedgerJournal>();
+            var versions = new Dictionary<Guid, JournalVersion>();
+            foreach (var input in inputs)
+            {
+                try
+                {
+                    if (input.EffectiveAt > clock.GetUtcNow())
+                        throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.");
+                    // Check roles now; ordering is validated against the reconstructed positions.
+                    JournalEndpoints.ValidateWallet(accounts[input.WalletId], null, "walletId");
+                    if (input.DestinationWalletId is { } destination)
+                        JournalEndpoints.ValidateWallet(accounts[destination], null, "destinationWalletId");
+                }
+                catch (JournalProblem error)
+                {
+                    throw error.At(added.Count);
+                }
+                var journal = new LedgerJournal
+                {
+                    OrganisationId = org.Id, GroupId = groupId, Sequence = ++sequence,
+                    Source = input.Source, ExternalId = input.ExternalId
+                };
+                added.Add(journal);
+                versions.Add(journal.Id, new JournalVersion
+                {
+                    OrganisationId = org.Id, JournalId = journal.Id, Revision = revision + 1,
+                    EffectiveAt = input.EffectiveAt, Kind = input.Kind,
+                    Facts = JsonSerializer.Serialize(input, JsonSerializerOptions.Web)
+                });
+            }
+            var plan = await RecalculateAsync(org, revision, inputs.Min(x => x.EffectiveAt),
+                wallets, versions, versions.Keys.ToDictionary(id => id, _ => new HashSet<Guid>()),
+                [groupId], versions.Keys.ToHashSet(), null, ct,
+                added.Select((journal, index) => (journal, index)).ToDictionary(x => x.journal.Id, x => (x.journal.Sequence, x.index)));
+            return new(new(plan, null), added.ToArray());
+        }
+        catch (MissingReference)
+        {
+            return new(new(null, Results.NotFound()), []);
+        }
+        catch (JournalProblem error)
+        {
+            return new(new(null, error.Result), []);
+        }
+    }
 
     public async Task<Preparation> PrepareAsync(Organisation org, long revision, Dictionary<Guid, Change> changes,
         string reason, CancellationToken ct)
@@ -125,7 +184,8 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
 
     private async Task<Plan> RecalculateAsync(Organisation org, long revision, DateTimeOffset start, HashSet<Guid> wallets,
         Dictionary<Guid, JournalVersion> versions, Dictionary<Guid, HashSet<Guid>> originalAccounts, HashSet<Guid> changed,
-        HashSet<Guid> evaluated, ScheduleChange? schedule, CancellationToken ct)
+        HashSet<Guid> evaluated, ScheduleChange? schedule, CancellationToken ct,
+        Dictionary<Guid, (long Sequence, int Index)>? insertions = null)
     {
         var events = new Dictionary<Guid, ReplayEvent>();
         var scanned = new HashSet<Guid>();
@@ -147,6 +207,12 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         changed.UnionWith(suffix.Keys);
         foreach (var (id, version) in versions)
         {
+            if (insertions is not null)
+            {
+                events.Add(id, new ReplayEvent(id, version.Id, version.Revision, insertions[id].Sequence,
+                    version.EffectiveAt, version.Kind, version.Facts));
+                continue;
+            }
             if (!events.TryGetValue(id, out var previous))
                 throw new InvalidOperationException("The journal is absent from its wallet history.");
             changed.Add(id);
@@ -204,8 +270,10 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                     throw JournalProblem.Conflict("account_archived", "Restore the new account before using it.");
             }
             var wallet = accounts[input.WalletId];
+            int? requestIndex = insertions is not null && insertions.TryGetValue(item.JournalId, out var inserted)
+                ? inserted.Index : null;
             var calc = await JournalEndpoints.CalculateAsync(posting, org.Id, revision, org.BaseCurrency, input,
-                wallet, accounts, system, null, ct, schedule);
+                wallet, accounts, system, requestIndex, ct, schedule);
             wallet.SetPosition(calc.Position, input.EffectiveAt);
             if (input.DestinationWalletId is { } target)
                 accounts[target].SetPosition(calc.DestinationPosition!.Value, input.EffectiveAt);
