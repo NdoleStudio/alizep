@@ -164,8 +164,10 @@ In the same authorised read-only snapshot with `alizep.scope` bound, run
 export. Save its JSON lines as a separate artifact. For each scoped wallet,
 the query checks every stored checkpoint through the pinned revision, not
 just those near the native cutoffs. It independently sums active published
-entries and finds their last effective instant at **each checkpoint's own
-revision**. Later corrections and voids must not change earlier evidence.
+entries and finds the last activity from source and destination wallet facts
+at **each checkpoint's own revision**. This includes collections consumed by
+fees even when there is no wallet entry. Later corrections and voids must not
+change earlier evidence.
 
 Compare the returned wallet IDs and checkpoint revisions with the rehearsal
 inventory. Require `match` for each expected checkpoint. Stop on `mismatch`,
