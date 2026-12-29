@@ -36,10 +36,9 @@ public sealed class LedgerWorkloadTests(PostgresFixture database, ITestOutputHel
         var replays = new ConcurrentBag<double>();
         var first = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-        async Task RunOrganisation()
+        async Task<(Func<Task> Measure, Func<Task> Replay, Func<Task> Verify)> SeedAsync(HttpClient client)
         {
             var clerk = $"org_{Guid.NewGuid():N}";
-            using var client = host.CreateClient();
             client.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
             var org = await ApiKeyTests.Workspace(client);
             var root = $"/v1/organisations/{org}";
@@ -98,24 +97,43 @@ public sealed class LedgerWorkloadTests(PostgresFixture database, ITestOutputHel
                     reads.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
                 }
             }
-            await Task.WhenAll(Writer(1), Writer(2), Reader());
-            var replay = Stopwatch.GetTimestamp();
-            await Post("/groups?replay=true", new { reference = "backdated", journals = Sale(instant.AddSeconds(-1)) });
-            replays.Add(Stopwatch.GetElapsedTime(replay).TotalMilliseconds);
-            await using var db = database.CreateContext();
-            var count = days * 1000 + 21;
-            var wallets = await db.LedgerAccounts.Where(x => x.OrganisationId == org && x.Kind == "wallet")
-                .ToDictionaryAsync(x => x.Id, Ct);
-            Assert.Equal(count * 7138m, wallets[bank].Native);
-            Assert.Equal(count * -7070m, wallets[provider].Native);
-            Assert.Equal(count * 2, await db.Journals.CountAsync(x => x.OrganisationId == org, Ct));
+            async Task Replay()
+            {
+                var replay = Stopwatch.GetTimestamp();
+                await Post("/groups?replay=true", new { reference = "backdated", journals = Sale(instant.AddSeconds(-1)) });
+                replays.Add(Stopwatch.GetElapsedTime(replay).TotalMilliseconds);
+            }
+            async Task Verify()
+            {
+                await using var db = database.CreateContext();
+                var count = days * 1000 + 21;
+                var wallets = await db.LedgerAccounts.Where(x => x.OrganisationId == org && x.Kind == "wallet")
+                    .ToDictionaryAsync(x => x.Id, Ct);
+                Assert.Equal(count * 7138m, wallets[bank].Native);
+                Assert.Equal(count * -7070m, wallets[provider].Native);
+                Assert.Equal(count * 2, await db.Journals.CountAsync(x => x.OrganisationId == org, Ct));
+            }
+            return (() => Task.WhenAll(Writer(1), Writer(2), Reader()), Replay, Verify);
         }
 
         var elapsed = Stopwatch.StartNew();
-        await Task.WhenAll(RunOrganisation(), RunOrganisation());
+        using var firstClient = host.CreateClient();
+        using var secondClient = host.CreateClient();
+        var workloads = await Task.WhenAll(SeedAsync(firstClient), SeedAsync(secondClient));
+        locks.Samples.Clear();
+        var start = Stopwatch.GetTimestamp();
+        await Task.WhenAll(workloads.Select(x => x.Measure()));
+        var duration = Stopwatch.GetElapsedTime(start);
+        var measuredLocks = locks.Samples.ToArray();
+        await Task.WhenAll(workloads.Select(x => x.Replay()));
+        await Task.WhenAll(workloads.Select(x => x.Verify()));
+        Assert.Equal(40, writes.Count);
+        Assert.Equal(40, reads.Count);
+        Assert.Equal(40, measuredLocks.Length);
         output.WriteLine($"Two organisations, {days * 1000} historical sales each; elapsed including setup: {elapsed.Elapsed}.");
-        foreach (var (label, samples) in new[] { ("post", writes), ("read", reads), ("backdated insert", replays),
-            ("advisory lock command including round trip", locks.Samples) })
+        output.WriteLine($"Measured sales per second with concurrent reads: {writes.Count / duration.TotalSeconds:F2}");
+        foreach (var (label, samples) in new[] { ("post", writes.ToArray()), ("read", reads.ToArray()), ("backdated insert", replays.ToArray()),
+            ("advisory lock command including round trip", measuredLocks) })
         {
             var sorted = samples.Order().ToArray();
             Assert.NotEmpty(sorted);

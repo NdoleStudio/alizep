@@ -158,8 +158,10 @@ collection, provider expense and both fees. The measured phase uses two
 writers per workspace posting individual sales, a concurrent account reader,
 then one backdated sale per workspace. It verifies journal counts and both
 wallet balances. HTTP samples include in-process API work; advisory-lock
-command duration includes the database round trip and setup writes, not
-just time waiting for a lock. Two replay samples are not a latency budget.
+command duration includes the database round trip, not just time waiting
+for a lock. Both organisations finish seeding before measurements start;
+replay and verification run in separate phases after all readers and writers
+finish. Two replay samples are not a latency budget.
 
 The default is one day. Use `365` only on an isolated, adequately sized
 benchmark host: this creates 730,000 historical sales across two workspaces.
