@@ -145,6 +145,12 @@ without scanning later wallet activity. This requires unchanged timestamps,
 wallets, fees, rates and references, with no fee sharing the original principal
 category. Ambiguous or economic changes still require replay.
 
+For a single opening book-value correction with the same wallet, instant,
+kind and native quantity, replay can stop when both the published and revised
+positions reach exactly zero at the same journal boundary. A transfer or
+exchange before depletion requires the full connected replay. This does not
+raise the synchronous limit.
+
 The API prepares the connected wallet history in a revision-pinned snapshot
 outside the write lock and publishes balances, audit and new versions together.
 It conservatively includes later activity on both sides of transfers. If more

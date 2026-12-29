@@ -179,7 +179,18 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         }
 
         var reclassified = await ReclassifyAsync(org.Id, start, originals, replacements, versions, ct);
-        return reclassified ?? await RecalculateAsync(org, revision, start, wallets, versions, originalAccounts, changed, evaluated, null, ct);
+        if (reclassified is not null) return reclassified;
+        Guid? opening = null;
+        if (replacements.Count == 1 && replacements.Single() is { Key: var openingId, Value: { } revisedOpening } &&
+            revisedOpening.Kind is "openingFunds" or "openingDebt")
+        {
+            var originalOpening = Parse(originals[openingId].Version.Facts);
+            if (originalOpening.Kind == revisedOpening.Kind && originalOpening.WalletId == revisedOpening.WalletId &&
+                originalOpening.Amount == revisedOpening.Amount && originalOpening.EffectiveAt == revisedOpening.EffectiveAt)
+                opening = openingId;
+        }
+        return await RecalculateAsync(org, revision, start, wallets, versions, originalAccounts, changed, evaluated, null, ct,
+            openingJournal: opening);
     }
 
     private async Task<Plan?> ReclassifyAsync(Guid org, DateTimeOffset start,
@@ -260,15 +271,25 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
     private async Task<Plan> RecalculateAsync(Organisation org, long revision, DateTimeOffset start, HashSet<Guid> wallets,
         Dictionary<Guid, JournalVersion> versions, Dictionary<Guid, HashSet<Guid>> originalAccounts, HashSet<Guid> changed,
         HashSet<Guid> evaluated, ScheduleChange? schedule, CancellationToken ct,
-        Dictionary<Guid, (long Sequence, int? Index)>? insertions = null)
+        Dictionary<Guid, (long Sequence, int? Index)>? insertions = null, Guid? openingJournal = null)
     {
         var events = new Dictionary<Guid, ReplayEvent>();
         var scanned = new HashSet<Guid>();
+        ReplayLine[]? depletedLines = null;
         while (wallets.Count > scanned.Count)
         {
             var frontier = wallets.Except(scanned).ToArray();
             scanned.UnionWith(frontier);
             var candidates = await history.AffectedAsync(org.Id, revision, start, frontier, 1001, ct);
+            if (openingJournal.HasValue && scanned.Count == 1 && candidates.FirstOrDefault()?.JournalId == openingJournal)
+            {
+                var boundary = await DepletionBoundaryAsync(org.Id, revision, frontier[0], candidates, ct);
+                if (boundary is { } end)
+                {
+                    candidates = candidates[..end.Length];
+                    depletedLines = end.Lines;
+                }
+            }
             foreach (var item in candidates)
             {
                 if (!events.TryAdd(item.JournalId, item)) continue;
@@ -277,7 +298,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 wallets.UnionWith(Wallets(Parse(item.Facts)));
             }
         }
-        var previousLines = await history.PreviousLinesAsync(org.Id, revision, events.Values.Select(x => x.VersionId).ToArray(), ct);
+        var previousLines = depletedLines ?? await history.PreviousLinesAsync(org.Id, revision, events.Values.Select(x => x.VersionId).ToArray(), ct);
         var priorByVersion = previousLines.ToLookup(x => x.VersionId);
         var suffix = previousLines.GroupBy(x => x.AccountId)
             .ToDictionary(g => g.Key, g => new ReplayMovement(g.Key, g.Sum(x => x.Native), g.Sum(x => x.Book)));
@@ -333,7 +354,7 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 throw JournalProblem.Invalid("walletId", "Use a wallet account.");
             // Both operands come from the same snapshot, so no full-history prefix scan is needed.
             var prior = suffix.GetValueOrDefault(wallet);
-            var opening = new WalletPosition(chart[wallet].Native!.Value - (prior?.Native ?? 0m),
+            var opening = depletedLines is not null ? default : new WalletPosition(chart[wallet].Native!.Value - (prior?.Native ?? 0m),
                 chart[wallet].Book!.Value - (prior?.Book ?? 0m));
             accounts[wallet].RestorePosition(opening, priorActivity[wallet]);
         }
@@ -370,6 +391,12 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         {
             var account = accounts[id];
             var value = new WalletPosition(account.Native!.Value, account.Book!.Value);
+            if (depletedLines is not null)
+            {
+                if (value != default)
+                    throw new InvalidOperationException("The corrected opening did not converge at the published boundary.");
+                continue;
+            }
             if (archived.Contains(id) && value != default)
                 throw JournalProblem.Conflict("account_archived", "Restore the wallet before leaving a nonzero position.");
             positions.Add(id, new(value, account.LastEffectiveAt));
@@ -382,6 +409,35 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 entry.Ordinal, entry.AccountId, entry.Currency, entry.Native, entry.Book, entry.Economic,
                 entry.RatePointId, entry.StatementReference))));
         return new(start, versions.Values.ToArray(), valuations, positions, changed.ToArray(), impact);
+    }
+
+    private async Task<(int Length, ReplayLine[] Lines)?> DepletionBoundaryAsync(Guid org, long revision, Guid wallet,
+        ReplayEvent[] candidates, CancellationToken ct)
+    {
+        // A single opening basis change cannot propagate past exact depletion unless a
+        // transfer or exchange has already carried its cost into a different wallet.
+        decimal native = 0, book = 0;
+        var prefix = new List<ReplayLine>();
+        var length = 0;
+        foreach (var batch in candidates.Take(1000).Chunk(64))
+        {
+            var lines = (await history.PreviousLinesAsync(org, revision, batch.Select(x => x.VersionId).ToArray(), ct))
+                .ToLookup(x => x.VersionId);
+            foreach (var item in batch)
+            {
+                if (item.Kind is "transfer" or "exchange") return null;
+                length++;
+                foreach (var line in lines[item.VersionId])
+                {
+                    prefix.Add(line);
+                    if (line.AccountId != wallet) continue;
+                    native += line.Native;
+                    book += line.Book;
+                }
+                if (native == 0 && book == 0) return (length, prefix.ToArray());
+            }
+        }
+        return null;
     }
 
     private static RateImpact Impact(Dictionary<Guid, LedgerAccount> chart, Dictionary<Guid, ReplayMovement> before,

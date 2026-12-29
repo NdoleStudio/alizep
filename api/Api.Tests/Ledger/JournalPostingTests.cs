@@ -337,6 +337,48 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Opening_book_correction_stops_at_depletion_without_overwriting_a_later_pool()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var wallet = await Account(admin, root, "BANK", "wallet", "asset", "NGN");
+        var cost = await Account(admin, root, "COST", "category", "expense");
+        var income = await Account(admin, root, "SALES", "category", "income");
+        var opening = new { kind = "openingFunds", walletId = wallet, effectiveAt = Start, amount = "100", baseValue = "50" };
+        var group = await Read(await Post(admin, root + "/groups", new
+        {
+            reference = "deplete",
+            journals = new object[] { opening, new { kind = "expense", walletId = wallet, categoryId = cost,
+                effectiveAt = Later, amount = "100", rate = "0.6" } }
+        }), HttpStatusCode.Created);
+        var refill = new { kind = "collection", walletId = wallet, categoryId = income, effectiveAt = Later, amount = "1", rate = "0.4" };
+        for (var i = 0; i < 20; i++)
+        {
+            using var writer = app.ClerkClient(clerk);
+            await Read(await Post(writer, root + "/groups", new { reference = $"new-{i}",
+                journals = Enumerable.Repeat(refill, 50).ToArray() }), HttpStatusCode.Created);
+        }
+        using var fresh = app.ClerkClient(clerk);
+        var version = group.GetProperty("revision").GetInt64();
+        var original = group.GetProperty("journals")[0].GetGuid();
+        var expense = root + "/journals/" + group.GetProperty("journals")[1].GetGuid();
+        var saved = await Read(await Post(fresh, root + "/corrections", new { reason = "Reprice opening", changes = new[] {
+            new { journalId = original, expectedVersion = version, replacement = opening with { baseValue = "70" } } } }));
+        AssertEntries(await Read(await fresh.GetAsync(expense + "?revision=" + version, Ct)), ["-50.00", "60.00", "-10.00"]);
+        AssertEntries(await Read(await fresh.GetAsync(expense, Ct)), ["-70.00", "60.00", "10.00"]);
+        var balance = await Read(await fresh.GetAsync(root + "/accounts/" + wallet, Ct));
+        Assert.Equal("1000.00", balance.GetProperty("native").GetString());
+        Assert.Equal("400.00", balance.GetProperty("book").GetString());
+        await AuthenticationTests.AssertProblem(await Post(fresh, root + "/corrections",
+            new { reason = "Change quantity", changes = new[] { new { journalId = original,
+                expectedVersion = saved.GetProperty("revision").GetInt64(), replacement = opening with { amount = "101" } } } }),
+            HttpStatusCode.Conflict, "replay_requires_background");
+    }
+
+    [Fact]
     public async Task Reclassification_preserves_shared_fee_accounts_and_reuses_archived_original_accounts()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
