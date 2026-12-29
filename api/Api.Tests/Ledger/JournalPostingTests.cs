@@ -144,7 +144,12 @@ public sealed class JournalPostingTests(PostgresFixture database)
             HttpStatusCode.Conflict, "linked_refunds");
         var adjustRefund = new { journalId = appended.GetProperty("journals")[0].GetGuid(),
             expectedVersion = appended.GetProperty("revision").GetInt64(), replacement = refund with { amount = "40" } };
-        await Read(await Post(admin, route, new { reason = "adjust together", changes = new object[] { adjustRefund, lower } }));
+        var revised = await Account(admin, path, "REVISED", "category", "income");
+        var reclassified = lower with { replacement = lower.replacement with { categoryId = revised } };
+        await Read(await Post(admin, route, new { reason = "adjust together", changes = new object[] { adjustRefund, reclassified } }));
+        var corrected = await Read(await admin.GetAsync(path + "/journals/" + adjustRefund.journalId, Ct));
+        Assert.Equal(revised, corrected.GetProperty("facts").GetProperty("categoryId").GetGuid());
+        Assert.Equal(revised, corrected.GetProperty("entries")[1].GetProperty("accountId").GetGuid());
         Assert.Equal("10.00", (await Read(await admin.GetAsync(path + "/accounts/" + wallet, Ct))).GetProperty("native").GetString());
     }
 

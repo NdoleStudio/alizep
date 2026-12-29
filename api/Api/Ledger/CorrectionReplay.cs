@@ -64,8 +64,6 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                 if (replacement.RefundOf != prior.RefundOf || replacement.FeeIndex != prior.FeeIndex
                     || prior.RefundOf.HasValue && replacement.Kind != prior.Kind)
                     throw JournalProblem.Invalid("refundOf", "Corrections cannot redirect a refund to a different source.");
-                if (prior.RefundOf.HasValue)
-                    replacement = replacement with { CategoryId = prior.CategoryId };
                 if (replacement.Source is not null && replacement.Source != original.Journal.Source ||
                     replacement.ExternalId is not null && replacement.ExternalId != original.Journal.ExternalId)
                     throw JournalProblem.Invalid("externalId", "Corrections cannot change provider identity.");
@@ -78,18 +76,23 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
             var effective = replacement?.EffectiveAt ?? version.EffectiveAt;
             if (version.EffectiveAt < start) start = version.EffectiveAt;
             if (effective < start) start = effective;
+        }
+
+        var evaluated = new HashSet<Guid>(changes.Keys);
+        await ValidateLinksAsync(org.Id, revision, originals, replacements, evaluated, ct);
+        foreach (var (id, replacement) in replacements)
+        {
+            var version = originals[id].Version;
             versions.Add(id, new JournalVersion
             {
                 OrganisationId = org.Id, JournalId = id, Revision = revision + 1, SupersedesId = version.Id,
-                Reason = reason, Kind = replacement?.Kind ?? "void", EffectiveAt = effective,
+                Reason = reason, Kind = replacement?.Kind ?? "void", EffectiveAt = replacement?.EffectiveAt ?? version.EffectiveAt,
                 RefundOf = replacement?.RefundOf, FeeIndex = replacement?.FeeIndex,
                 RefundAmount = replacement?.RefundOf is null ? null : replacement.Amount,
                 Facts = replacement is null ? "{}" : JsonSerializer.Serialize(replacement, JsonSerializerOptions.Web)
             });
         }
 
-        var evaluated = new HashSet<Guid>(changes.Keys);
-        await ValidateLinksAsync(org.Id, revision, originals, replacements, evaluated, ct);
         var events = new Dictionary<Guid, ReplayEvent>();
         var scanned = new HashSet<Guid>();
         while (wallets.Count > scanned.Count)
@@ -219,7 +222,11 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
                     throw new MissingReference();
                 var index = refund.FeeIndex ?? -1;
                 var total = refunded.GetValueOrDefault(index) + refund.Amount;
-                if (category != refund.CategoryId || from.Currency != to.Currency || total > maximum)
+                if (updated is not null)
+                    replacements[link.JournalId] = updated with { CategoryId = category };
+                else if (category != refund.CategoryId)
+                    throw LinkConflict();
+                if (from.Currency != to.Currency || total > maximum)
                     throw LinkConflict();
                 refunded[index] = total;
             }
