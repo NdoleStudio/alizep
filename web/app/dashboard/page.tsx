@@ -4,6 +4,7 @@ import { Button, Stack, Typography } from "@mui/material";
 import { WorkspaceBoundary } from "@/components/WorkspaceBoundary";
 import { WorkspaceDetails } from "@/components/WorkspaceDetails";
 import { WalletOverview } from "@/components/WalletOverview";
+import { MonthlyReport } from "@/components/MonthlyReport";
 
 export default function DashboardPage() {
   return (
@@ -18,6 +19,7 @@ export default function DashboardPage() {
         >
           View accounts
         </Button>
+        <MonthlyReport readOnly />
         <WorkspaceDetails />
       </WorkspaceBoundary>
     </Stack>

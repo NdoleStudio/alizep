@@ -12,6 +12,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { OperatingSummary } from "@/components/OperatingSummary";
+import { OperatingTrend } from "@/components/OperatingTrend";
 import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
@@ -19,7 +20,7 @@ import type { ReportJobReceipt } from "@/lib/generated/api";
 
 type Pending = { key: string; uncertain: boolean; resume?: ReportJobReceipt };
 
-export function MonthlyReport() {
+export function MonthlyReport({ readOnly = false }: { readOnly?: boolean }) {
   const { id, timeZone } = useWorkspace();
   const api = useApi();
   const [month, setMonth] = useState("");
@@ -84,7 +85,7 @@ export function MonthlyReport() {
           View month
         </Button>
       </Stack>
-      {selected && (
+      {selected && !readOnly && (
         <MonthDispatch
           key={selected}
           month={selected}
@@ -125,6 +126,7 @@ export function MonthlyReport() {
               totals={report.operating}
               currency={report.baseCurrency}
             />
+            <OperatingTrend report={report} />
             <Box
               component="table"
               sx={{

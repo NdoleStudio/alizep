@@ -316,7 +316,9 @@ describe("identity isolation", () => {
     expect(
       await screen.findByText("No active wallets in this workspace."),
     ).toBeInTheDocument();
-    expect(previous.getQueryCache().getAll()).toHaveLength(2);
+    expect(previous.getQueryCache().findAll({ type: "active" })).toHaveLength(
+      2,
+    );
     expect(
       previous.getQueryState(["accounts", workspace.id, "wallet-overview"])
         ?.status,
