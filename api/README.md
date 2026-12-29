@@ -144,6 +144,14 @@ range, with signed changes and running balances for each statement line.
 Entries are ordered by effective instant, journal sequence, then line ordinal.
 Groups are not posting accounts. Archived leaves retain their history.
 
+Wallet writes persist a cumulative checkpoint with the final native and book
+position for that revision, not one per posting line. A statement can start
+from a checkpoint strictly before its range; a valuation can also use one at
+the requested instant. A later revision affecting the same wallet at or before
+the checkpoint invalidates it for later reads. Older pinned reads can still
+use it. Checkpoints are derived data: missing checkpoints, including for
+pre-migration history, fall back to the active journal entries.
+
 For additional pages, keep the original range, pass `next` as `after` and
 pin `revision` to the value on the first page. `limit` is 1 to 100. New
 postings do not change a pinned statement. `recordedAt` identifies the ledger

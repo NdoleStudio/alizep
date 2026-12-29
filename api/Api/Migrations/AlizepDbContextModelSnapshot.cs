@@ -661,6 +661,40 @@ namespace Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Api.Reporting.WalletCheckpoint", b =>
+                {
+                    b.Property<Guid>("OrganisationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("Book")
+                        .HasPrecision(22, 2)
+                        .HasColumnType("numeric(22,2)");
+
+                    b.Property<decimal>("Native")
+                        .HasPrecision(22, 2)
+                        .HasColumnType("numeric(22,2)");
+
+                    b.Property<DateTimeOffset>("Through")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OrganisationId", "AccountId", "Revision");
+
+                    b.HasIndex("OrganisationId", "Revision");
+
+                    b.HasIndex("OrganisationId", "AccountId", "Through", "Revision");
+
+                    b.ToTable("WalletCheckpoints", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WalletCheckpoints_Position", "\"Native\" <> 'NaN'::numeric AND \"Book\" <> 'NaN'::numeric AND (\"Book\" = 0 OR sign(\"Native\") = sign(\"Book\"))");
+                        });
+                });
+
             modelBuilder.Entity("Api.Data.ApiKey", b =>
                 {
                     b.HasOne("Api.Data.Organisation", null)
@@ -825,6 +859,21 @@ namespace Api.Migrations
                     b.HasOne("Api.Reporting.DailyMovementReport", null)
                         .WithMany()
                         .HasForeignKey("OrganisationId", "ReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Api.Reporting.WalletCheckpoint", b =>
+                {
+                    b.HasOne("Api.Ledger.LedgerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Api.Ledger.LedgerRevision", null)
+                        .WithMany()
+                        .HasForeignKey("OrganisationId", "Revision")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

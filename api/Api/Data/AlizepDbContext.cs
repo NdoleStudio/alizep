@@ -23,6 +23,7 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
     public DbSet<JournalEntry> JournalEntries => Set<JournalEntry>();
     public DbSet<DailyMovementReport> DailyMovementReports => Set<DailyMovementReport>();
     public DbSet<DailyMovementRow> DailyMovementRows => Set<DailyMovementRow>();
+    public DbSet<WalletCheckpoint> WalletCheckpoints => Set<WalletCheckpoint>();
 
     internal async Task SaveStandaloneAsync(CancellationToken ct)
     {
@@ -42,6 +43,20 @@ public sealed class AlizepDbContext(DbContextOptions<AlizepDbContext> options)
         LedgerModel.Configure(model);
         JournalModel.Configure(model);
         DailyMovementModel.Configure(model);
+        model.Entity<WalletCheckpoint>(entity =>
+        {
+            entity.ToTable("WalletCheckpoints", table => table.HasCheckConstraint("CK_WalletCheckpoints_Position", """
+                "Native" <> 'NaN'::numeric AND "Book" <> 'NaN'::numeric AND ("Book" = 0 OR sign("Native") = sign("Book"))
+                """));
+            entity.HasKey(x => new { x.OrganisationId, x.AccountId, x.Revision });
+            entity.HasOne<LedgerAccount>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.AccountId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<LedgerRevision>().WithMany().HasForeignKey(x => new { x.OrganisationId, x.Revision })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.OrganisationId, x.AccountId, x.Through, x.Revision });
+            entity.Property(x => x.Native).HasPrecision(22, 2);
+            entity.Property(x => x.Book).HasPrecision(22, 2);
+        });
         model.Entity<Organisation>(entity =>
         {
             entity.ToTable("Organisations");
