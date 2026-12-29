@@ -16,6 +16,45 @@ public sealed class JournalPostingTests(PostgresFixture database)
     private const string Later = "2026-10-02T00:00:00Z";
 
     [Fact]
+    public async Task Historical_group_revalues_later_spending_once_and_preserves_original_revision()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var id = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{id}";
+        var wallet = await Account(admin, root, "PROVIDER", "wallet", "asset", "NGN");
+        var cost = await Account(admin, root, "COST", "category", "expense");
+        var group = await Read(await Post(admin, root + "/groups", new
+        {
+            reference = "later",
+            journals = new[] { new { kind = "expense", effectiveAt = Later, walletId = wallet,
+                categoryId = cost, amount = "20", rate = "0.6" } }
+        }), HttpStatusCode.Created);
+        var path = root + "/journals/" + group.GetProperty("journals")[0].GetGuid();
+        var original = await Read(await admin.GetAsync(path, Ct));
+        var request = new
+        {
+            reference = "earlier", source = "bank", externalId = "funds",
+            journals = new[] { new { kind = "openingFunds", effectiveAt = Start, walletId = wallet,
+                amount = "100", baseValue = "50", externalId = "opening" } }
+        };
+        var key = Guid.NewGuid();
+        var insert = root + "/groups?replay=true";
+        var response = await Read(await Post(admin, insert, request, key), HttpStatusCode.Created);
+        Assert.Equal(response.GetRawText(), (await Read(await Post(admin, insert, request, key), HttpStatusCode.Created)).GetRawText());
+        await AuthenticationTests.AssertProblem(await Post(admin, root + "/groups", request, key),
+            HttpStatusCode.Conflict, "idempotency_conflict");
+        await AuthenticationTests.AssertProblem(await Post(admin, insert, request), HttpStatusCode.Conflict, "external_id_exists");
+        var restated = await Read(await admin.GetAsync(path, Ct));
+        AssertEntries(restated, ["-10.00", "12.00", "-2.00"]);
+        Assert.Equal(original.GetProperty("version").GetInt64(), restated.GetProperty("version").GetInt64());
+        Assert.Equal(original.GetRawText(), (await Read(await admin.GetAsync(path + "?revision=" + group.GetProperty("revision"), Ct))).GetRawText());
+        var position = await Read(await admin.GetAsync(root + "/accounts/" + wallet, Ct));
+        Assert.Equal("80.00", position.GetProperty("native").GetString());
+        Assert.Equal("40.00", position.GetProperty("book").GetString());
+    }
+
+    [Fact]
     public async Task Order_groups_two_balanced_journals_and_updates_both_wallets()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
@@ -114,6 +153,8 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var next = change with { expectedVersion = accepted.GetProperty("revision").GetInt64(), replacement = sale with { amount = "102" } };
         await AuthenticationTests.AssertProblem(await Post(fresh, path + "/corrections",
             new { reason = "over limit", changes = new[] { next } }), HttpStatusCode.Conflict, "replay_requires_background");
+        await AuthenticationTests.AssertProblem(await Post(fresh, path + "/groups?replay=true",
+            new { reference = "too-early", journals = new[] { sale } }), HttpStatusCode.Conflict, "replay_requires_background");
         Assert.Equal(counts, await Counts());
         Assert.Equal(balances.GetRawText(), (await Read(await fresh.GetAsync(path + "/accounts", Ct))).GetRawText());
     }

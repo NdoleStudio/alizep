@@ -877,6 +877,10 @@ export class Api<
     createJournalGroup: (
       organisationId: string,
       data: CreateJournalGroupRequest,
+      query?: {
+        /** @default false */
+        replay?: boolean;
+      },
       params: RequestParams = {},
     ) =>
       this.request<
@@ -885,6 +889,7 @@ export class Api<
       >({
         path: `/v1/organisations/${organisationId}/groups`,
         method: "POST",
+        query: query,
         body: data,
         secure: true,
         type: ContentType.Json,

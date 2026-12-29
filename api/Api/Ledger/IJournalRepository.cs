@@ -15,6 +15,7 @@ public interface IJournalRepository
     Task<HashSet<(string? Source, string? ExternalId)>> ExistingAsync(Guid org, string?[] sources, string?[] externalIds, CancellationToken ct);
     Task<long> LastSequenceAsync(Guid org, CancellationToken ct);
     void AddGroup(JournalGroup group);
+    void AddJournal(LedgerJournal journal);
     void Append(LedgerJournal journal, JournalVersion version, JournalValuation valuation, JournalEntry[] entries);
 }
 

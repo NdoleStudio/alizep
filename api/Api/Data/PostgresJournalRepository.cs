@@ -74,10 +74,11 @@ internal sealed class PostgresJournalRepository(AlizepDbContext db) : IJournalRe
         await db.Journals.Where(x => x.OrganisationId == org).MaxAsync(x => (long?)x.Sequence, ct) ?? 0;
 
     public void AddGroup(JournalGroup group) => db.JournalGroups.Add(group);
+    public void AddJournal(LedgerJournal journal) => db.Journals.Add(journal);
 
     public void Append(LedgerJournal journal, JournalVersion version, JournalValuation valuation, JournalEntry[] entries)
     {
-        db.Journals.Add(journal);
+        AddJournal(journal);
         db.JournalVersions.Add(version);
         db.JournalValuations.Add(valuation);
         db.JournalEntries.AddRange(entries);

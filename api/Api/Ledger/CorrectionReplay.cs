@@ -11,7 +11,51 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
     internal sealed record Plan(DateTimeOffset Start, JournalVersion[] Versions, List<(JournalValuation, JournalEntry[])> Valuations,
         Dictionary<Guid, Position> Positions, Guid[] Changed, RateImpact? Impact);
     internal sealed record Preparation(Plan? Plan, IResult? Error);
+    internal sealed record Insertion(Preparation Prepared, LedgerJournal[] Journals);
     private sealed class MissingReference : Exception;
+
+    public async Task<Insertion> PrepareInsertionAsync(Organisation org, long revision, Guid groupId,
+        JournalInput[] inputs, CancellationToken ct)
+    {
+        await using var snapshot = await store.BeginSnapshotAsync(ct);
+        try
+        {
+            if (await store.RevisionAsync(org.Id, ct) != revision)
+                return new(new(null, LedgerAdministration.Stale()), []);
+            var sequence = await journals.LastSequenceAsync(org.Id, ct);
+            var added = new List<LedgerJournal>();
+            var versions = new Dictionary<Guid, JournalVersion>();
+            foreach (var input in inputs)
+            {
+                if (input.EffectiveAt > clock.GetUtcNow())
+                    throw JournalProblem.Invalid("effectiveAt", "Do not post future-effective events.");
+                var journal = new LedgerJournal
+                {
+                    OrganisationId = org.Id, GroupId = groupId, Sequence = ++sequence,
+                    Source = input.Source, ExternalId = input.ExternalId
+                };
+                added.Add(journal);
+                versions.Add(journal.Id, new JournalVersion
+                {
+                    OrganisationId = org.Id, JournalId = journal.Id, Revision = revision + 1,
+                    EffectiveAt = input.EffectiveAt, Kind = input.Kind,
+                    Facts = JsonSerializer.Serialize(input, JsonSerializerOptions.Web)
+                });
+            }
+            var plan = await RecalculateAsync(org, revision, inputs.Min(x => x.EffectiveAt),
+                inputs.SelectMany(Wallets).ToHashSet(), versions, versions.Keys.ToDictionary(id => id, _ => new HashSet<Guid>()),
+                [groupId], versions.Keys.ToHashSet(), null, ct, added.ToDictionary(x => x.Id, x => x.Sequence));
+            return new(new(plan, null), added.ToArray());
+        }
+        catch (MissingReference)
+        {
+            return new(new(null, Results.NotFound()), []);
+        }
+        catch (JournalProblem error)
+        {
+            return new(new(null, error.Result), []);
+        }
+    }
 
     public async Task<Preparation> PrepareAsync(Organisation org, long revision, Dictionary<Guid, Change> changes,
         string reason, CancellationToken ct)
@@ -125,7 +169,8 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
 
     private async Task<Plan> RecalculateAsync(Organisation org, long revision, DateTimeOffset start, HashSet<Guid> wallets,
         Dictionary<Guid, JournalVersion> versions, Dictionary<Guid, HashSet<Guid>> originalAccounts, HashSet<Guid> changed,
-        HashSet<Guid> evaluated, ScheduleChange? schedule, CancellationToken ct)
+        HashSet<Guid> evaluated, ScheduleChange? schedule, CancellationToken ct,
+        Dictionary<Guid, long>? insertions = null)
     {
         var events = new Dictionary<Guid, ReplayEvent>();
         var scanned = new HashSet<Guid>();
@@ -147,6 +192,12 @@ internal sealed class CorrectionReplay(ILedgerStore store, IJournalRepository jo
         changed.UnionWith(suffix.Keys);
         foreach (var (id, version) in versions)
         {
+            if (insertions is not null)
+            {
+                events.Add(id, new ReplayEvent(id, version.Id, version.Revision, insertions[id],
+                    version.EffectiveAt, version.Kind, version.Facts));
+                continue;
+            }
             if (!events.TryGetValue(id, out var previous))
                 throw new InvalidOperationException("The journal is absent from its wallet history.");
             changed.Add(id);

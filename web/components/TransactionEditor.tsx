@@ -34,7 +34,11 @@ const kinds = {
   transfer: "Transfer",
   exchange: "Currency exchange",
 };
-export type Proposal = { body: CreateJournalGroupRequest; key: string };
+export type Proposal = {
+  body: CreateJournalGroupRequest;
+  key: string;
+  replay?: boolean;
+};
 const event = (): JournalRequest => ({
   kind: "collection",
   walletId: "",
@@ -91,6 +95,7 @@ export function TransactionEditor({
       const { data } = await api.journals.createJournalGroup(
         id,
         proposal.body,
+        proposal.replay ? { replay: true } : undefined,
         {
           headers: { "Idempotency-Key": proposal.key },
         },
@@ -116,13 +121,26 @@ export function TransactionEditor({
     },
     onSuccess: (_, proposal) => {
       retain(null);
-      for (const name of ["accounts", "transactions", "statement"])
+      for (const name of [
+        "accounts",
+        "transactions",
+        "statement",
+        "journal",
+        "daily",
+        "report-job",
+      ])
         void client.invalidateQueries({ queryKey: [name, id] });
       posted(proposal.body.reference);
       close();
     },
   });
   const accounts = chart.data ?? [];
+  const requiresReplay =
+    !uncertain &&
+    !review?.replay &&
+    save.error instanceof ApiError &&
+    save.error.status === 409 &&
+    save.error.code === "replay_required";
   const account = (key?: string | null) => accounts.find((x) => x.id === key);
   return (
     <Dialog
@@ -209,7 +227,13 @@ export function TransactionEditor({
                   </Typography>
                 </Box>
               ))}
-              {save.isError && (
+              {(requiresReplay || review.replay) && (
+                <Alert severity="warning">
+                  This transaction predates existing activity. Posting it will
+                  recalculate later balances and may change realised FX.
+                </Alert>
+              )}
+              {save.isError && !requiresReplay && (
                 <Alert severity="error">
                   {uncertain
                     ? "Posting could not be confirmed. Retry this request without re-entering it."
@@ -284,9 +308,19 @@ export function TransactionEditor({
                 type="button"
                 disabled={save.isPending}
                 variant="contained"
-                onClick={() => save.mutate(review)}
+                onClick={() => {
+                  const proposal = requiresReplay
+                    ? { ...review, key: crypto.randomUUID(), replay: true }
+                    : review;
+                  setReview(proposal);
+                  save.mutate(proposal);
+                }}
               >
-                {uncertain ? "Retry posting" : "Post transaction"}
+                {uncertain
+                  ? "Retry posting"
+                  : requiresReplay || review.replay
+                    ? "Post and recalculate"
+                    : "Post transaction"}
               </Button>
             </>
           ) : (
