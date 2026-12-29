@@ -46,15 +46,22 @@ public sealed class ReportJobTests(PostgresFixture database)
             builder.UseSetting("ReportJobs:Queue", "projects/test/locations/test/queues/test");
             builder.UseSetting("ReportJobs:TaskIdentity", "tasks@alizep-test.iam.gserviceaccount.com");
             builder.UseSetting("ReportJobs:RecoveryIdentity", "scheduler@alizep-test.iam.gserviceaccount.com");
-            builder.ConfigureTestServices(services => services.AddSingleton<Func<CloudTasksClient>>(() =>
+            builder.ConfigureTestServices(services => services.AddSingleton<Func<CancellationToken, Task<CloudTasksClient>>>(async token =>
             {
-                attempts++;
+                if (++attempts == 1)
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
                 throw new InvalidOperationException("Offline credential provider");
             }));
         });
         var queue = host.Services.GetRequiredService<IReportQueue>();
         var delivery = new ReportDelivery(Guid.NewGuid(), Guid.NewGuid(), 0, 1);
-        await Assert.ThrowsAsync<HttpRequestException>(() => queue.EnqueueAsync(delivery, Ct));
+        var stalled = queue.EnqueueAsync(delivery, Ct);
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var blocked = queue.EnqueueAsync(delivery, waiting.Token);
+        await waiting.CancelAsync();
+        await Assert.ThrowsAsync<HttpRequestException>(() => blocked.WaitAsync(TimeSpan.FromSeconds(2), Ct));
+        Assert.False(stalled.IsCompleted);
+        await Assert.ThrowsAsync<HttpRequestException>(() => stalled.WaitAsync(TimeSpan.FromSeconds(8), Ct));
         await Assert.ThrowsAsync<HttpRequestException>(() => queue.EnqueueAsync(delivery, Ct));
         Assert.Equal(2, attempts);
     }

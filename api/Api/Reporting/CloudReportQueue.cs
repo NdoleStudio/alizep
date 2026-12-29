@@ -11,16 +11,26 @@ namespace Api.Reporting;
 
 internal sealed record ReportQueueOptions(string Queue, string Origin, string TaskIdentity, string RecoveryIdentity);
 
-internal sealed class CloudReportQueue(ReportQueueOptions options, Func<CloudTasksClient> createClient) : IReportQueue
+internal sealed class CloudReportQueue(ReportQueueOptions options, Func<CancellationToken, Task<CloudTasksClient>> createClient)
+    : IReportQueue, IDisposable
 {
     public bool Enabled => true;
-    private readonly Lock gate = new();
+    private readonly SemaphoreSlim gate = new(1, 1);
     private CloudTasksClient? client;
 
-    private CloudTasksClient Client()
+    public void Dispose() => gate.Dispose();
+
+    private async Task<CloudTasksClient> ClientAsync(CancellationToken ct)
     {
-        lock (gate)
-            return client ??= createClient();
+        await gate.WaitAsync(ct);
+        try
+        {
+            return client ??= await createClient(ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public async Task EnqueueAsync(ReportDelivery task, CancellationToken ct)
@@ -47,7 +57,8 @@ internal sealed class CloudReportQueue(ReportQueueOptions options, Func<CloudTas
         };
         try
         {
-            await Client().CreateTaskAsync(request, deadline.Token);
+            var tasks = await ClientAsync(deadline.Token);
+            await tasks.CreateTaskAsync(request, deadline.Token);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.AlreadyExists)
         {
@@ -81,7 +92,7 @@ internal static class ReportQueueRegistration
             || settings.TaskIdentity == settings.RecoveryIdentity)
             throw new InvalidOperationException("Configure a queue, HTTPS service origin and distinct Google service accounts.");
         services.AddSingleton(settings);
-        services.AddSingleton<Func<CloudTasksClient>>(() => CloudTasksClient.Create());
+        services.AddSingleton<Func<CancellationToken, Task<CloudTasksClient>>>(ct => CloudTasksClient.CreateAsync(ct));
         services.AddSingleton<IReportQueue, CloudReportQueue>();
         services.AddAuthentication().AddJwtBearer(Scheme, options =>
         {
