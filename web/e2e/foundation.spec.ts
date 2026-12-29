@@ -19,6 +19,7 @@ test.describe("static export (no live authentication claim)", () => {
   for (const [path, heading] of [
     ["/", "Alizep"],
     ["/dashboard/", "Workspace"],
+    ["/accounts/", "Accounts"],
     ["/onboarding/", "Set up workspace"],
     ["/settings/", "Settings"],
   ]) {
@@ -169,6 +170,101 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  test("account chart preserves exact values and restricts changes to admins", async ({
+    page,
+  }) => {
+    await fixture(page);
+    const wallet = {
+      id: "wallet",
+      code: "BANK",
+      name: "Operating account",
+      kind: "wallet",
+      currency: "NGN",
+      classification: "asset",
+      native: "123456789012345678.90",
+      book: "11.23",
+      archived: false,
+      revision: 1,
+    };
+    const commands: string[] = [];
+    let finishArchive!: () => void;
+    const archive = new Promise<void>((resolve) => {
+      finishArchive = resolve;
+    });
+    await page.route("https://api.alizep.test/**/accounts**", async (route) => {
+      const req = route.request();
+      if (req.method() === "GET") {
+        if (new URL(req.url()).searchParams.get("after") === "wallet")
+          return route.fulfill({
+            json: {
+              items: [
+                {
+                  ...wallet,
+                  kind: "group",
+                  id: "parent",
+                  code: "ASSETS",
+                  name: "Assets",
+                },
+              ],
+              revision: 1,
+              next: null,
+            },
+          });
+        return route.fulfill({
+          json: { items: [wallet], revision: 1, next: "wallet" },
+        });
+      }
+      commands.push(req.headers()["idempotency-key"]);
+      if (req.url().endsWith("/archive")) {
+        await archive;
+        wallet.archived = true;
+      } else
+        expect(req.postDataJSON()).toMatchObject({
+          code: "BANK2",
+          name: "Second",
+          currency: "XAF",
+          kind: "wallet",
+          classification: "asset",
+          parentId: "parent",
+        });
+      await route.fulfill({ json: wallet });
+    });
+    await page.goto("/tests/browser/index.html?page=accounts&scenario=member");
+    await expect(page.getByText("123456789012345678.90 NGN")).toBeVisible();
+    await expect(page.getByRole("button", { name: "New account" })).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("button", { name: /Archive/ })).toHaveCount(0);
+    await noOverflow(page);
+    await page.goto("/tests/browser/index.html?page=accounts");
+    await page.getByRole("button", { name: "New account" }).click();
+    await page.getByLabel("Account code", { exact: false }).fill("BANK2");
+    await page.getByLabel("Account name", { exact: false }).fill("Second");
+    await page.getByRole("combobox", { name: "Account type" }).click();
+    await page.getByRole("option", { name: "Category" }).click();
+    await page.getByRole("combobox", { name: "Classification" }).click();
+    await page.getByRole("option", { name: "income" }).click();
+    await page.getByRole("combobox", { name: "Account type" }).click();
+    await page.getByRole("option", { name: "Wallet" }).click();
+    await expect(page.getByRole("combobox", { name: "Currency" })).toHaveText(
+      "XAF",
+    );
+    await page.getByRole("combobox", { name: "Parent group" }).click();
+    await page.getByRole("option", { name: "Assets (ASSETS)" }).click();
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(commands[0]).toMatch(/^[a-f0-9-]{36}$/);
+    await page
+      .getByRole("button", { name: "Archive Operating account" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "New account" }),
+    ).toBeDisabled();
+    finishArchive();
+    await expect(
+      page.getByRole("button", { name: "Restore Operating account" }),
+    ).toBeVisible();
+  });
   test("workspace navigation keeps the organisation above the account controls", async ({
     page,
   }) => {
