@@ -210,6 +210,54 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Reclassification_preserves_shared_fee_accounts_and_reuses_archived_original_accounts()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = app.ClerkClient(clerk);
+        var org = await ApiKeyTests.Workspace(admin);
+        var root = $"/v1/organisations/{org}";
+        var wallet = await Account(admin, root, "BANK", "wallet", "asset", "XAF");
+        var shared = await Account(admin, root, "SHARED", "category", "expense");
+        var other = await Account(admin, root, "OTHER", "category", "expense");
+        var expense = new { kind = "expense", effectiveAt = Start, walletId = wallet, categoryId = shared,
+            amount = "10", fees = new[] { new { categoryId = shared, amount = "1", statementReference = "fee" } } };
+        var group = await Read(await Post(admin, root + "/groups", new { reference = "shared", journals = new[] { expense } }),
+            HttpStatusCode.Created);
+        var journal = group.GetProperty("journals")[0].GetGuid();
+        var route = root + "/journals/" + journal;
+        object Change(long revision, Guid category) => new
+        {
+            reason = "Reclassify principal",
+            changes = new[] { new { journalId = journal, expectedVersion = revision, replacement = expense with { categoryId = category } } }
+        };
+        var split = await Read(await Post(admin, root + "/corrections", Change(group.GetProperty("revision").GetInt64(), other)));
+        var detail = await Read(await admin.GetAsync(route, Ct));
+        var lines = detail.GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Equal("10.00", Assert.Single(lines, x => x.GetProperty("accountId").GetGuid() == other).GetProperty("book").GetString());
+        var fee = Assert.Single(lines, x => x.GetProperty("accountId").GetGuid() == shared);
+        Assert.Equal("1.00", fee.GetProperty("book").GetString());
+        Assert.Equal("fee", fee.GetProperty("statementReference").GetString());
+        await Read(await Post(admin, root + $"/accounts/{shared}/archive", new { }));
+        var combined = await Read(await Post(admin, root + "/corrections", Change(split.GetProperty("revision").GetInt64(), shared)));
+        var expected = await Read(await admin.GetAsync(route, Ct));
+        Assert.Equal(2, expected.GetProperty("entries").EnumerateArray().Count(x => x.GetProperty("accountId").GetGuid() == shared));
+        var later = new { kind = "expense", walletId = wallet, categoryId = other, effectiveAt = Later, amount = "1" };
+        for (var batch = 0; batch < 20; batch++)
+        {
+            using var writer = app.ClerkClient(clerk);
+            await Read(await Post(writer, root + "/groups", new { reference = $"later-{batch}",
+                journals = Enumerable.Repeat(later, 50).ToArray() }), HttpStatusCode.Created);
+        }
+        using var fresh = app.ClerkClient(clerk);
+        var before = await Read(await fresh.GetAsync(root + "/accounts/" + wallet, Ct));
+        await AuthenticationTests.AssertProblem(await Post(fresh, root + "/corrections",
+            Change(combined.GetProperty("revision").GetInt64(), other)), HttpStatusCode.Conflict, "replay_requires_background");
+        Assert.Equal(expected.GetRawText(), (await Read(await fresh.GetAsync(route, Ct))).GetRawText());
+        Assert.Equal(before.GetRawText(), (await Read(await fresh.GetAsync(root + "/accounts/" + wallet, Ct))).GetRawText());
+    }
+
+    [Fact]
     public async Task Replay_limit_counts_distinct_transfers_and_linked_refunds_and_rejects_without_side_effects()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
@@ -224,7 +272,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var group = await Read(await Post(admin, path + "/groups", new { reference = "order", journals = new[] { sale } }), HttpStatusCode.Created);
         var original = group.GetProperty("journals")[0].GetGuid();
         var append = path + "/groups/" + group.GetProperty("id").GetGuid() + "/journals";
-        await Read(await Post(admin, append, new { kind = "customerRefund", walletId = source, amount = "1",
+        var refund = await Read(await Post(admin, append, new { kind = "customerRefund", walletId = source, amount = "1",
             refundOf = original, effectiveAt = Later }), HttpStatusCode.Created);
         await Read(await Post(admin, append, new { kind = "transfer", walletId = source, destinationWalletId = target,
             amount = "1", effectiveAt = Later }), HttpStatusCode.Created);
@@ -265,6 +313,32 @@ public sealed class JournalPostingTests(PostgresFixture database)
             new { reason = "over limit", changes = new[] { next } }), HttpStatusCode.Conflict, "replay_requires_background");
         Assert.Equal(counts, await Counts());
         Assert.Equal(balances.GetRawText(), (await Read(await fresh.GetAsync(path + "/accounts", Ct))).GetRawText());
+        var otherIncome = await Account(fresh, path, "IN2", "category", "income");
+        var classification = next with { replacement = sale with { amount = "101", categoryId = otherIncome } };
+        await AuthenticationTests.AssertProblem(await Post(fresh, path + "/corrections",
+            new { reason = "incomplete reclassification", changes = new[] { classification } }), HttpStatusCode.Conflict, "linked_refunds");
+        var refundId = refund.GetProperty("journals")[0].GetGuid();
+        var reclassified = await Read(await Post(fresh, path + "/corrections", new
+        {
+            reason = "correct income category",
+            changes = new object[] { classification, new
+            {
+                journalId = refundId, expectedVersion = refund.GetProperty("revision").GetInt64(),
+                replacement = new { kind = "customerRefund", walletId = source, amount = "1", refundOf = original, effectiveAt = Later }
+            } }
+        }));
+        foreach (var journal in new[] { original, refundId })
+        {
+            var url = path + "/journals/" + journal;
+            var corrected = await Read(await fresh.GetAsync(url, Ct));
+            Assert.Equal(otherIncome, corrected.GetProperty("facts").GetProperty("categoryId").GetGuid());
+            Assert.Contains(corrected.GetProperty("entries").EnumerateArray(), x => x.GetProperty("accountId").GetGuid() == otherIncome);
+            var prior = await Read(await fresh.GetAsync(url + "?revision=" + accepted.GetProperty("revision"), Ct));
+            Assert.Equal(income, prior.GetProperty("facts").GetProperty("categoryId").GetGuid());
+        }
+        var correctedRevision = reclassified.GetProperty("revision").GetInt64();
+        Assert.Equal(2, await db.JournalValuations.CountAsync(x => x.OrganisationId == org && x.Revision == correctedRevision, Ct));
+        Assert.Equal("99.00", (await Read(await fresh.GetAsync(path + "/accounts/" + source, Ct))).GetProperty("native").GetString());
     }
 
     [Fact]

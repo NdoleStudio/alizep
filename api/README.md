@@ -138,6 +138,13 @@ and sequence remain fixed. Retained or revised refunds must still match the
 original currency, category, ordering and refundable quantity. Correct or
 void dependent refunds in the same command when necessary.
 
+After validating linked refunds, a correction that changes only the principal
+categories of collections, expenses or their linked refunds can reuse the
+original valuation amounts. It records new versions and category entries
+without scanning later wallet activity. This requires unchanged timestamps,
+wallets, fees, rates and references, with no fee sharing the original principal
+category. Ambiguous or economic changes still require replay.
+
 The API prepares the connected wallet history in a revision-pinned snapshot
 outside the write lock and publishes balances, audit and new versions together.
 It conservatively includes later activity on both sides of transfers. If more

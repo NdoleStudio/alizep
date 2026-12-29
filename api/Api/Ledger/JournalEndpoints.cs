@@ -382,7 +382,7 @@ internal static class JournalEndpoints
         return currency;
     }
 
-    private static void ValidateCategory(LedgerAccount account, string classification, string field)
+    internal static void ValidateCategory(LedgerAccount account, string classification, string field)
     {
         if (account.Kind != "category" || account.Classification != classification || account.Code.StartsWith("SYS-", StringComparison.Ordinal))
             throw JournalProblem.Invalid(field, $"Use a non-system {classification} category.");
