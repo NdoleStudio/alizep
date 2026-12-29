@@ -454,6 +454,16 @@ export interface RateWalletChange {
   bookChange: string;
 }
 
+export interface ReportJobDay {
+  enabled: boolean;
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  ledgerRevision: number | string;
+  job: null | ReportJobStatus;
+}
+
 export interface ReportJobReceipt {
   /** @format uuid */
   id: string;
@@ -1139,6 +1149,32 @@ export class Api<
         format: "json",
         ...params,
       }),
+
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetReportJobDay
+     * @request GET:/v1/organisations/{organisationId}/reports/jobs
+     * @secure
+     */
+    getReportJobDay: (
+      organisationId: string,
+      query: {
+        date: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<ReportJobDay, HttpValidationProblemDetails | ProblemDetails>(
+        {
+          path: `/v1/organisations/${organisationId}/reports/jobs`,
+          method: "GET",
+          query: query,
+          secure: true,
+          format: "json",
+          ...params,
+        },
+      ),
 
     /**
      * No description

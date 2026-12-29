@@ -8,6 +8,7 @@ using static Api.Ledger.LedgerAdministration;
 namespace Api.Reporting;
 
 public sealed record ReportJobReceipt(Guid Id, DateOnly Date, long SourceRevision);
+public sealed record ReportJobDay(bool Enabled, long LedgerRevision, ReportJobStatus? Job);
 public sealed record ReportJobStatus(Guid Id, DateOnly Date, long SourceRevision, DateTimeOffset CreatedAt,
     string State, int CompletedChunks, int Attempts, Guid? PublicationId, string? Failure);
 
@@ -16,18 +17,31 @@ internal static class ReportJobEndpoints
     public static void MapReportJobs(this IEndpointRouteBuilder routes)
     {
         var group = routes.MapGroup("/v1/organisations/{organisationId:guid}/reports/jobs").WithTags("Reports");
+        Describe<ReportJobDay>(group.MapGet("", DayAsync), "GetReportJobDay", AuthConstants.FinancialRead);
         Describe<ReportJobReceipt>(group.MapPost("", StartAsync), "StartReportJob", AuthConstants.ClerkAdmin, 202);
         Describe<ReportJobReceipt>(group.MapPost("/{id:guid}/resume", ResumeAsync), "ResumeReportJob", AuthConstants.ClerkAdmin, 202);
         Describe<ReportJobStatus>(group.MapGet("/{id:guid}", GetAsync), "GetReportJob", AuthConstants.FinancialRead);
     }
+
+    private static Task<IResult> DayAsync(Guid organisationId, string date, ClaimsPrincipal user, LedgerAdministration ledger,
+        IReportJobRepository jobs, IReportQueue queue, CancellationToken ct) =>
+        ledger.ReadAsync(organisationId, user, async (_, current) =>
+        {
+            if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+                return Invalid("date", "Use an ISO date (YYYY-MM-DD).");
+            var job = await jobs.LatestAsync(organisationId, day, current, ct);
+            return Results.Ok(new ReportJobDay(queue.Enabled, current, job is null ? null : Status(job)));
+        }, ct);
+
+    private static ReportJobStatus Status(ReportJob job) => new(job.Id, job.Date, job.SourceRevision,
+        job.CreatedAt, job.State, job.Chunk, job.Attempts, job.PublicationId, job.Failure);
 
     private static Task<IResult> GetAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
         LedgerAdministration ledger, IReportJobRepository jobs, CancellationToken ct) =>
         ledger.ReadAsync(organisationId, user, async (_, _) =>
         {
             var job = await jobs.FindAsync(organisationId, id, ct);
-            return job is null ? Results.NotFound() : Results.Ok(new ReportJobStatus(id, job.Date, job.SourceRevision,
-                job.CreatedAt, job.State, job.Chunk, job.Attempts, job.PublicationId, job.Failure));
+            return job is null ? Results.NotFound() : Results.Ok(Status(job));
         }, ct);
 
     private static async Task<IResult> StartAsync(Guid organisationId, PublishDailyMovementsRequest request,

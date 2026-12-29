@@ -16,6 +16,10 @@ internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerSto
     public Task<ReportJob?> FindAsync(Guid org, Guid id, CancellationToken ct) =>
         db.ReportJobs.AsNoTracking().SingleOrDefaultAsync(x => x.OrganisationId == org && x.Id == id, ct);
 
+    public Task<ReportJob?> LatestAsync(Guid org, DateOnly date, long revision, CancellationToken ct) =>
+        db.ReportJobs.AsNoTracking().Where(x => x.OrganisationId == org && x.Date == date && x.SourceRevision <= revision)
+            .OrderByDescending(x => x.SourceRevision).FirstOrDefaultAsync(ct);
+
     public Task<ReportDelivery[]> DueAsync(DateTimeOffset now, CancellationToken ct) =>
         db.ReportJobs.Where(x => (x.State == "queued" || x.State == "running") && x.DueAt <= now)
             .OrderBy(x => x.DueAt).ThenBy(x => x.Id).Take(20)

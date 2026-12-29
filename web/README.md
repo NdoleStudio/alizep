@@ -303,7 +303,10 @@ Admins can review a group of events, post it and retry an uncertain submission
 with the same command key while the review remains open. Reports shows
 the last published daily movements for a workspace-local day, with the
 source and ledger revisions displayed separately. Admins can publish a
-completed day. Subsequent pages use the same publication identifier.
+completed day. Subsequent pages use the same publication identifier. When the
+API enables background reporting, Admins can queue a day or resume a failed
+job. Members can follow progress by selecting the same day. The last published
+report stays visible until the replacement is ready.
 
 ## Environment and presentation
 

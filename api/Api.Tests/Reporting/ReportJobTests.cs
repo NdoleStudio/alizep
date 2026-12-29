@@ -29,9 +29,44 @@ public sealed class ReportJobTests(PostgresFixture database)
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
         var org = await ApiKeyTests.Workspace(admin);
         var path = $"/v1/organisations/{org}/reports/jobs";
+        var day = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-10-01", Ct);
+        Assert.False(day.GetProperty("enabled").GetBoolean());
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"{path}?date=not-a-date", Ct)).StatusCode);
         await AuthenticationTests.AssertProblem(await Start(admin, path, Guid.NewGuid()), HttpStatusCode.ServiceUnavailable,
             "jobs_unavailable");
         Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync("/internal/reports/recover", new { }, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Job_reads_are_workspace_scoped_and_only_clerk_admins_can_start_or_resume()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        var queue = new TestQueue { Available = true };
+        await using var host = app.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IReportQueue>(queue)));
+        var clerk = $"org_{Guid.NewGuid():N}";
+        using var admin = host.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
+        var org = await ApiKeyTests.Workspace(admin);
+        var path = $"/v1/organisations/{org}/reports/jobs";
+        using var start = await Start(admin, path, Guid.NewGuid());
+        var id = (await start.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid();
+        using var member = app.ClerkClient(clerk, "member");
+        using var key = ApiKeyTests.KeyClient(app, (await ApiKeyTests.Create(admin, org)).Token);
+        foreach (var (reader, denied) in new[] { (member, HttpStatusCode.Forbidden), (key, HttpStatusCode.Unauthorized) })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await reader.GetAsync($"{path}/{id}", Ct)).StatusCode);
+            var day = await reader.GetFromJsonAsync<JsonElement>($"{path}?date=2026-10-01", Ct);
+            Assert.Equal(id, day.GetProperty("job").GetProperty("id").GetGuid());
+            Assert.Equal(denied, (await Start(reader, path, Guid.NewGuid())).StatusCode);
+            Assert.Equal(denied, (await Start(reader, $"{path}/{id}/resume", Guid.NewGuid())).StatusCode);
+        }
+        using var outsider = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var other = await ApiKeyTests.Workspace(outsider);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"{path}/{id}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"{path}?date=2026-10-01", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/v1/organisations/{other}/reports/jobs/{id}", Ct)).StatusCode);
+        Assert.Single(queue.Deliveries);
     }
 
     [Fact]
@@ -277,6 +312,11 @@ public sealed class ReportJobTests(PostgresFixture database)
             await recovery.ServiceProvider.GetRequiredService<ReportJobRunner>().DispatchAsync(org, id, Ct);
         }
         var failed = await admin.GetFromJsonAsync<JsonElement>($"{path}/{id}", Ct);
+        var day = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-10-01", Ct);
+        Assert.True(day.GetProperty("enabled").GetBoolean());
+        Assert.Equal(failed.GetRawText(), day.GetProperty("job").GetRawText());
+        var other = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-09-30", Ct);
+        Assert.True(!other.TryGetProperty("job", out var absent) || absent.ValueKind == JsonValueKind.Null);
         Assert.Equal("failed", failed.GetProperty("state").GetString());
         Assert.Equal("delivery_exhausted", failed.GetProperty("failure").GetString());
         Assert.Equal(8, queue.Attempts);
@@ -288,6 +328,8 @@ public sealed class ReportJobTests(PostgresFixture database)
         await worker.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(delivery, Ct);
         var completed = await admin.GetFromJsonAsync<JsonElement>($"{path}/{id}", Ct);
         Assert.Equal("completed", completed.GetProperty("state").GetString());
+        var refreshed = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-10-01", Ct);
+        Assert.Equal(completed.GetRawText(), refreshed.GetProperty("job").GetRawText());
     }
 
     [Fact]

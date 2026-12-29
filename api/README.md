@@ -193,6 +193,9 @@ These are movements, not running balances or market valuations.
 `POST /reports/jobs` accepts the same day as synchronous publication and an
 `Idempotency-Key`. A Clerk Admin receives a `202` job receipt only when
 dispatch is enabled. `GET /reports/jobs/{id}` uses financial read access.
+`GET /reports/jobs?date=YYYY-MM-DD` uses the same access and returns dispatch
+availability, the current ledger revision and the latest job for that workspace
+day (or `null`). Clients can recover progress without storing receipt IDs.
 `POST /reports/jobs/{id}/resume` allows an Admin to retry an exhausted job
 with a new command UUID. Job receipts are not report publications.
 
