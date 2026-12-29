@@ -37,7 +37,11 @@ export type JournalAction = {
   | { kind: "recovery"; feeIndex: number }
   | { kind: "changes"; selected: JournalPostingResponse[] }
 );
-type Command = { key: string; body: JournalRequest | CorrectionRequest };
+type Command = {
+  key: string;
+  body: JournalRequest | CorrectionRequest;
+  replay?: boolean;
+};
 
 export function JournalActionDialog({
   action,
@@ -56,6 +60,7 @@ export function JournalActionDialog({
   const correcting = kind === "correction";
   const [amount, setAmount] = useState(correcting ? journal.facts.amount : "");
   const [rate, setRate] = useState("");
+  const [refundTime, setRefundTime] = useState("");
   const [review, setReview] = useState<Command | null>(null);
   const [uncertain, setUncertain] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -79,7 +84,7 @@ export function JournalActionDialog({
         .data,
   });
   const save = useMutation({
-    mutationFn: async ({ key, body }: Command) => {
+    mutationFn: async ({ key, body, replay }: Command) => {
       const params = { headers: { "Idempotency-Key": key } };
       const result =
         "changes" in body
@@ -88,7 +93,7 @@ export function JournalActionDialog({
               id,
               journal.groupId,
               body,
-              undefined,
+              replay ? { replay: true } : undefined,
               params,
             );
       const ids = result.data?.journals;
@@ -141,6 +146,14 @@ export function JournalActionDialog({
       </Alert>
     );
   const voiding = kind === "void";
+  const needsReplay =
+    review &&
+    !("changes" in review.body) &&
+    !review.replay &&
+    !uncertain &&
+    save.error instanceof ApiError &&
+    save.error.status === 409 &&
+    save.error.code === "replay_required";
   const label = kind === "recovery" ? "fee recovery" : kind;
   const dismiss = () => {
     if (!save.isPending) {
@@ -214,7 +227,9 @@ export function JournalActionDialog({
           refundOf: journal.id,
           amount: amount.trim(),
           rate: rate.trim() || undefined,
-          effectiveAt: new Date().toISOString(),
+          effectiveAt: refundTime
+            ? `${refundTime.length === 16 ? refundTime + ":00" : refundTime}Z`
+            : new Date().toISOString(),
           feeIndex: action.kind === "recovery" ? action.feeIndex : undefined,
         },
       });
@@ -448,6 +463,17 @@ export function JournalActionDialog({
                 onChange={(e) => setAmount(e.target.value)}
                 slotProps={{ htmlInput: { inputMode: "decimal" } }}
               />
+              <TextField
+                label="Refund time (UTC)"
+                type="datetime-local"
+                helperText="Leave blank to use the time you review this request."
+                value={refundTime}
+                onChange={(e) => setRefundTime(e.target.value)}
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { step: 1 },
+                }}
+              />
               {wallet.data && wallet.data.currency !== baseCurrency && (
                 <TextField
                   label="Deal rate (optional)"
@@ -457,7 +483,13 @@ export function JournalActionDialog({
               )}
             </>
           )}
-          {save.isError && (
+          {(needsReplay || review?.replay) && (
+            <Alert severity="warning">
+              Posting at this time will recalculate later balances and may
+              change realised FX.
+            </Alert>
+          )}
+          {save.isError && !needsReplay && (
             <Alert severity="error">
               {uncertain
                 ? "Posting could not be confirmed. Retry the same command."
@@ -491,9 +523,19 @@ export function JournalActionDialog({
               voiding || edits.some((edit) => edit.void) ? "error" : "primary"
             }
             disabled={save.isPending}
-            onClick={() => save.mutate(review)}
+            onClick={() => {
+              const command = needsReplay
+                ? { ...review, key: crypto.randomUUID(), replay: true }
+                : review;
+              setReview(command);
+              save.mutate(command);
+            }}
           >
-            {uncertain ? "Retry" : `Confirm ${label}`}
+            {uncertain
+              ? "Retry"
+              : needsReplay || review.replay
+                ? "Post and recalculate"
+                : `Confirm ${label}`}
           </Button>
         ) : (
           <Button

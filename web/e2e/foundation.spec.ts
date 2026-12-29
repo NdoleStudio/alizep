@@ -218,6 +218,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await fixture(page);
     const group = { id: "order", reference: "Purchase", journals: ["expense"] };
     const posted: unknown[] = [];
+    const attempts: string[] = [];
     await page.route("https://api.alizep.test/**/groups**", (route) => {
       const req = route.request();
       if (req.method() === "GET")
@@ -226,7 +227,22 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
             ? group
             : { items: [group], next: null, revision: 3 },
         });
-      posted.push(req.postDataJSON());
+      const body = req.postDataJSON();
+      if (body.kind === "providerRefund") {
+        attempts.push(req.headers()["idempotency-key"]);
+        expect(body.effectiveAt).toBe("2026-10-02T12:00:00Z");
+        const replay = new URL(req.url()).searchParams.get("replay");
+        if (attempts.length === 1) {
+          expect(replay).toBeNull();
+          return route.fulfill({
+            status: 409,
+            json: { title: "Replay required", code: "replay_required" },
+          });
+        }
+        expect(replay).toBe("true");
+        if (attempts.length === 2) return route.abort();
+      }
+      posted.push(body);
       return route.fulfill({
         status: 201,
         json: {
@@ -295,8 +311,25 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       await page.getByRole("button", { name: "Purchase" }).click();
       await dialog.getByRole("button", { name: choice }).click();
       await dialog.getByLabel("Refund amount", { exact: false }).fill(amount);
+      if (label === "refund")
+        await dialog.getByLabel("Refund time (UTC)").fill("2026-10-02T12:00");
       await dialog.getByRole("button", { name: `Review ${label}` }).click();
       await dialog.getByRole("button", { name: `Confirm ${label}` }).click();
+      if (label === "refund") {
+        await expect(
+          dialog.getByText(/recalculate later balances/),
+        ).toBeVisible();
+        expect(attempts).toHaveLength(1);
+        await dialog
+          .getByRole("button", { name: "Post and recalculate" })
+          .click();
+        await dialog
+          .getByRole("button", { name: "Retry", exact: true })
+          .click();
+        expect(attempts[0]).not.toBe(attempts[1]);
+        expect(attempts[1]).toBeTruthy();
+        expect(attempts[1]).toBe(attempts[2]);
+      }
       await expect(dialog).toHaveCount(0);
     }
     expect(posted[0]).toMatchObject({
