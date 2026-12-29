@@ -37,3 +37,6 @@ jobs:
       - name: Check Docker demo redirects on a mapped port
         shell: pwsh
         run: ./scripts/test-demo-redirects.ps1
+      - name: Check API container startup and health without a database
+        shell: pwsh
+        run: ./scripts/test-api-container.ps1
