@@ -146,7 +146,7 @@ export function RateSchedule() {
           {message(rates.error)}
         </Alert>
       )}
-      {preview.isError && !editing && (
+      {preview.isError && !editing && !review && (
         <Alert severity="error">{message(preview.error)}</Alert>
       )}
       {rates.isSuccess && points.length === 0 && (
@@ -234,8 +234,12 @@ export function RateSchedule() {
                       ? "No applicable rate"
                       : `After: ${change.after} ${baseCurrency}`}
                   </Typography>
-                  {confirm.isError && (
-                    <Alert severity="error">{message(confirm.error)}</Alert>
+                  {preview.isError ? (
+                    <Alert severity="error">{message(preview.error)}</Alert>
+                  ) : (
+                    confirm.isError && (
+                      <Alert severity="error">{message(confirm.error)}</Alert>
+                    )
                   )}
                 </Stack>
               </DialogContent>
@@ -248,13 +252,14 @@ export function RateSchedule() {
                   disabled={pending}
                   onClick={() => {
                     if (stale) {
-                      confirm.reset();
-                      preview.mutate({
-                        currency: change.currency,
-                        effectiveFrom: change.effectiveFrom,
-                        rate: change.rate,
-                      });
-                      setReview(null);
+                      preview.mutate(
+                        {
+                          currency: change.currency,
+                          effectiveFrom: change.effectiveFrom,
+                          rate: change.rate,
+                        },
+                        { onSuccess: () => confirm.reset() },
+                      );
                     } else confirm.mutate(review);
                   }}
                 >

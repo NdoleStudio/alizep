@@ -188,6 +188,11 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       if (req.url().endsWith("/preview")) {
         expect(req.postDataJSON()).toEqual(input);
         previews++;
+        if (previews === 2)
+          return route.fulfill({
+            status: 503,
+            json: { title: "Refresh unavailable" },
+          });
         return route.fulfill({
           json: {
             ...input,
@@ -218,10 +223,15 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(dialog.getByText(`After: ${input.rate} XAF`)).toBeVisible();
     await dialog.getByRole("button", { name: "Confirm rate" }).click();
     await dialog.getByRole("button", { name: "Preview again" }).click();
-    await expect(dialog.getByText(/Revision 2/)).toBeVisible();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Refresh unavailable",
+    );
+    await expect(dialog.getByText(`After: ${input.rate} XAF`)).toBeVisible();
+    await dialog.getByRole("button", { name: "Preview again" }).click();
+    await expect(dialog.getByText(/Revision 3/)).toBeVisible();
     await dialog.getByRole("button", { name: "Confirm rate" }).click();
     await expect(page.getByText(/NGN rate published/)).toBeVisible();
-    expect(previews).toBe(2);
+    expect(previews).toBe(3);
   });
   test("rate changes preserve decimal text, require preview and retry confirmation safely", async ({
     page,
