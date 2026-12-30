@@ -116,11 +116,13 @@ export function CorrectionProgress({
         <Typography>
           {stale
             ? "The ledger changed. Review the latest journals before submitting again."
-            : job.failure === "delivery_exhausted"
-              ? workersDisabled
-                ? "Delivery stopped. Enable correction workers before resuming."
-                : "Delivery stopped. An administrator can resume this correction."
-              : `Correction failed: ${job.failure ?? "unknown"}. No changes published.`}
+            : job.failure === "workspace_disabled"
+              ? "This organisation is disabled."
+              : job.failure === "delivery_exhausted"
+                ? workersDisabled
+                  ? "Delivery stopped. Enable correction workers before resuming."
+                  : "Delivery stopped. An administrator can resume this correction."
+                : `Correction failed: ${job.failure ?? "unknown"}. No changes published.`}
         </Typography>
       ) : (
         <Typography>

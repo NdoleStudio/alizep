@@ -35,7 +35,7 @@ export function OnboardingForm() {
       );
       controller.signal.throwIfAborted();
       if (data.clerkOrganisationId !== orgId)
-        throw new Error("Workspace identity mismatch");
+        throw new Error("Organisation identity mismatch");
       return data;
     },
     onSuccess: (data) => {
@@ -60,14 +60,14 @@ export function OnboardingForm() {
     (fields[name] ?? fields[name[0].toUpperCase() + name.slice(1)])?.join(" ");
   const message =
     error instanceof ApiError && error.status === 409
-      ? "This workspace already has different settings. Open the dashboard to review them; nothing was replaced."
+      ? "This organisation already has different settings. Open the dashboard to review them; nothing was replaced."
       : error instanceof ApiError && error.status === 403
-        ? "Access denied. Only a current organisation admin can create a workspace."
+        ? "Access denied. Only an organisation admin can set up accounting."
         : error instanceof ApiError && error.status === 401
           ? "Sign in again. Your session could not be verified."
           : error instanceof ApiError && error.status === 503
             ? "Service temporarily unavailable. Try again shortly."
-            : "Unable to create workspace. Check the settings and your connection, then try again.";
+            : "Unable to save accounting settings. Check the settings and your connection, then try again.";
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current) return;
@@ -83,8 +83,8 @@ export function OnboardingForm() {
       sx={{ maxWidth: "32rem" }}
     >
       <Typography>
-        Choose the workspace settings for this organisation. These settings
-        cannot be edited in this phase.
+        Choose the base currency and time zone for this organisation. You cannot
+        change them after saving.
       </Typography>
       {error && (
         <Alert severity="error" ref={errorFocus} tabIndex={-1}>
@@ -102,7 +102,8 @@ export function OnboardingForm() {
         disabled={mutation.isPending}
         error={!!fieldError("baseCurrency")}
         helperText={
-          fieldError("baseCurrency") ?? "No currency conversion is performed."
+          fieldError("baseCurrency") ??
+          "Used for book values and financial reports."
         }
       >
         {["XAF", "NGN", "USD", "EUR"].map((currency) => (
@@ -130,10 +131,10 @@ export function OnboardingForm() {
         disabled={mutation.isPending || !timeZone.trim()}
         sx={{ alignSelf: "flex-start" }}
       >
-        {mutation.isPending ? "Creating workspace…" : "Create workspace"}
+        {mutation.isPending ? "Saving…" : "Save accounting settings"}
       </Button>
       {mutation.isPending && (
-        <Typography role="status">Saving workspace settings…</Typography>
+        <Typography role="status">Saving accounting settings…</Typography>
       )}
     </Stack>
   );

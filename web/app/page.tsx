@@ -11,8 +11,9 @@ export default function Home() {
     <Stack spacing={3}>
       <Typography variant="h1">Alizep</Typography>
       <Typography>
-        Sign in to choose an organisation and access its workspace
-        configuration.
+        {isSignedIn
+          ? "Open the dashboard to manage your organisation’s accounts."
+          : "Sign in to manage your organisation’s accounts."}
       </Typography>
       {!isLoaded ? (
         <LoadingState>Loading sign-in…</LoadingState>
@@ -20,7 +21,7 @@ export default function Home() {
         <div>
           {isSignedIn ? (
             <Button href="/dashboard/" variant="contained">
-              Open workspace
+              Open dashboard
             </Button>
           ) : (
             <SignInControl />

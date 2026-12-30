@@ -18,12 +18,12 @@ test.describe("static export (no live authentication claim)", () => {
   });
   for (const [path, heading] of [
     ["/", "Alizep"],
-    ["/dashboard/", "Workspace"],
+    ["/dashboard/", "Dashboard"],
     ["/accounts/", "Accounts"],
     ["/rates/", "Exchange rates"],
     ["/transactions/", "Transactions"],
     ["/reports/", "Daily movements"],
-    ["/onboarding/", "Set up workspace"],
+    ["/onboarding/", "Organisation accounting settings"],
     ["/settings/", "Settings"],
   ]) {
     test(`serves and reloads ${path}`, async ({ page, request }) => {
@@ -173,7 +173,7 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
-  test("only admins can open and page workspace audit history", async ({
+  test("only admins can open and page organisation audit history", async ({
     page,
   }) => {
     await fixture(page);
@@ -210,7 +210,9 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       });
     });
     await openSettings(page, "member");
-    await expect(page.getByText("Workspace configuration")).toBeVisible();
+    await expect(
+      page.getByText("Organisation accounting settings"),
+    ).toBeVisible();
     const open = page.getByRole("button", { name: "Show audit history" });
     await expect(open).toHaveCount(0);
     await openSettings(page, "admin");
@@ -2450,7 +2452,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       page.getByRole("button", { name: "Restore Operating account" }),
     ).toBeVisible();
   });
-  test("workspace navigation keeps the organisation above the account controls", async ({
+  test("organisation navigation keeps the organisation above the account controls", async ({
     page,
   }) => {
     await fixture(page);
@@ -2463,7 +2465,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     const top = await switcher.boundingBox();
     if (await menu.isVisible()) await menu.click();
     const sidebar = page.getByRole("complementary", {
-      name: "Workspace navigation",
+      name: "Organisation navigation",
     });
     await expect(sidebar).toBeVisible();
     const logout = sidebar.getByRole("button", {
@@ -2630,7 +2632,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     if (mobile) {
       await expect(menu).toHaveAttribute("aria-expanded", "false");
       await expect(
-        page.getByRole("complementary", { name: "Workspace navigation" }),
+        page.getByRole("complementary", { name: "Organisation navigation" }),
       ).toHaveCount(0);
     }
     await expect(page.getByLabel("New API key")).toHaveCount(0);

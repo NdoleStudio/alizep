@@ -49,7 +49,7 @@ export function WalletOverview() {
       )}
       {report &&
         (report.currencies.length === 0 ? (
-          <Typography>No active wallets in this workspace.</Typography>
+          <Typography>No active wallets in this organisation.</Typography>
         ) : (
           <>
             <Typography variant="body2" color="text.secondary">

@@ -286,7 +286,7 @@ function Snapshot({
             ? "Retry the previous request to confirm its outcome."
             : resume && admin
               ? "Resume to continue from the last completed batch."
-              : "Contact a workspace administrator."}
+              : "Contact an organisation administrator."}
         </Alert>
       )}
       {publish.isError && (

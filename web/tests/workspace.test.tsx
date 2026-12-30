@@ -137,26 +137,40 @@ describe("workspace boundary", () => {
     expect(screen.getByText("XAF")).toBeInTheDocument();
     expect(screen.getByText("Africa/Douala")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Create workspace" }),
+      screen.queryByRole("button", { name: "Save accounting settings" }),
     ).not.toBeInTheDocument();
     expect(getCurrent.mock.calls[0][0]?.signal).toBeInstanceOf(AbortSignal);
   });
-  it("offers onboarding only for the exact uninitialised admin state", async () => {
+  it("sets up accounting inline for the active Clerk organisation without creating a second entity", async () => {
     getCurrent.mockRejectedValue(missing());
     renderPage();
+    const zone = await screen.findByRole("textbox", { name: /Time zone/ });
+    expect(screen.queryByText(/workspace/i)).not.toBeInTheDocument();
     expect(
-      await screen.findByRole("link", { name: "Set up workspace" }),
-    ).toHaveAttribute("href", "/onboarding/");
+      screen.queryByText("Create Clerk organisation"),
+    ).not.toBeInTheDocument();
+    fireEvent.change(zone, { target: { value: "Africa/Douala" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save accounting settings" }),
+    );
+    expect(await screen.findByText("View accounts")).toBeInTheDocument();
+    expect(createCurrent).toHaveBeenCalledTimes(1);
+    expect(createCurrent).toHaveBeenCalledWith(
+      { baseCurrency: "XAF", timeZone: "Africa/Douala" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
   it("does not grant members workspace-creation controls", async () => {
     auth.orgRole = "org:member";
     getCurrent.mockRejectedValue(missing());
     renderPage(<OnboardingPage />);
     expect(
-      await screen.findByText("An admin must finish setting up this workspace"),
+      await screen.findByText(
+        "An admin must set up accounting for this organisation.",
+      ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Create workspace" }),
+      screen.queryByRole("button", { name: "Save accounting settings" }),
     ).not.toBeInTheDocument();
   });
   it("fails closed for unknown roles", async () => {
@@ -164,29 +178,31 @@ describe("workspace boundary", () => {
     getCurrent.mockRejectedValue(missing());
     renderPage(<OnboardingPage />);
     expect(
-      await screen.findByText("An admin must finish setting up this workspace"),
+      await screen.findByText(
+        "An admin must set up accounting for this organisation.",
+      ),
     ).toBeInTheDocument();
     expect(createCurrent).not.toHaveBeenCalled();
   });
   it.each([
     [401, "unauthenticated", "Sign in again"],
     [403, "forbidden", "Access denied"],
-    [404, "organisation_not_found", "Workspace unavailable"],
+    [404, "organisation_not_found", "Organisation unavailable"],
     [503, "dependency_unavailable", "Service temporarily unavailable"],
-    [500, "internal_error", "Unable to load workspace"],
+    [500, "internal_error", "Unable to load organisation"],
   ])("distinguishes HTTP %s from onboarding", async (status, code, title) => {
     getCurrent.mockRejectedValue(new ApiError(status, "Server error", code));
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent(title);
     expect(
-      screen.queryByRole("link", { name: "Set up workspace" }),
+      screen.queryByRole("button", { name: "Save accounting settings" }),
     ).not.toBeInTheDocument();
   });
   it("allows an explicit retry after a network failure", async () => {
     getCurrent.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Unable to load workspace",
+      "Unable to load organisation",
     );
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText(workspace.id)).toBeInTheDocument();
@@ -198,7 +214,7 @@ describe("workspace boundary", () => {
     );
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Unable to load workspace",
+      "Unable to load organisation",
     );
     expect(screen.queryByText(workspace.id)).not.toBeInTheDocument();
   });
@@ -219,7 +235,9 @@ describe("onboarding and settings", () => {
         await screen.findByRole("textbox", { name: /Time zone/ }),
         { target: { value: "UTC" } },
       );
-      fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save accounting settings" }),
+      );
       expect(await screen.findByRole("alert")).toHaveTextContent(message);
       expect(screen.getByRole("alert")).toHaveFocus();
       expect(
@@ -237,7 +255,9 @@ describe("onboarding and settings", () => {
         await screen.findByRole("textbox", { name: /Time zone/ }),
         { target: { value: "Africa/Douala" } },
       );
-      fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save accounting settings" }),
+      );
       expect(
         await screen.findByRole("link", { name: "Open dashboard" }),
       ).toBeInTheDocument();
@@ -257,7 +277,9 @@ describe("onboarding and settings", () => {
       await screen.findByRole("textbox", { name: /Time zone/ }),
       { target: { value: "UTC" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save accounting settings" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "different settings",
     );
@@ -278,7 +300,9 @@ describe("onboarding and settings", () => {
       await screen.findByRole("textbox", { name: /Time zone/ }),
       { target: { value: "invalid" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save accounting settings" }),
+    );
     expect(
       await screen.findByText("Choose an IANA time zone"),
     ).toBeInTheDocument();
@@ -314,7 +338,7 @@ describe("identity isolation", () => {
       .getMutationCache()
       .build(previous, { mutationKey: ["sensitive-mutation"] });
     expect(
-      await screen.findByText("No active wallets in this workspace."),
+      await screen.findByText("No active wallets in this organisation."),
     ).toBeInTheDocument();
     expect(previous.getQueryCache().findAll({ type: "active" })).toHaveLength(
       2,
@@ -372,7 +396,9 @@ describe("identity isolation", () => {
         </Providers>,
       );
       expect(screen.queryByText("workspace-a")).not.toBeInTheDocument();
-      expect(screen.getByRole("status")).toHaveTextContent("Loading workspace");
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Loading organisation",
+      );
     },
   );
   it("clears draft and pending mutation state on switching organisations", async () => {
@@ -384,7 +410,9 @@ describe("identity isolation", () => {
       await screen.findByRole("textbox", { name: /Time zone/ }),
       { target: { value: "Africa/Douala" } },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save accounting settings" }),
+    );
     await waitFor(() => expect(createCurrent).toHaveBeenCalledTimes(1));
     const signal = createCurrent.mock.calls[0][1]?.signal;
     auth.orgId = "org_b";
@@ -405,7 +433,7 @@ describe("identity isolation", () => {
       target: { value: "UTC" },
     });
     expect(
-      screen.getByRole("button", { name: "Create workspace" }),
+      screen.getByRole("button", { name: "Save accounting settings" }),
     ).toBeEnabled();
   });
 });

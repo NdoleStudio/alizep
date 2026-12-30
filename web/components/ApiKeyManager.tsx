@@ -214,7 +214,7 @@ function ScopedKeyManager({
   return (
     <Stack spacing={3}>
       <Typography color="text.secondary">
-        Keys grant access to this workspace only. Read and write scopes are
+        Keys grant access to this organisation only. Read and write scopes are
         independent. Financial operations are not available in this foundation.
       </Typography>
       {newKey && (

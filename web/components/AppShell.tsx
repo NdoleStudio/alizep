@@ -32,7 +32,7 @@ import SettingsOutlined from "@mui/icons-material/SettingsOutlined";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 const links = [
-  { href: "/dashboard/", label: "Workspace", icon: HomeOutlined },
+  { href: "/dashboard/", label: "Dashboard", icon: HomeOutlined },
   { href: "/accounts/", label: "Accounts", icon: AccountBalanceOutlined },
   { href: "/transactions/", label: "Transactions", icon: ReceiptLongOutlined },
   { href: "/reports/", label: "Reports", icon: AssessmentOutlined },
@@ -72,14 +72,14 @@ function WorkspaceShell({ children }: { children: ReactNode }) {
         hidePersonal
         organizationProfileMode="modal"
         afterSelectOrganizationUrl="/dashboard/"
-        afterCreateOrganizationUrl="/onboarding/"
+        afterCreateOrganizationUrl="/dashboard/"
       />
     </Box>
   );
   const panel = (
     <Stack
       component="aside"
-      aria-label="Workspace navigation"
+      aria-label="Organisation navigation"
       sx={{
         width: "min(264px, 88vw)",
         height: "100dvh",
@@ -189,7 +189,7 @@ function WorkspaceShell({ children }: { children: ReactNode }) {
         <Drawer
           open={open}
           onClose={() => setOpen(false)}
-          slotProps={{ paper: { "aria-label": "Workspace menu" } }}
+          slotProps={{ paper: { "aria-label": "Organisation menu" } }}
         >
           {panel}
         </Drawer>
@@ -293,7 +293,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               direction="row"
               sx={{ flexGrow: 1, gap: 2 }}
             >
-              <Link href="/dashboard/">Workspace</Link>
+              <Link href="/dashboard/">Dashboard</Link>
               <Link href="/settings/">Settings</Link>
             </Stack>
           </Stack>
@@ -316,7 +316,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Container>
       <Container component="footer" maxWidth="md" sx={{ pb: 4 }}>
         <Typography variant="body2" color="text.secondary">
-          Alizep · Workspace configuration
+          Alizep · Accounting
         </Typography>
       </Container>
     </>
