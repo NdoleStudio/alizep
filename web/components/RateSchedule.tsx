@@ -200,11 +200,13 @@ function BackgroundPreview({
             <Alert severity="warning">
               {stale || job.failure === "stale_revision"
                 ? "The ledger changed. Start a new preview."
-                : job.failure === "delivery_exhausted"
-                  ? resumeUnconfirmed
-                    ? message(resume.error)
-                    : "Delivery stopped. Resume the preview to continue."
-                  : `Preview failed: ${job.failure ?? "unknown"}.`}
+                : job.failure === "workspace_disabled"
+                  ? "This organisation is disabled."
+                  : job.failure === "delivery_exhausted"
+                    ? resumeUnconfirmed
+                      ? message(resume.error)
+                      : "Delivery stopped. Resume the preview to continue."
+                    : `Preview failed: ${job.failure ?? "unknown"}.`}
             </Alert>
           ) : job?.state === "completed" ? (
             <Typography>Rate already published.</Typography>

@@ -121,7 +121,7 @@ test("live Admin authenticates, reloads static routes, renews API tokens, switch
   const tokens = observeTokens(page);
   await currentWorkspace(page, () => page.goto("/dashboard/?live-check=1"));
   await expect(
-    page.getByRole("heading", { name: "Workspace", exact: true }),
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible();
   await renew(page, tokens);
   await currentWorkspace(page, () => page.goto("/settings/"));

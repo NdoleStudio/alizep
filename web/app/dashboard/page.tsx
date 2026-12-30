@@ -3,14 +3,15 @@
 import { Button, Stack, Typography } from "@mui/material";
 import { WorkspaceBoundary } from "@/components/WorkspaceBoundary";
 import { WorkspaceDetails } from "@/components/WorkspaceDetails";
+import { OnboardingForm } from "@/components/OnboardingForm";
 import { WalletOverview } from "@/components/WalletOverview";
 import { MonthlyReport } from "@/components/MonthlyReport";
 
 export default function DashboardPage() {
   return (
     <Stack spacing={3}>
-      <Typography variant="h1">Workspace</Typography>
-      <WorkspaceBoundary>
+      <Typography variant="h1">Dashboard</Typography>
+      <WorkspaceBoundary onboarding={<OnboardingForm />}>
         <WalletOverview />
         <Button
           variant="outlined"

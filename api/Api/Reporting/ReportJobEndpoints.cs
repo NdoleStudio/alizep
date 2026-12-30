@@ -63,7 +63,7 @@ internal static class ReportJobEndpoints
             if (!queue.Enabled || !TimeZoneInfo.TryFindSystemTimeZoneById(cmd.Organisation.TimeZone, out var zone))
                 return Unavailable();
             if (last >= DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(cmd.RecordedAt, zone).DateTime))
-                return Invalid("month", "Select a completed month in the workspace time zone.");
+                return Invalid("month", "Select a completed month in the organisation's time zone.");
             var coverage = await jobs.MonthAsync(organisationId, first, last, cmd.Revision, ct);
             var covered = coverage.Published.Concat(coverage.Jobs.Select(x => x.Date)).ToHashSet();
             var created = 0;
@@ -121,7 +121,7 @@ internal static class ReportJobEndpoints
             if (!TimeZoneInfo.TryFindSystemTimeZoneById(cmd.Organisation.TimeZone, out var zone))
                 return Unavailable();
             if (date >= DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(cmd.RecordedAt, zone).DateTime))
-                return Invalid("date", "Select a completed day in the workspace time zone.");
+                return Invalid("date", "Select a completed day in the organisation's time zone.");
             if (await jobs.ExistsAsync(organisationId, date, cmd.Revision, ct))
                 return Conflict("report_job_exists", "This day and revision already have a report job.");
             var job = new ReportJob

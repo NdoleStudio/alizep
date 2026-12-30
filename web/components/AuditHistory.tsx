@@ -8,7 +8,7 @@ import { useWorkspace } from "@/components/WorkspaceBoundary";
 import { useApi } from "@/lib/use-api";
 
 const labels = new Map([
-  ["workspace.created", "Workspace created"],
+  ["workspace.created", "Organisation accounting configured"],
   ["key.created", "Integration key created"],
   ["key.revoked", "Integration key revoked"],
   ["journalGroup.created", "Transaction group posted"],

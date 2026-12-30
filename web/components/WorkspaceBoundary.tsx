@@ -42,17 +42,17 @@ export function WorkspaceError({
     {
       401: "Sign in again",
       403: "Access denied",
-      404: "Workspace unavailable",
+      404: "Organisation unavailable",
       503: "Service temporarily unavailable",
-    }[status] ?? "Unable to load workspace";
+    }[status] ?? "Unable to load organisation";
   const message =
     {
       401: "Your session could not be verified. Use your account menu to sign out and sign in again.",
-      403: "Your current role cannot access this workspace. Contact an organisation admin.",
+      403: "Your current role cannot access this organisation. Contact an admin.",
       404: "This organisation is unavailable. Choose another organisation or contact an admin.",
       503: "A required service is unavailable. Please try again shortly.",
     }[status] ??
-    "Check your connection and try again. No workspace settings have been changed.";
+    "Check your connection and try again. No accounting settings have been changed.";
   return (
     <Stack spacing={2}>
       <Alert severity="error">
@@ -83,11 +83,12 @@ function WorkspaceQuery({
         signal,
       });
       if (data.clerkOrganisationId !== orgId)
-        throw new Error("Workspace identity mismatch");
+        throw new Error("Organisation identity mismatch");
       return data;
     },
   });
-  if (query.isPending) return <LoadingState>Loading workspace…</LoadingState>;
+  if (query.isPending)
+    return <LoadingState>Loading organisation…</LoadingState>;
   if (query.error) {
     if (
       query.error instanceof ApiError &&
@@ -97,21 +98,21 @@ function WorkspaceQuery({
       if (orgRole !== "org:admin")
         return (
           <Alert severity="info">
-            An admin must finish setting up this workspace
+            An admin must set up accounting for this organisation.
           </Alert>
         );
       return (
         onboarding ?? (
           <Stack spacing={2}>
             <Typography>
-              This organisation does not have a workspace yet.
+              Choose a base currency and time zone for this organisation first.
             </Typography>
             <Button
               href="/onboarding/"
               variant="contained"
               sx={{ alignSelf: "flex-start" }}
             >
-              Set up workspace
+              Set up accounting
             </Button>
           </Stack>
         )
@@ -145,7 +146,7 @@ export function WorkspaceBoundary({
   if (!isSignedIn)
     return (
       <Stack spacing={2}>
-        <Typography>Sign in to access your workspace.</Typography>
+        <Typography>Sign in to access your organisation.</Typography>
         <BoxedSignIn />
       </Stack>
     );
@@ -154,12 +155,12 @@ export function WorkspaceBoundary({
       <Stack spacing={3}>
         <Typography variant="h2">Choose an organisation</Typography>
         <Typography>
-          Use the organisation switcher above, or create an organisation to get
-          started.
+          Select an organisation from the menu or create one for your business.
+          Use a separate organisation for each business.
         </Typography>
         <CreateOrganization
           routing="hash"
-          afterCreateOrganizationUrl="/onboarding/"
+          afterCreateOrganizationUrl="/dashboard/"
         />
       </Stack>
     );
@@ -168,7 +169,7 @@ export function WorkspaceBoundary({
   } catch {
     return (
       <Alert severity="error">
-        Workspace connection is not configured. Ask the site administrator to
+        The API connection is not configured. Ask the site administrator to
         configure NEXT_PUBLIC_API_URL and rebuild the site.
       </Alert>
     );

@@ -16,7 +16,7 @@ export function WorkspaceDetails() {
       }}
     >
       {Object.entries({
-        "Workspace ID": workspace.id,
+        "Alizep organisation ID": workspace.id,
         "Base currency": workspace.baseCurrency,
         "Time zone": workspace.timeZone,
       }).map(([label, value]) => (

@@ -8,9 +8,11 @@ import { OnboardingForm } from "@/components/OnboardingForm";
 export default function OnboardingPage() {
   return (
     <Stack spacing={3}>
-      <Typography variant="h1">Set up workspace</Typography>
+      <Typography variant="h1">Organisation accounting settings</Typography>
       <WorkspaceBoundary onboarding={<OnboardingForm />}>
-        <Typography>This organisation has a configured workspace.</Typography>
+        <Typography>
+          Accounting is already set up for this organisation.
+        </Typography>
         <WorkspaceDetails />
         <Button
           href="/dashboard/"

@@ -7,6 +7,7 @@ import {
   useWorkspace,
 } from "@/components/WorkspaceBoundary";
 import { WorkspaceDetails } from "@/components/WorkspaceDetails";
+import { OnboardingForm } from "@/components/OnboardingForm";
 import { ApiKeyManager } from "@/components/ApiKeyManager";
 import { AuditHistory } from "@/components/AuditHistory";
 
@@ -19,12 +20,12 @@ export default function SettingsPage() {
   return (
     <Stack spacing={3}>
       <Typography variant="h1">Settings</Typography>
-      <WorkspaceBoundary>
-        <Typography variant="h2">Workspace configuration</Typography>
+      <WorkspaceBoundary onboarding={<OnboardingForm />}>
+        <Typography variant="h2">Organisation accounting settings</Typography>
         <WorkspaceDetails />
         <Typography color="text.secondary">
-          Workspace settings are read-only. Clerk manages organisation
-          memberships and roles.
+          The base currency and time zone are read-only. Clerk manages
+          membership and roles.
         </Typography>
         <Typography variant="h2">Organisation</Typography>
         <Box sx={{ minWidth: 0, maxWidth: "100%" }}>

@@ -46,7 +46,7 @@ internal static class DailyMovementEndpoints
             if (days is null) return Results.NotFound();
             var report = days[0].Report;
             if (days.Any(x => x.Report.TimeZone != report.TimeZone || x.Report.BaseCurrency != report.BaseCurrency))
-                return Conflict("inconsistent_month", "The daily reports use different workspace settings.");
+                return Conflict("inconsistent_month", "The daily reports use different organisation settings.");
             return Results.Ok(new MonthlyOperatingReport(month, report.BaseCurrency, report.TimeZone, report.SourceRevision,
                 current, report.SourceRecordedAt, days.Max(x => x.Report.PublishedAt), Totals(days.SelectMany(x => x.Movements).ToArray()),
                 days.Select(x => new OperatingDay(x.Report.Date, x.Report.Id, Totals(x.Movements))).ToArray()));
@@ -91,7 +91,7 @@ internal static class DailyMovementEndpoints
             async (cmd, prepared) =>
             {
                 if (prepared is null)
-                    return Invalid("date", "Select a completed day in the workspace time zone.");
+                    return Invalid("date", "Select a completed day in the organisation's time zone.");
                 var existing = await db.FindAsync(organisationId, date, cmd.Revision, null, ct);
                 if (existing?.SourceRevision == cmd.Revision)
                     return Conflict("report_already_published", "A report for this date and source revision is already available.");
@@ -117,7 +117,7 @@ internal static class DailyMovementEndpoints
         long revision, DateTimeOffset now, CancellationToken ct)
     {
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(org.TimeZone, out var timeZone))
-            throw new DependencyUnavailableException("Workspace time-zone data is unavailable.");
+            throw new DependencyUnavailableException("Organisation time-zone data is unavailable.");
         var local = TimeZoneInfo.ConvertTime(now, timeZone);
         if (date >= DateOnly.FromDateTime(local.DateTime))
             return null;

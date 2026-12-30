@@ -39,7 +39,7 @@ public static class OrganisationEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["limit"] = ["Use a page size from 1 to 100."] });
         var rows = await db.AuditAsync(organisationId, after, limit + 1, ct);
         if (rows is null)
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["after"] = ["Use a cursor from this workspace."] });
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["after"] = ["Use a cursor from this organisation."] });
         return Results.Ok(new AuditPage(rows.Take(limit)
             .Select(x => new AuditItem(x.Id, x.RecordedAt, x.Action, x.ActorId, x.TargetId)).ToArray(),
             rows.Length > limit ? rows[limit - 1].Id : null));
@@ -93,7 +93,7 @@ public static class OrganisationEndpoints
             return Results.NotFound();
         var organisation = await db.FindByClerkIdAsync(clerkId, ct);
         if (organisation is null)
-            return Results.Problem(statusCode: 404, title: "Workspace not initialised",
+            return Results.Problem(statusCode: 404, title: "Organisation accounting not configured",
                 extensions: new Dictionary<string, object?> { ["code"] = "workspace_not_initialised" });
         return organisation.DisabledAt is null ? Results.Ok(ToResponse(organisation)) : Results.NotFound();
     }
@@ -111,7 +111,7 @@ public static class OrganisationEndpoints
         existing.DisabledAt is not null ? Results.NotFound()
         : existing.BaseCurrency == request.BaseCurrency && existing.TimeZone == request.TimeZone
             ? Results.Ok(ToResponse(existing))
-            : Results.Problem(statusCode: 409, title: "Workspace settings already exist",
+            : Results.Problem(statusCode: 409, title: "Organisation accounting settings already exist",
                 extensions: new Dictionary<string, object?> { ["code"] = "workspace_conflict" });
 
     private static OrganisationResponse ToResponse(Organisation value) =>

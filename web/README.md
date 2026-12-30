@@ -246,14 +246,19 @@ existing static routes. No catch-all routes or request-time rendering are
 required. MUI uses `@mui/material-nextjs/v16-appRouter` and a system-font theme.
 Clerk itself owns organisation membership/role management.
 
-## Identity and workspace lifecycle
+## Identity and organisation lifecycle
+
+Each business uses its own Clerk organisation. Dashboard and Settings let
+an admin save its accounting currency and time zone once. The API derives
+the organisation from the active session; users never create or choose a
+separate accounting space. Existing organisations keep their accounts.
 
 `Providers` keys the entire query/UI subtree by Clerk loading/sign-in state,
 user, session, organisation, and role. A change unmounts local drafts and pending
 mutation UI, cancels queries, and clears both query and mutation caches.
 Queries include the Clerk user/organisation in their keys and pass TanStack's
 `AbortSignal` to the generated method. Late responses cannot populate the new
-identity's cache. Returned workspace identity must match the active organisation.
+identity's cache. The returned Clerk ID must match the active organisation.
 
 `useApi` memoises the maintained `createApi` adapter, requests a fresh Clerk
 token with the captured `organizationId` and `skipCache: true`, combines caller
@@ -267,8 +272,8 @@ unknown roles cannot create through the UI; backend authorisation remains
 authoritative, and 401/403/other 404/503/network failures have distinct recovery
 states. Creation accepts 200/201; conflicts never replace existing settings.
 Configuration is read-only after creation. Admin settings render integration-key
-management for the actual workspace returned by `WorkspaceBoundary`, never a
-workspace ID from a URL or draft. Members and unknown roles have no key controls;
+management for the organisation returned by `WorkspaceBoundary`, never an
+organisation ID from a URL or draft. Members and unknown roles have no key controls;
 the API independently enforces Admin access to listing, creation and revocation.
 
 ### Integration-key safety
