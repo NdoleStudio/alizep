@@ -255,8 +255,8 @@ internal static class JournalEndpoints
     {
         Guid? created = null;
         var result = await ledger.WriteAsync(org, user, key, group is null ? "journal.queued" : "journalGroup.queued", payload,
-            (workspace, revision, _) => worker.Enabled
-                ? history.PrepareInsertionAsync(workspace, revision, groupId, inputs, ct, append: group is null, background: true)
+            (organisation, revision, _) => worker.Enabled
+                ? history.PrepareInsertionAsync(organisation, revision, groupId, inputs, ct, append: group is null, background: true)
                 : Task.FromResult(new CorrectionReplay.Insertion(new(null, CorrectionEndpoints.Unavailable()), [])),
             async (cmd, insertion) =>
             {

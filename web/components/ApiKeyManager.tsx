@@ -45,7 +45,7 @@ export function ApiKeyManager({ organisationId }: { organisationId: string }) {
         Only organisation admins can manage integration keys.
       </Typography>
     );
-  // Remount synchronously, even if a caller changes workspace without replacing Providers.
+  // Remount synchronously, even if a caller changes organisation without replacing Providers.
   return (
     <ScopedKeyManager
       key={scope}

@@ -53,7 +53,7 @@ async function signIn(page: Page, emailAddress: string, role: string) {
   expect(identity.data.activeClerkOrganisationId).toBe(config.organisationId);
   expect(identity.data.role).toBe(role);
 }
-async function currentWorkspace(
+async function currentOrganisation(
   page: Page,
   navigate: () => Promise<unknown>,
   org = config.organisationId,
@@ -66,11 +66,11 @@ async function currentWorkspace(
   await navigate();
   const response = await responsePromise;
   expect(response.status()).toBe(200);
-  const workspace = (await response.json()) as OrganisationResponse;
-  expect(workspace.clerkOrganisationId).toBe(org);
-  expect(workspace.id).toMatch(/^[0-9a-f-]{36}$/i);
-  await expect(page.getByText(workspace.id, { exact: true })).toBeVisible();
-  return workspace;
+  const organisation = (await response.json()) as OrganisationResponse;
+  expect(organisation.clerkOrganisationId).toBe(org);
+  expect(organisation.id).toMatch(/^[0-9a-f-]{36}$/i);
+  await expect(page.getByText(organisation.id, { exact: true })).toBeVisible();
+  return organisation;
 }
 function observeTokens(page: Page) {
   const tokens: { digest: string; issued: number; expires: number }[] = [];
@@ -98,7 +98,7 @@ async function renew(page: Page, tokens: ReturnType<typeof observeTokens>) {
   expect(initial.expires - initial.issued).toBeLessThanOrEqual(60);
   // Contract-specific: cross both the maximum 60-second JWT lifetime and 5-second skew.
   await page.waitForTimeout(70000);
-  await currentWorkspace(page, () => page.reload());
+  await currentOrganisation(page, () => page.reload());
   const refreshed = tokens.at(-1)!;
   expect(refreshed.digest !== initial.digest).toBe(true);
   expect(refreshed.issued).toBeGreaterThan(initial.issued);
@@ -119,16 +119,16 @@ test("live Admin authenticates, reloads static routes, renews API tokens, switch
 }) => {
   await signIn(page, config.email, "admin");
   const tokens = observeTokens(page);
-  await currentWorkspace(page, () => page.goto("/dashboard/?live-check=1"));
+  await currentOrganisation(page, () => page.goto("/dashboard/?live-check=1"));
   await expect(
     page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible();
   await renew(page, tokens);
-  await currentWorkspace(page, () => page.goto("/settings/"));
+  await currentOrganisation(page, () => page.goto("/settings/"));
   await expect(
     page.getByRole("button", { name: "Create API key" }),
   ).toBeVisible();
-  await currentWorkspace(
+  await currentOrganisation(
     page,
     () =>
       page.evaluate(
@@ -147,7 +147,7 @@ test("live Member stays read-only and backend denies key operations before and a
 }) => {
   await signIn(page, config.memberEmail, "member");
   const tokens = observeTokens(page);
-  const workspace = await currentWorkspace(page, () =>
+  const organisation = await currentOrganisation(page, () =>
     page.goto("/settings/?live-check=1"),
   );
   await expect(
@@ -158,13 +158,13 @@ test("live Member stays read-only and backend denies key operations before and a
   ).toHaveCount(0);
   async function denial() {
     const statuses = await page.evaluate(
-      async ({ apiUrl, organisationId, workspaceId }) => {
+      async ({ apiUrl, organisationId, alizepOrganisationId }) => {
         const token = await window.Clerk.session?.getToken({
           organizationId: organisationId,
           skipCache: true,
         });
         if (!token) throw new Error("No live member session token");
-        const url = `${apiUrl}/v1/organisations/${workspaceId}/api-keys`;
+        const url = `${apiUrl}/v1/organisations/${alizepOrganisationId}/api-keys`;
         const results = [];
         for (const method of ["GET", "POST", "DELETE"]) {
           const response = await fetch(
@@ -190,7 +190,7 @@ test("live Member stays read-only and backend denies key operations before and a
       {
         apiUrl: config.apiUrl,
         organisationId: config.organisationId,
-        workspaceId: workspace.id,
+        alizepOrganisationId: organisation.id,
       },
     );
     expect(statuses).toEqual([403, 403, 403]);

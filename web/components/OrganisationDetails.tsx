@@ -1,10 +1,10 @@
 "use client";
 
 import { Box, Typography } from "@mui/material";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 
-export function WorkspaceDetails() {
-  const workspace = useWorkspace();
+export function OrganisationDetails() {
+  const organisation = useOrganisation();
   return (
     <Box
       component="dl"
@@ -16,9 +16,9 @@ export function WorkspaceDetails() {
       }}
     >
       {Object.entries({
-        "Alizep organisation ID": workspace.id,
-        "Base currency": workspace.baseCurrency,
-        "Time zone": workspace.timeZone,
+        "Alizep organisation ID": organisation.id,
+        "Base currency": organisation.baseCurrency,
+        "Time zone": organisation.timeZone,
       }).map(([label, value]) => (
         <Box key={label} sx={{ display: "contents" }}>
           <Typography component="dt" color="text.secondary">

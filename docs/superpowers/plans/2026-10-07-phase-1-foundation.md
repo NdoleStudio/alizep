@@ -8,7 +8,7 @@
 
 **Goal:** Deliver a runnable PostgreSQL-backed .NET API and statically exported Next.js application with Clerk organisation access, integration keys, a generated API client, and automated foundation checks.
 
-**Architecture:** One .NET modular monolith owns persistence and authorisation; a static Next.js application calls it with Clerk session tokens. Clerk owns organisations, memberships, and roles; PostgreSQL stores financial-workspace configuration, credential hashes, lifecycle tombstones, and audit events. This phase implements no ledger, monetary calculations, reporting jobs, financial migration, or production deployment.
+**Architecture:** One .NET modular monolith owns persistence and authorisation; a static Next.js application calls it with Clerk session tokens. Clerk owns organisations, memberships, and roles; PostgreSQL stores organisation configuration, credential hashes, lifecycle tombstones, and audit events. This phase implements no ledger, monetary calculations, reporting jobs, financial migration, or production deployment.
 
 **Tech Stack:** .NET 10, ASP.NET Core minimal APIs, EF Core/Npgsql, PostgreSQL 18, xUnit, Testcontainers, Next.js App Router, React, TypeScript, Material UI, Clerk, TanStack Query, Vitest, Playwright, and swagger-typescript-api.
 
@@ -135,9 +135,9 @@ define their relationship to the first financial posting before adding edits.
 | `GET /health/ready` | Anonymous | 200 or 503 depending on database connectivity; no connection details. |
 | `GET /openapi/v1.json` | Development/Testing only | Generated public `/v1` contract. |
 | `GET /v1/me` | Clerk user | `MeResponse`, including optional active organisation/role. |
-| `POST /v1/organisations/current` | Clerk Admin | Create workspace: 201; identical existing settings: 200; different settings: 409. |
-| `GET /v1/organisations/current` | Clerk Admin/Member | Workspace; 404 with `workspace_not_initialised` if not configured. |
-| `GET /v1/organisations/{organisationId}` | Matching Clerk member or key with `financial:read` | Workspace; inaccessible/missing IDs both return 404. |
+| `POST /v1/organisations/current` | Clerk Admin | Configure accounting: 201; identical existing settings: 200; different settings: 409. |
+| `GET /v1/organisations/current` | Clerk Admin/Member | Organisation; 404 with `organisation_not_initialised` if not configured. |
+| `GET /v1/organisations/{organisationId}` | Matching Clerk member or key with `financial:read` | Organisation; inaccessible/missing IDs both return 404. |
 | `GET /v1/organisations/{organisationId}/api-keys` | Matching Clerk Admin | Metadata only, including revoked keys. |
 | `POST /v1/organisations/{organisationId}/api-keys` | Matching Clerk Admin | 201; raw credential returned once. |
 | `DELETE /v1/organisations/{organisationId}/api-keys/{keyId}` | Matching Clerk Admin | 204 on initial/repeated revocation; unknown key 404. |
@@ -180,10 +180,10 @@ manage keys or Clerk memberships.
 | Keys | `Api\ApiKeys\ApiKeyContracts.cs`, `Api\ApiKeys\ApiKeyMaterial.cs`, `Api\ApiKeys\ApiKeyService.cs`, `Api\ApiKeys\ApiKeyAuthenticationHandler.cs`, `Api\ApiKeys\ApiKeyEndpoints.cs` |
 | Backend tests | `Api.Tests\Api.Tests.csproj`, `Api.Tests\Support\FoundationFactory.cs`, `Api.Tests\Support\PostgresFixture.cs`, plus task-specific test files |
 | Static frontend configuration | `web\package.json`, `web\pnpm-lock.yaml`, `web\next.config.ts`, `web\tsconfig.json`, `web\eslint.config.mjs`, `web\vitest.config.ts` |
-| Frontend providers | `web\app\layout.tsx`, `web\components\Providers.tsx`, `web\components\WorkspaceBoundary.tsx`, `web\components\ThemeRegistry\theme.ts` |
+| Frontend providers | `web\app\layout.tsx`, `web\components\Providers.tsx`, `web\components\OrganisationBoundary.tsx`, `web\components\ThemeRegistry\theme.ts` |
 | API client | `Api\openapi.json`, `web\scripts\generate-api.mjs`, `web\lib\generated\api.ts`, `web\lib\api.ts`, `web\lib\use-api.ts` |
 | Working foundation UI | `web\app\page.tsx`, `web\app\onboarding\page.tsx`, `web\app\dashboard\page.tsx`, `web\app\settings\page.tsx`, `web\components\ApiKeyManager.tsx` |
-| Frontend tests | `web\tests\setup.ts`, `web\tests\api.test.ts`, `web\tests\workspace.test.tsx`, `web\tests\api-keys.test.tsx`, `web\e2e\foundation.spec.ts`, `web\e2e\clerk.spec.ts`, `web\playwright.config.ts` |
+| Frontend tests | `web\tests\setup.ts`, `web\tests\api.test.ts`, `web\tests\organisation.test.tsx`, `web\tests\api-keys.test.tsx`, `web\e2e\foundation.spec.ts`, `web\e2e\clerk.spec.ts`, `web\playwright.config.ts` |
 | Checks/documentation | `.github\workflows\foundation.yml`, `.github\workflows\ci.yml`, `scripts\verify-foundation.ps1`, `Api\README.md`, `web\README.md`, `.github\copilot-instructions.md`, `.pre-commit-config.yaml` |
 
 Keep small entity/DTO declarations together; split files when behaviour grows.
@@ -690,7 +690,7 @@ Test permitted and rejected CORS preflights.
 Run authentication and health tests together. Commit
 `feat(auth): validate clerk organisation sessions`.
 
-## Task 4: Provision financial workspaces and handle Clerk deletion safely
+## Task 4: Provision financial organisations and handle Clerk deletion safely
 
 **Depends on:** Tasks 2-3.
 
@@ -709,7 +709,7 @@ Run authentication and health tests together. Commit
 
 ```csharp
 [Fact]
-public async Task Member_cannot_initialise_a_workspace()
+public async Task Member_cannot_initialise_an_organisation()
 {
     await using var factory = new FoundationFactory(database.ConnectionString);
     using var member = factory.ClerkClient($"org_{Guid.NewGuid():N}", "member");
@@ -719,16 +719,16 @@ public async Task Member_cannot_initialise_a_workspace()
 }
 
 [Fact]
-public async Task A_different_active_organisation_cannot_read_the_workspace()
+public async Task A_different_active_organisation_cannot_read_the_organisation()
 {
     await using var factory = new FoundationFactory(database.ConnectionString);
     using var owner = factory.ClerkClient($"org_{Guid.NewGuid():N}");
     var created = await owner.PostAsJsonAsync("/v1/organisations/current",
         new CreateOrganisationRequest("XAF", "Africa/Douala"));
-    var workspace = (await created.Content.ReadFromJsonAsync<OrganisationResponse>())!;
+    var organisation = (await created.Content.ReadFromJsonAsync<OrganisationResponse>())!;
     using var other = factory.ClerkClient($"org_{Guid.NewGuid():N}");
     Assert.Equal(HttpStatusCode.NotFound,
-        (await other.GetAsync($"/v1/organisations/{workspace.Id}")).StatusCode);
+        (await other.GetAsync($"/v1/organisations/{organisation.Id}")).StatusCode);
 }
 ```
 
@@ -757,7 +757,7 @@ and a mutable test subclass for expiry tests.
 then calls the directory. Return null for missing/mismatched/deleted resources;
 let explicit dependency errors propagate to the 503 handler.
 
-For workspace creation, validate a supported currency and a valid IANA timezone.
+For organisation creation, validate a supported currency and a valid IANA timezone.
 For the timezone check, accept `UTC` or a value for which
 `TimeZoneInfo.TryConvertIanaIdToWindowsId(value, out _)` succeeds; do not
 accidentally accept a Windows timezone ID merely because the development OS can
@@ -778,8 +778,8 @@ catch (DbUpdateException error) when (
         x => x.ClerkOrganisationId == clerkId, ct);
     return existing.BaseCurrency == request.BaseCurrency && existing.TimeZone == request.TimeZone
         ? Results.Ok(ToResponse(existing))
-        : Results.Problem(statusCode: 409, title: "Workspace settings already exist",
-            extensions: new Dictionary<string, object?> { ["code"] = "workspace_conflict" });
+        : Results.Problem(statusCode: 409, title: "Organisation settings already exist",
+            extensions: new Dictionary<string, object?> { ["code"] = "organisation_conflict" });
 }
 ```
 
@@ -787,7 +787,7 @@ catch (DbUpdateException error) when (
 declared above. Only catch the named Clerk-ID uniqueness violation in the
 finished implementation; unrelated constraint failures remain errors.
 Save an `AuditEvent` with actor `clerk:{sub}` on first creation.
-Use one `SaveChangesAsync` call for the workspace and its audit event so EF owns
+Use one `SaveChangesAsync` call for the organisation and its audit event so EF owns
 the implicit transaction. Handle a uniqueness exception only after that failed
 transaction has rolled back; do not issue the recovery query inside an aborted
 PostgreSQL transaction.
@@ -821,7 +821,7 @@ For `organization.deleted`, persist the Clerk-ID tombstone and set the local
 organisation's `DisabledAt` if it exists. Commit these effects and the receipt
 atomically. Repeated or older create/update notifications must never resurrect
 a deleted ID. Other verified event types return 204 without creating a
-membership mirror. Never delete financial-workspace rows.
+membership mirror. Never delete organisation rows.
 
 Use the same SDK to sign synthetic payloads in tests:
 
@@ -837,10 +837,10 @@ Test duplicate delivery, invalid signature, deletion before onboarding,
 deletion after onboarding, stale updates after deletion, and failure before
 transaction commit followed by retry. Assert expired directory-cache entries
 do not grant access during an outage; a fresh verified deletion overrides cache.
-Verify identical concurrent onboarding creates one workspace.
+Verify identical concurrent onboarding creates one organisation.
 
 Run both organisation test classes; commit
-`feat(orgs): add clerk-backed workspaces`.
+`feat(orgs): add clerk-backed organisations`.
 
 ## Task 5: Add scoped API-key creation, authentication and revocation
 
@@ -878,7 +878,7 @@ public void Generated_key_contains_256_bits_of_random_secret_and_only_a_hash_is_
 }
 ```
 
-Add HTTP tests creating a workspace/key as Admin, authenticating a workspace
+Add HTTP tests creating an organisation/key as Admin, authenticating an organisation
 read with `X-Api-Key`, then revoking and confirming 401. Add Member/key attempts
 to create/revoke keys and confirm denial. Run
 `dotnet test Api.Tests\Api.Tests.csproj --filter FullyQualifiedName~ApiKeyTests`.
@@ -904,7 +904,7 @@ atomically; return plaintext only in the creation response. Listing maps only
 to `ApiKeySummary`. Never put the token/hash into audit metadata.
 
 Authentication loads the ID, rejects revoked keys, and compares hashes using
-`CryptographicOperations.FixedTimeEquals`. Validate the workspace and Clerk
+`CryptographicOperations.FixedTimeEquals`. Validate the organisation and Clerk
 organisation through the access rules before returning identity claims:
 
 ```csharp
@@ -947,7 +947,7 @@ as response schemas.
 
 - [ ] **4. Verify scope/tenant boundaries and commit.**
 
-Assert a read key can read only its workspace; a write-only key cannot read;
+Assert a read key can read only its organisation; a write-only key cannot read;
 both credentials together produce 400; malformed/revoked keys produce 401;
 keys cannot invoke management endpoints; and deleted Clerk organisations deny
 key access. Query the DB to assert no plaintext credential was persisted.
@@ -1243,19 +1243,19 @@ corepack pnpm@12.10.1 --dir web run build
 Expected: generated client compiles under TypeScript 7, tests pass, and `out`
 contains a static root page. Commit `feat(web): add static typed api foundation`.
 
-## Task 7: Add Clerk workspace onboarding and organisation-isolated UI state
+## Task 7: Add Clerk organisation onboarding and organisation-isolated UI state
 
 **Depends on:** Tasks 3-4 and 6.
 
 **Files:**
-- Create: `web\components\Providers.tsx`, `web\components\WorkspaceBoundary.tsx`,
+- Create: `web\components\Providers.tsx`, `web\components\OrganisationBoundary.tsx`,
   `web\lib\use-api.ts`, onboarding/dashboard/settings pages,
-  `web\tests\workspace.test.tsx`.
+  `web\tests\organisation.test.tsx`.
 - Replace: root layout/page and `web\components\ThemeRegistry\theme.ts`.
 
 **Interfaces:**
 - `useApi(): Api<unknown>` obtains tokens through Clerk's `getToken`.
-- `WorkspaceBoundary({ children }: { children: React.ReactNode })` gates
+- `OrganisationBoundary({ children }: { children: React.ReactNode })` gates
   loading/signed-out/no-organisation/uninitialised/error states.
 - Dashboard shows an actual `OrganisationResponse`, not financial placeholders.
 
@@ -1264,18 +1264,18 @@ contains a static root page. Commit `feat(web): add static typed api foundation`
 Use Vitest module mocks only in tests. Cover each state explicitly:
 
 ```ts
-it("does not grant members workspace-creation controls", async () => {
+it("does not grant members organisation-creation controls", async () => {
   authState.isLoaded = true;
   authState.isSignedIn = true;
   authState.orgId = "org_member";
   authState.orgRole = "org:member";
   mockGetCurrentOrganisation.mockRejectedValue(
-    new ApiError(404, "Workspace not initialised", "workspace_not_initialised"),
+    new ApiError(404, "Organisation not initialised", "organisation_not_initialised"),
   );
   render(<Providers><DashboardPage /></Providers>);
-  expect(await screen.findByText("An admin must finish setting up this workspace"))
+  expect(await screen.findByText("An admin must set up accounting for this organisation."))
     .toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Create workspace" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save accounting settings" })).not.toBeInTheDocument();
 });
 ```
 
@@ -1284,7 +1284,7 @@ Define `authState` in `vi.hoisted` with the fields above, a test `userId`, and
 generated method surface used by the page, with `mockGetCurrentOrganisation`
 declared as `vi.fn`. Do not add authentication bypasses to application code.
 
-Run `corepack pnpm@12.10.1 --dir web run test -- tests/workspace.test.tsx`; expect
+Run `corepack pnpm@12.10.1 --dir web run test -- tests/organisation.test.tsx`; expect
 missing-component/behaviour failures before implementation.
 
 - [ ] **2. Implement static-compatible providers and lifecycle cleanup.**
@@ -1341,8 +1341,8 @@ Submit `CreateCurrentOrganisation`; handle 201/200 success and visible 409
 conflict without silently replacing settings.
 
 Dashboard fetches `GetCurrentOrganisation` only after Clerk is loaded and an
-organisation is active. Display the real workspace ID, base currency and
-timezone. An Admin with `workspace_not_initialised` can open onboarding;
+organisation is active. Display the real organisation ID, base currency and
+timezone. An Admin with `organisation_not_initialised` can open onboarding;
 a Member gets the message tested above. Other 404/errors do not masquerade as
 onboarding.
 
@@ -1358,9 +1358,9 @@ Admin onboarding, Member read-only dashboard, real API errors, and A-to-B
 organisation switching while A's request is pending. After switching, neither
 late responses nor cached data from A may appear in B.
 
-Run workspace tests, typecheck and static build using a development Clerk
+Run organisation tests, typecheck and static build using a development Clerk
 publishable key. Do not put a Clerk backend secret in a `NEXT_PUBLIC_` variable.
-Commit `feat(web): add clerk workspace onboarding`.
+Commit `feat(web): add clerk organisation onboarding`.
 
 ## Task 8: Expose safe integration-key management and verify real static auth
 
@@ -1381,7 +1381,7 @@ Commit `feat(web): add clerk workspace onboarding`.
 - [ ] **1. Add failing tests for one-time secret display and role restrictions.**
 
 ```tsx
-it("clears the newly created key when the workspace changes", async () => {
+it("clears the newly created key when the organisation changes", async () => {
   const view = render(<ApiKeyManager organisationId={firstOrganisationId} />);
   fireEvent.change(screen.getByLabelText("Key name"), { target: { value: "Order sender" } });
   fireEvent.click(screen.getByLabelText("Read financial data"));
@@ -1393,7 +1393,7 @@ it("clears the newly created key when the workspace changes", async () => {
 ```
 
 Use fixed noncredential test strings for `createdToken`, UUID strings for the
-workspace IDs, and mocks returning the declared `CreatedApiKeyResponse`.
+organisation IDs, and mocks returning the declared `CreatedApiKeyResponse`.
 Wrap the test component in a fresh QueryClientProvider if its list uses
 TanStack Query; reuse that wrapper when rerendering so the test exercises a
 changed organisation rather than unrelated provider teardown.
@@ -1417,7 +1417,7 @@ useEffect(() => {
 
 On successful creation, store the organisation ID captured when the request
 started with the returned token. The synchronous ownership check above prevents
-a late response from exposing the old workspace's key in a new workspace.
+a late response from exposing the old organisation's key in a new organisation.
 
 Do not cache the raw creation response in TanStack Query, browser storage,
 URLs, logs or analytics. Keep it in the component only; clearing/unmounting
@@ -1466,10 +1466,10 @@ test("authenticates against the static export", async ({ page }) => {
     await client.setActive({ organization: id });
   }, organisationId);
   await page.goto("/dashboard/");
-  await expect(page.getByRole("heading", { name: "Workspace" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await page.waitForTimeout(70_000);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Workspace" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await clerk.signOut({ page });
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 });

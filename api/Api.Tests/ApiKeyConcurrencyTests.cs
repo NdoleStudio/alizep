@@ -24,7 +24,7 @@ public sealed class ApiKeyConcurrencyTests(PostgresFixture database)
         await using var owner = new FoundationFactory(database.ConnectionString);
         await using var checking = new FoundationFactory(database.ConnectionString);
         using var admin = owner.ClerkClient(clerkId);
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var key = await ApiKeyTests.Create(admin, id);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -56,7 +56,7 @@ public sealed class ApiKeyConcurrencyTests(PostgresFixture database)
         var pause = new PauseKeyAudit(revoke ? "key.revoked" : "key.created");
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(clerkId);
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var key = revoke ? await ApiKeyTests.Create(admin, id) : null;
         await using var paused = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.ConfigureDbContext<AlizepDbContext>((_, options) => options.AddInterceptors(pause))));
@@ -96,7 +96,7 @@ public sealed class ApiKeyConcurrencyTests(PostgresFixture database)
         var clerkId = $"org_{Guid.NewGuid():N}";
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(clerkId);
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         await using var connection = new NpgsqlConnection(database.ConnectionString);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);

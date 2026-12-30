@@ -52,7 +52,7 @@ internal sealed class CorrectionWorker(ICorrectionJobRepository jobs, IOrganisat
         {
             await using var snapshot = await store.BeginSnapshotAsync(ct);
             var org = await organisations.FindAsync(job.OrganisationId, ct);
-            if (org is null || org.DisabledAt.HasValue) failure = "workspace_disabled";
+            if (org is null || org.DisabledAt.HasValue) failure = "organisation_disabled";
             else if (await store.RevisionAsync(org.Id, ct) != job.SourceRevision) failure = "stale_revision";
             else chunk = await CalculateAsync(org, job, ct);
         }

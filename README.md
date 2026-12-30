@@ -3,7 +3,7 @@
 [![Foundation checks](https://github.com/NdoleStudio/alizep/actions/workflows/foundation.yml/badge.svg)](https://github.com/NdoleStudio/alizep/actions/workflows/foundation.yml)
 
 Alizep is a multi-currency financial management application. This repository
-starts with the Phase 1 foundation: organisation workspaces, Clerk authentication
+starts with the Phase 1 foundation: organisations, Clerk authentication
 and roles, integration API keys, and a generated API client. The backend now
 includes the ledger's account chart, versioned exchange-rate schedule, forward
 journal posting, bounded historical corrections, account statements, wallet

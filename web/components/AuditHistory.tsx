@@ -4,11 +4,11 @@ import { useAuth } from "@clerk/react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { useApi } from "@/lib/use-api";
 
 const labels = new Map([
-  ["workspace.created", "Organisation accounting configured"],
+  ["organisation.created", "Organisation accounting configured"],
   ["key.created", "Integration key created"],
   ["key.revoked", "Integration key revoked"],
   ["journalGroup.created", "Transaction group posted"],
@@ -51,7 +51,7 @@ function targetLabel(action: string) {
 
 export function AuditHistory() {
   const [open, setOpen] = useState(false);
-  const { id, timeZone } = useWorkspace();
+  const { id, timeZone } = useOrganisation();
   const admin = useAuth().orgRole === "org:admin";
   const api = useApi();
   const history = useInfiniteQuery({

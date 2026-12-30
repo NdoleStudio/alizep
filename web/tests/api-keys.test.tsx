@@ -50,7 +50,7 @@ const key: ApiKeySummary = {
   revokedAt: null,
 };
 const created: CreatedApiKeyResponse = { key, token };
-const workspace: OrganisationResponse = {
+const organisation: OrganisationResponse = {
   id: first,
   clerkOrganisationId: "org_a",
   baseCurrency: "XAF",
@@ -75,7 +75,7 @@ beforeEach(() => {
   keys = [];
   fetchMock.mockReset().mockImplementation(async (input, init) => {
     if (String(input).endsWith("/current"))
-      return json({ ...workspace, clerkOrganisationId: auth.orgId });
+      return json({ ...organisation, clerkOrganisationId: auth.orgId });
     if (init?.method === "POST") {
       keys = [key];
       return json(created, 201);
@@ -173,7 +173,7 @@ it("creates via the real adapter, shows once, copies explicitly, dismisses and c
   expect(await screen.findByText("Order sender")).toBeInTheDocument();
   expect(screen.queryByLabelText("New API key")).not.toBeInTheDocument();
 });
-it("clears synchronously when the workspace prop changes in the same query provider", async () => {
+it("clears synchronously when the organisation prop changes in the same query provider", async () => {
   const view = mount();
   await submit();
   await screen.findByLabelText("New API key");
@@ -182,7 +182,7 @@ it("clears synchronously when the workspace prop changes in the same query provi
   view.change(first);
   expect(screen.queryByLabelText("New API key")).not.toBeInTheDocument();
 });
-it("rejects late old-workspace creation responses, including switching back", async () => {
+it("rejects late old-organisation creation responses, including switching back", async () => {
   const pending = deferred<Response>();
   const view = mount();
   await screen.findByText("No integration keys yet.");
@@ -208,7 +208,7 @@ it.each([
   ["organisation", { orgId: "org_b" }],
   ["role", { orgRole: "org:member" }],
 ])(
-  "clears secrets on %s with real Providers and WorkspaceBoundary",
+  "clears secrets on %s with real Providers and OrganisationBoundary",
   async (_, change) => {
     let client!: QueryClient;
     function Probe() {
@@ -370,7 +370,7 @@ it.each([
   expect(screen.queryByLabelText(/Key name/)).not.toBeInTheDocument();
   expect(fetchMock).not.toHaveBeenCalled();
 });
-it("does not request metadata with absent workspace ID", () => {
+it("does not request metadata with absent organisation ID", () => {
   mount("");
   expect(fetchMock).not.toHaveBeenCalled();
 });

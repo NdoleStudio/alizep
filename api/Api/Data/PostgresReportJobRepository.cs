@@ -111,7 +111,7 @@ internal sealed class PostgresReportJobRepository(AlizepDbContext db, ILedgerSto
         if (!await store.IsActiveAsync(org.Id, org.ClerkOrganisationId, ct))
         {
             job.State = "failed";
-            job.Failure = "workspace_disabled";
+            job.Failure = "organisation_disabled";
             await tx.CommitAsync(ct);
             return false;
         }

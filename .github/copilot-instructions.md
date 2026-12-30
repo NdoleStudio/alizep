@@ -11,7 +11,7 @@ production deployment. The previous applications live in `NdoleStudio/alizep-leg
 | `api\Api.Tests` | xUnit v3/Microsoft.Testing.Platform, Testcontainers PostgreSQL, controlled Clerk transport          |
 | `web`           | Next.js 16.4 static export, React 19.3, TypeScript 7, MUI 9, public Clerk React SDK, TanStack Query |
 
-Phase 1 implements identity, workspace onboarding/reads, lifecycle tombstones,
+Phase 1 implements identity, organisation onboarding/reads, lifecycle tombstones,
 scoped integration-key management, generated contracts and checks. Phase 2B adds
 the account chart and versioned rate administration. Forward journal posting
 supports opening balances, collections, expenses, transfers, exchanges,

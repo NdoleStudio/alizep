@@ -11,7 +11,7 @@ const wallet = {
   organisation_id: "legacy",
   account_id: "cash",
   symbol: "FCFA",
-  organisationId: "workspace",
+  organisationId: "organisation",
   walletId: "bank",
   sourceCount: 2,
   revision: "42",
@@ -36,7 +36,7 @@ source.push({
   amount: 7200,
 });
 const target = cutoffs.map((until, i) => ({
-  organisationId: "workspace",
+  organisationId: "organisation",
   walletId: "bank",
   currency: "XAF",
   revision: "42",

@@ -78,7 +78,7 @@ public static class OrganisationEndpoints
         var existing = await db.CreateOrGetExistingAsync(organisation, new AuditEvent
         {
             OrganisationId = organisation.Id, ActorId = "clerk:" + user.FindFirstValue("sub"),
-            Action = "workspace.created", TargetId = organisation.Id.ToString(), RecordedAt = organisation.CreatedAt
+            Action = "organisation.created", TargetId = organisation.Id.ToString(), RecordedAt = organisation.CreatedAt
         }, ct);
         if (existing is not null)
             return Existing(existing, request);
@@ -94,7 +94,7 @@ public static class OrganisationEndpoints
         var organisation = await db.FindByClerkIdAsync(clerkId, ct);
         if (organisation is null)
             return Results.Problem(statusCode: 404, title: "Organisation accounting not configured",
-                extensions: new Dictionary<string, object?> { ["code"] = "workspace_not_initialised" });
+                extensions: new Dictionary<string, object?> { ["code"] = "organisation_not_initialised" });
         return organisation.DisabledAt is null ? Results.Ok(ToResponse(organisation)) : Results.NotFound();
     }
 
@@ -112,7 +112,7 @@ public static class OrganisationEndpoints
         : existing.BaseCurrency == request.BaseCurrency && existing.TimeZone == request.TimeZone
             ? Results.Ok(ToResponse(existing))
             : Results.Problem(statusCode: 409, title: "Organisation accounting settings already exist",
-                extensions: new Dictionary<string, object?> { ["code"] = "workspace_conflict" });
+                extensions: new Dictionary<string, object?> { ["code"] = "organisation_conflict" });
 
     private static OrganisationResponse ToResponse(Organisation value) =>
         new(value.Id, value.ClerkOrganisationId, value.BaseCurrency, value.TimeZone);

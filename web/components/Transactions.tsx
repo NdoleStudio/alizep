@@ -19,7 +19,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useApi } from "@/lib/use-api";
 import { CorrectionProgress } from "@/components/CorrectionProgress";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import {
   TransactionEditor,
   type Proposal,
@@ -36,7 +36,7 @@ import {
 type Cursor = { after: string; revision: string | number };
 
 export function Transactions() {
-  const { id } = useWorkspace();
+  const { id } = useOrganisation();
   const api = useApi();
   const admin = useAuth().orgRole === "org:admin";
   const [filter, setFilter] = useState("");
@@ -251,7 +251,7 @@ function GroupDetails({
   close: () => void;
   act?: (choice: JournalAction) => void;
 }) {
-  const { id, baseCurrency } = useWorkspace();
+  const { id, baseCurrency } = useOrganisation();
   const api = useApi();
   const [index, setIndex] = useState(0);
   const [chosen, setChosen] = useState<JournalPostingResponse[]>([]);

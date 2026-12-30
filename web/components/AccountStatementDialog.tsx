@@ -14,7 +14,7 @@ import {
 } from "@mui/material";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { useApi } from "@/lib/use-api";
 import type { AccountResponse } from "@/lib/generated/api";
 import { ApiError } from "@/lib/api";
@@ -28,7 +28,7 @@ function HistoricalValue({
   accountId: string;
   revision: string | number;
 }) {
-  const { id } = useWorkspace();
+  const { id } = useOrganisation();
   const api = useApi();
   const [draft, setDraft] = useState("");
   const [at, setAt] = useState("");
@@ -136,22 +136,28 @@ export function AccountStatementDialog({
   account: AccountResponse;
   onClose: () => void;
 }) {
-  const workspace = useWorkspace();
+  const organisation = useOrganisation();
   const api = useApi();
   const [range, setRange] = useState(initialRange);
   const [draft, setDraft] = useState(range);
   const dates = new Intl.DateTimeFormat(undefined, {
-    timeZone: workspace.timeZone,
+    timeZone: organisation.timeZone,
     dateStyle: "medium",
     timeStyle: "short",
   });
   const statement = useInfiniteQuery({
-    queryKey: ["statement", workspace.id, account.id, range.from, range.until],
+    queryKey: [
+      "statement",
+      organisation.id,
+      account.id,
+      range.from,
+      range.until,
+    ],
     initialPageParam: undefined as Cursor | undefined,
     queryFn: async ({ pageParam, signal }) =>
       (
         await api.reports.getAccountStatement(
-          workspace.id,
+          organisation.id,
           account.id,
           {
             from: `${range.from}T00:00:00Z`,
@@ -254,7 +260,7 @@ export function AccountStatementDialog({
             >
               <Typography variant="body2" color="text.secondary">
                 {range.from} to {range.until} (exclusive, UTC) · Times in{" "}
-                {workspace.timeZone} · Revision {first.revision}
+                {organisation.timeZone} · Revision {first.revision}
               </Typography>
               <Stack direction="row" sx={{ py: 2, gap: 3, flexWrap: "wrap" }}>
                 {(

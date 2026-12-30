@@ -14,7 +14,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import type { CreateOrganisationRequest } from "@/lib/generated/api";
-import { workspaceKey } from "@/components/WorkspaceBoundary";
+import { organisationKey } from "@/components/OrganisationBoundary";
 
 export function OnboardingForm() {
   const { userId, orgId, orgRole } = useAuth();
@@ -39,7 +39,7 @@ export function OnboardingForm() {
       return data;
     },
     onSuccess: (data) => {
-      client.setQueryData(workspaceKey(userId, orgId), data);
+      client.setQueryData(organisationKey(userId, orgId), data);
     },
     onSettled: () => {
       submitting.current = false;

@@ -5,7 +5,7 @@ produces `out` for static hosting (Cloudflare Pages); it does not require a
 Next.js server or Workers. The public root offers Clerk modal sign-in.
 `/dashboard/`, `/accounts/`, `/rates/`, `/transactions/`, `/reports/`,
 `/onboarding/`, and `/settings/` are static entry points whose
-workspace content is loaded in the browser. No financial data is invented.
+organisation content is loaded in the browser. No financial data is invented.
 Building needs public configuration, but no live credentials or Clerk backend
 secret; an offline synthetic publishable key is suitable only for build checks.
 
@@ -267,12 +267,12 @@ It preserves generated types and the `HttpResponse.data` envelope. Unmounting
 also aborts pending creation requests; cancellation cannot undo a write already
 accepted by the backend, so revisit the old organisation to check its state.
 
-Only `404 / workspace_not_initialised` offers admin onboarding. Members and
+Only `404 / organisation_not_initialised` offers admin onboarding. Members and
 unknown roles cannot create through the UI; backend authorisation remains
 authoritative, and 401/403/other 404/503/network failures have distinct recovery
 states. Creation accepts 200/201; conflicts never replace existing settings.
 Configuration is read-only after creation. Admin settings render integration-key
-management for the organisation returned by `WorkspaceBoundary`, never an
+management for the organisation returned by `OrganisationBoundary`, never an
 organisation ID from a URL or draft. Members and unknown roles have no key controls;
 the API independently enforces Admin access to listing, creation and revocation.
 
@@ -287,9 +287,9 @@ Creation calls `useApi` directly, not a query/mutation: raw response tokens stay
 only in component-local state, never query/mutation caches, storage, URLs, logs
 or analytics. Metadata queries whitelist summary fields. Requests use `no-store`
 and abort signals. The secret has a synchronous render ownership check; the
-manager is keyed by workspace and Clerk identity/session/role, supplementing
+manager is keyed by organisation and Clerk identity/session/role, supplementing
 the existing Providers lifecycle. Unmount aborts mutations, and late responses
-cannot reveal an old workspace's secret, even after switching back.
+cannot reveal an old organisation's secret, even after switching back.
 
 “Copy this key now. It will not be shown again.” is accompanied by explicit
 copy and dismissal actions. Copy failure offers manual selection. Dismissal,
@@ -331,7 +331,7 @@ Acceptance does not update balances. Track the job in Transactions or use
 Settings audit history and resume exhausted deliveries. A stale revision
 requires a new review against the latest journal versions.
 Reports shows
-the last published daily movements for a workspace-local day, with the
+the last published daily movements for an organisation-local day, with the
 source and ledger revisions displayed separately. Admins can publish a
 completed day. Subsequent pages use the same publication identifier. When the
 API enables background reporting, Admins can queue a day or resume a failed
@@ -350,9 +350,9 @@ In Accounts, open a wallet statement and enter a UTC instant to **Value
 wallet**. The valuation uses the displayed statement revision, independently
 of the selected statement date range. Reporting values do not post FX.
 
-Admins can open **Show audit history** in Settings to browse workspace
+Admins can open **Show audit history** in Settings to browse organisation
 events, including integration-key administration and report activity. Times
-use the workspace time zone. Members cannot request this history.
+use the organisation time zone. Members cannot request this history.
 
 ## Environment and presentation
 
@@ -452,7 +452,7 @@ with fabricated sessions. This proves routing/rendering, **not authentication**.
 
 The `mock-desktop` (1280×900) and `mock-mobile` (390×844) projects start the
 test-only Vite fixture on 4178. They exercise the actual settings page,
-WorkspaceBoundary, Providers, `useApi` and generated transport against mocked
+OrganisationBoundary, Providers, `useApi` and generated transport against mocked
 Clerk hooks/HTTP. They cover admin success/error flows, confirmation focus and
 Escape, clipboard actions, readonly/absent identities, switching/logout and
 horizontal overflow. Screenshots under `test-results` are explicitly **mock UI
@@ -520,7 +520,7 @@ approval and duplicate identities/organisations. Global setup reads actual
 Clerk users, organisations and paginated memberships before `clerkSetup`
 (`dotenv: false`); it never creates resources or changes memberships. The suite
 checks the browser's actual publishable key, backend `/v1/me` role and current
-workspace mapping, so stale/synthetic exports and unmapped workspaces fail.
+organisation mapping, so stale/synthetic exports and unmapped organisations fail.
 
 The two live scenarios cover Admin static-route navigation/reload, organisation
 switching and logout; Member UI restrictions and crafted GET/POST/DELETE denials
@@ -528,7 +528,7 @@ switching and logout; Member UI restrictions and crafted GET/POST/DELETE denials
 uses an impossible key ID, so a broken policy fails without creating/revoking a
 real credential. Each scenario deliberately waits **70 seconds** to cross the
 60-second token lifetime plus five-second skew, verifies actual API calls use
-new token fingerprints/issued-at times, and reloads the mapped workspace.
+new token fingerprints/issued-at times, and reloads the mapped organisation.
 Configure Clerk JWT lifetime to at most 60 seconds. No bearer token is printed
 or persisted; live screenshots, video, traces, and saved authentication state
 are disabled. The suite does not claim testing the hosted membership editor or

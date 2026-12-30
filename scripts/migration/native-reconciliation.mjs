@@ -71,7 +71,7 @@ export async function reconcile(wallets, cutoffs, source, target) {
     check(
       !organisations.has(wallet.organisation_id) ||
         organisations.get(wallet.organisation_id) === wallet.organisationId,
-      "Conflicting workspace mapping",
+      "Conflicting organisation mapping",
     );
     check(
       !targets.has(wallet.organisationId) ||
@@ -86,7 +86,7 @@ export async function reconcile(wallets, cutoffs, source, target) {
         BigInt(wallet.revision) <= 9223372036854775807n &&
         (!revisions.has(wallet.organisationId) ||
           revisions.get(wallet.organisationId) === wallet.revision),
-      "Invalid or inconsistent workspace revision",
+      "Invalid or inconsistent organisation revision",
     );
     revisions.set(wallet.organisationId, wallet.revision);
     check(currencies.has(wallet.symbol), "Unknown currency");

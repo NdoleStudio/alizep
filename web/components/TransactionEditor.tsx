@@ -15,7 +15,7 @@ import {
 } from "@mui/material";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { useApi } from "@/lib/use-api";
 import { ApiError } from "@/lib/api";
 import type {
@@ -60,7 +60,7 @@ export function TransactionEditor({
   unresolved: Proposal | null;
   retain: (proposal: Proposal | null) => void;
 }) {
-  const { id, baseCurrency } = useWorkspace();
+  const { id, baseCurrency } = useOrganisation();
   const api = useApi();
   const client = useQueryClient();
   const [reference, setReference] = useState("");

@@ -43,7 +43,7 @@ const links = [
 // Static-export navigation reloads the document; there is no router in the browser fixture.
 const subscribe = () => () => {};
 
-function WorkspaceShell({ children }: { children: ReactNode }) {
+function OrganisationShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const desktop = useMediaQuery("(min-width:900px)");
   const path = useSyncExternalStore(
@@ -264,7 +264,7 @@ export function SignInControl() {
 export function AppShell({ children }: { children: ReactNode }) {
   const { isLoaded, isSignedIn } = useAuth();
   if (isLoaded && isSignedIn)
-    return <WorkspaceShell>{children}</WorkspaceShell>;
+    return <OrganisationShell>{children}</OrganisationShell>;
   return (
     <>
       <Link href="#main-content" className="skip-link">

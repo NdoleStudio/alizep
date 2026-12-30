@@ -4,7 +4,7 @@ import { useAuth } from "@clerk/react";
 import { Alert, Button, Stack, Typography } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 
@@ -17,7 +17,7 @@ export function CorrectionProgress({
   resumeKeys: Map<string, string>;
   dismiss: () => void;
 }) {
-  const { id } = useWorkspace();
+  const { id } = useOrganisation();
   const api = useApi();
   const client = useQueryClient();
   const admin = useAuth().orgRole === "org:admin";
@@ -116,7 +116,7 @@ export function CorrectionProgress({
         <Typography>
           {stale
             ? "The ledger changed. Review the latest journals before submitting again."
-            : job.failure === "workspace_disabled"
+            : job.failure === "organisation_disabled"
               ? "This organisation is disabled."
               : job.failure === "delivery_exhausted"
                 ? workersDisabled

@@ -26,7 +26,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var wallet = await Account(admin, root, "BANK", "wallet", "asset", "XAF");
         var sales = await Account(admin, root, "SALES", "category", "income");
@@ -83,7 +83,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var wallet = await Account(admin, root, "BANK", "wallet", "asset", "XAF");
         var income = await Account(admin, root, "SALES", "category", "income");
@@ -120,7 +120,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{id}";
         var wallet = await Account(admin, root, "PROVIDER", "wallet", "asset", "NGN");
         var cost = await Account(admin, root, "COST", "category", "expense");
@@ -159,7 +159,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var wallet = await Account(admin, root, "CASH", "wallet", "asset", "NGN");
         var cost = await Account(admin, root, "COST", "category", "expense");
@@ -277,7 +277,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var accounts = new[]
         {
@@ -323,7 +323,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var collections = await Account(admin, path, "COLLECTIONS", "wallet", "asset", "XAF");
         var provider = await Account(admin, path, "PROVIDER", "wallet", "asset", "XAF");
@@ -359,8 +359,8 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
         using var other = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
-        var foreign = $"/v1/organisations/{await ApiKeyTests.Workspace(other)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
+        var foreign = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(other)}";
         var wallet = await Account(admin, path, "BANK", "wallet", "asset", "XAF");
         var input = new { reference = "original", journals = new[] {
             new { kind = "openingFunds", effectiveAt = Later, walletId = wallet, amount = "100" } } };
@@ -379,7 +379,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var wallet = await Account(admin, root, "BANK", "wallet", "asset", "NGN");
         var cost = await Account(admin, root, "COST", "category", "expense");
@@ -421,7 +421,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var wallet = await Account(admin, root, "BANK", "wallet", "asset", "XAF");
         var shared = await Account(admin, root, "SHARED", "category", "expense");
@@ -469,7 +469,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{org}";
         var source = await Account(admin, path, "A", "wallet", "asset", "XAF");
         var target = await Account(admin, path, "B", "wallet", "asset", "XAF");
@@ -554,7 +554,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
         using var member = app.ClerkClient(clerk, "member");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var source = await Account(admin, path, "A", "wallet", "asset", "NGN");
         var target = await Account(admin, path, "B", "wallet", "asset", "NGN");
@@ -604,7 +604,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "CASH", "wallet", "asset", "XAF");
         var sales = await Account(admin, path, "SALES", "category", "income");
         var sale = new { kind = "collection", effectiveAt = Start, walletId = wallet, amount = "100", categoryId = sales };
@@ -635,7 +635,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "FX", "wallet", "asset", "NGN");
         var cost = await Account(admin, path, "COST", "category", "expense");
         async Task Confirm(string rate)
@@ -657,7 +657,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var preview = await Read(await Post(admin, root + "/rates/preview", new { currency = "NGN", effectiveFrom = Start, rate = "0.5" }));
         await Read(await Post(admin, root + "/rates/confirm", new { previewId = preview.GetProperty("previewId").GetGuid() }));
@@ -688,7 +688,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
         using var member = app.ClerkClient(clerk, "member");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "NGN");
         var cost = await Account(admin, path, "COST", "category", "expense");
@@ -750,7 +750,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "DEBT", "wallet", "asset", "NGN");
         var cost = await Account(admin, path, "COST", "category", "expense");
         var preview = await Read(await Post(admin, path + "/rates/preview", new { currency = "NGN", effectiveFrom = Start, rate = "0.7" }));
@@ -775,7 +775,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{org}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
         var cost = await Account(admin, path, "COST", "category", "expense");
@@ -814,7 +814,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
         using var member = app.ClerkClient(clerk, "member");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "NGN");
         var expense = await Account(admin, path, "COST", "category", "expense");
@@ -857,7 +857,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "CASH", "wallet", "asset", "XAF");
         var sales = await Account(admin, path, "SALES", "category", "income");
         var fee = await Account(admin, path, "FEE", "category", "expense");
@@ -900,7 +900,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "CASH", "wallet", "asset", "XAF");
         var cost = await Account(admin, path, "COST", "category", "expense");
         var order = await Read(await Post(admin, path + "/groups", new
@@ -922,7 +922,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
         var cost = await Account(admin, path, "COST", "category", "expense");
         var first = new { kind = "expense", effectiveAt = Start, walletId = wallet, categoryId = cost, amount = "10" };
@@ -955,7 +955,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var source = await Account(admin, path, "SOURCE", "wallet", "asset", "XAF");
         var destination = await Account(admin, path, "DEST", "wallet", "asset", "NGN");
         var exchange = new { kind = "exchange", effectiveAt = Later, walletId = source,
@@ -989,7 +989,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var sold = await Account(admin, path, "SOLD", "wallet", "asset", "NGN");
         var received = await Account(admin, path, "RECEIVED", "wallet", "asset", "XAF");
         var fee = await Account(admin, path, "FEE", "category", "expense");
@@ -1011,7 +1011,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var sold = await Account(admin, path, "SOLD", "wallet", "asset", "NGN");
         var received = await Account(admin, path, "RECEIVED", "wallet", "asset", "EUR");
         var fee = await Account(admin, path, "FEE", "category", "expense");
@@ -1030,7 +1030,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "BANK", "wallet", "asset", "XAF");
         var capital = await Account(admin, path, "CAPITAL", "category", "equity");
         var funding = new { kind = "funding", effectiveAt = Start, walletId = wallet, categoryId = capital, amount = "100" };
@@ -1051,7 +1051,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "CASH", "wallet", "asset", "XAF");
         var loan = await Account(admin, path, "LOAN", "category", "liability");
         var interest = await Account(admin, path, "INTEREST", "category", "expense");
@@ -1076,7 +1076,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var source = await Account(admin, path, "SOURCE", "wallet", "asset", "NGN");
         var destination = await Account(admin, path, "DESTINATION", "wallet", "asset", "NGN");
@@ -1114,7 +1114,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var source = await Account(admin, path, "SOURCE", "wallet", "asset", "XAF");
         var destination = await Account(admin, path, "DEST", "wallet", "asset", "XAF");
@@ -1151,7 +1151,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var source = await Account(admin, path, "SOURCE", "wallet", "asset", "NGN");
         var destination = await Account(admin, path, "DESTINATION", "wallet", "asset", "NGN");
@@ -1182,7 +1182,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
         var future = DateTimeOffset.UtcNow.AddDays(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
@@ -1202,7 +1202,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
         var cost = await Account(admin, path, "COST", "category", "expense");
@@ -1234,7 +1234,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
         await Read(await Post(admin, path + "/groups", new
@@ -1282,7 +1282,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
         await Read(await Post(admin, path + "/groups", new
@@ -1312,7 +1312,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var path = $"/v1/organisations/{await ApiKeyTests.Workspace(admin)}";
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
         var wallet = await Account(admin, path, "FX", "wallet", "asset", "NGN");
         var cost = await Account(admin, path, "COST", "category", "expense");
         async Task<JsonElement> Preview(string at, string? rate) =>
@@ -1345,7 +1345,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{org}";
         var wallet = await Account(admin, path, "FX", "wallet", "asset", "NGN");
         var target = await Account(admin, path, "TARGET", "wallet", "asset", "NGN");
@@ -1390,7 +1390,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var provider = await Account(admin, path, "PROVIDER", "wallet", "asset", "NGN");
         var cost = await Account(admin, path, "COST", "category", "expense");
@@ -1449,7 +1449,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "NGN");
         var sales = await Account(admin, path, "SALES", "category", "income");
@@ -1481,7 +1481,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
         var cost = await Account(admin, path, "COST", "category", "expense");
@@ -1522,7 +1522,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{id}";
         var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
         var sales = await Account(admin, path, "SALES", "category", "income");
