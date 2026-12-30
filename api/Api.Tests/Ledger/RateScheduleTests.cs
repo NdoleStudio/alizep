@@ -38,7 +38,7 @@ public sealed class RateScheduleTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var route = $"/v1/organisations/{id}/rates";
         var previewKey = Guid.NewGuid();
         var preview = await Read(await Post(admin, route + "/preview",
@@ -95,7 +95,7 @@ public sealed class RateScheduleTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var route = $"/v1/organisations/{id}/rates";
         var a = await Preview(admin, route, "0.5");
         var b = await Preview(admin, route, "0.6");
@@ -124,7 +124,7 @@ public sealed class RateScheduleTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var result = await Post(admin, $"/v1/organisations/{id}/rates/preview", new { currency, effectiveFrom, rate });
         await AuthenticationTests.AssertProblem(result, HttpStatusCode.BadRequest, "validation_failed");
     }

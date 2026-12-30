@@ -2,11 +2,11 @@
 
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { useApi } from "@/lib/use-api";
 
 export function WalletOverview() {
-  const { id, timeZone } = useWorkspace();
+  const { id, timeZone } = useOrganisation();
   const api = useApi();
   const balances = useQuery({
     queryKey: ["accounts", id, "wallet-overview"],

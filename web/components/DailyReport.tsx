@@ -16,7 +16,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { useApi } from "@/lib/use-api";
 import { ApiError } from "@/lib/api";
 import { OperatingSummary } from "@/components/OperatingSummary";
@@ -30,7 +30,7 @@ type Command = {
 };
 
 export function DailyReport() {
-  const { timeZone } = useWorkspace();
+  const { timeZone } = useOrganisation();
   const [date, setDate] = useState("");
   const [selected, setSelected] = useState("");
   const [commands] = useState(() => new Map<string, Command>());
@@ -76,7 +76,7 @@ function Snapshot({
   date: string;
   commands: Map<string, Command>;
 }) {
-  const { id } = useWorkspace();
+  const { id } = useOrganisation();
   const admin = useAuth().orgRole === "org:admin";
   const api = useApi();
   const client = useQueryClient();

@@ -58,7 +58,7 @@ PR workflow credential-free; do not give preview builds production access.
 | Jobs | Use distinct Google task and recovery identities, exact service audience, ADC and queue-scoped enqueue and act-as permissions. Confirm Scheduler invokes recovery every minute. Verify a 90-second worker budget, 120-second delivery deadline, three-minute worker lease and five-minute redispatch. Record tested concurrency, dispatch rate, retry policy, database headroom and alert ownership. |
 | Observability | Check `/health/live`, `/health/ready`, production OpenAPI absence, trace IDs, error rates, queue age, failed jobs and database saturation. Confirm logs and alerts contain no tokens, key material or financial payloads. |
 
-In an approved isolated workspace, exercise duplicate submissions, a linked
+In an approved isolated organisation, exercise duplicate submissions, a linked
 refund, a historical correction and a multi-chunk report. Interrupt dispatch,
 observe recovery and verify no partial report becomes visible. Test application
 rollback with the upgraded schema before the maintenance window. Do not
@@ -121,7 +121,7 @@ the database or enable financial writes.
    the frozen source read-only. If checks fail or the abort deadline is
    reached, stop; do not switch producers.
 3. With writes still blocked, verify the target deployment, read access,
-   workspace memberships, financial totals, report revisions and producer
+   organisation memberships, financial totals, report revisions and producer
    configuration. Record the release owner's and accounting reviewer's
    go/no-go decisions. Do not infer approval from a passing workflow.
 4. Only after approval, switch the browser and producers, confirm the

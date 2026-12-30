@@ -16,7 +16,7 @@ public sealed class OrganisationConcurrencyTests(PostgresFixture database)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Deletion_between_onboarding_check_and_save_cannot_leave_an_active_workspace()
+    public async Task Deletion_between_onboarding_check_and_save_cannot_leave_an_active_organisation()
     {
         var id = $"org_{Guid.NewGuid():N}";
         var pause = new PauseCreation();
@@ -70,14 +70,14 @@ public sealed class OrganisationConcurrencyTests(PostgresFixture database)
         if (expected == 200)
             Assert.Equal(winner.Id, (await result.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid());
         else
-            await AuthenticationTests.AssertProblem(result, HttpStatusCode.Conflict, "workspace_conflict");
+            await AuthenticationTests.AssertProblem(result, HttpStatusCode.Conflict, "organisation_conflict");
         await using var verify = database.CreateContext();
         Assert.Equal(1, await verify.Organisations.CountAsync(x => x.ClerkOrganisationId == id, Ct));
         Assert.Empty(await verify.AuditEvents.Where(x => x.OrganisationId == winner.Id).ToListAsync(Ct));
     }
 
     [Fact]
-    public async Task Unrelated_constraint_error_is_not_misreported_as_a_workspace_conflict()
+    public async Task Unrelated_constraint_error_is_not_misreported_as_an_organisation_conflict()
     {
         var corrupt = new CorruptAudit();
         await using var factory = new FoundationFactory(database.ConnectionString);

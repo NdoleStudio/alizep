@@ -1,19 +1,19 @@
 "use client";
 
 import { Button, Stack, Typography } from "@mui/material";
-import { WorkspaceBoundary } from "@/components/WorkspaceBoundary";
-import { WorkspaceDetails } from "@/components/WorkspaceDetails";
+import { OrganisationBoundary } from "@/components/OrganisationBoundary";
+import { OrganisationDetails } from "@/components/OrganisationDetails";
 import { OnboardingForm } from "@/components/OnboardingForm";
 
 export default function OnboardingPage() {
   return (
     <Stack spacing={3}>
       <Typography variant="h1">Organisation accounting settings</Typography>
-      <WorkspaceBoundary onboarding={<OnboardingForm />}>
+      <OrganisationBoundary onboarding={<OnboardingForm />}>
         <Typography>
           Accounting is already set up for this organisation.
         </Typography>
-        <WorkspaceDetails />
+        <OrganisationDetails />
         <Button
           href="/dashboard/"
           variant="contained"
@@ -21,7 +21,7 @@ export default function OnboardingPage() {
         >
           Open dashboard
         </Button>
-      </WorkspaceBoundary>
+      </OrganisationBoundary>
     </Stack>
   );
 }

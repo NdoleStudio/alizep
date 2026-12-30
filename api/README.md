@@ -1,7 +1,7 @@
 # Alizep API foundation
 
 The .NET 10 minimal API host includes PostgreSQL foundation persistence, health
-probes, Clerk session validation, database-free `GET /v1/me`, financial-workspace
+probes, Clerk session validation, database-free `GET /v1/me`, organisation
 provisioning/reads, Clerk existence checks, verified deletion webhooks, and
 organisation-scoped API-key creation, metadata listing, authentication and
 revocation. The sibling `web` is the static Next.js/Clerk React foundation.
@@ -63,7 +63,7 @@ For example, send this body to `POST /accounts` to create an NGN wallet:
 }
 ```
 
-In an XAF workspace, send `{"currency":"NGN","effectiveFrom":"2026-10-01T00:00:00Z","rate":"0.5"}`
+In an XAF organisation, send `{"currency":"NGN","effectiveFrom":"2026-10-01T00:00:00Z","rate":"0.5"}`
 to `POST /rates/preview` to propose half an XAF per NGN. Confirm with
 `{"previewId":"<previewId from the response>"}`. The confirmation returns the
 published point's `id`, `currency`, `effectiveFrom`, `rate` and `revision`.
@@ -74,7 +74,7 @@ published point's `id`, `currency`, `effectiveFrom`, `rate` and `revision`.
 order. A group and all its balanced journals publish in a single transaction.
 Clerk Admins and keys with `financial:write` can post. An integration can retry
 the same command with the same UUID after rotating to another write key in the
-same workspace. Optionally pair a `source` with an `externalId` on the group
+same organisation. Optionally pair a `source` with an `externalId` on the group
 or on individual events to reject duplicate provider identities. An event
 without its own `source` inherits the group's source.
 
@@ -235,11 +235,11 @@ $env:ALIZEP_BENCHMARK_DAYS = '1'
 dotnet api\Api.Tests\bin\Release\net10.0\Api.Tests.dll -explicit only -class Api.Tests.Ledger.LedgerWorkloadTests -showLiveOutput -noColor
 ```
 
-The explicit test creates two workspaces in disposable PostgreSQL. Each day
-per workspace seeds 1,000 sales as 40 groups of 25 sales, each with a
+The explicit test creates two organisations in disposable PostgreSQL. Each day
+per organisation seeds 1,000 sales as 40 groups of 25 sales, each with a
 collection, provider expense and both fees. The measured phase uses two
-writers per workspace posting individual sales, a concurrent account reader,
-then one backdated sale per workspace. It verifies journal counts and both
+writers per organisation posting individual sales, a concurrent account reader,
+then one backdated sale per organisation. It verifies journal counts and both
 wallet balances. HTTP samples include in-process API work; advisory-lock
 command duration includes the database round trip, not just time waiting
 for a lock. Both organisations finish seeding before measurements start;
@@ -247,14 +247,14 @@ replay and verification run in separate phases after all readers and writers
 finish. Two replay samples are not a latency budget.
 
 The default is one day. Use `365` only on an isolated, adequately sized
-benchmark host: this creates 730,000 historical sales across two workspaces.
+benchmark host: this creates 730,000 historical sales across two organisations.
 Record host resources, database size, query plans, rows read and resource
 utilisation alongside results. Neither the small run nor a passing test
 establishes a production SLA.
 
 ## Account statements
 
-`GET /reports/wallet-overview` reads current active wallets at one workspace
+`GET /reports/wallet-overview` reads current active wallets at one organisation
 revision. It values each signed position using the reporting quote at the API
 clock instant and rounds each wallet before summing. A missing quote for a
 nonzero balance leaves the affected currency and overall `marketValue` and
@@ -263,7 +263,7 @@ read-only snapshot; no FX posting is created.
 
 `GET /accounts/{id}/statement?from=2026-10-01T00:00:00Z&until=2026-11-01T00:00:00Z`
 requires financial read access. Supply offset timestamps for the exact range
-`[from, until)`. Use the workspace time zone when selecting local boundaries.
+`[from, until)`. Use the organisation time zone when selecting local boundaries.
 The API returns opening and closing native and base book values for the full
 range, with signed changes and running balances for each statement line.
 Entries are ordered by effective instant, journal sequence, then line ordinal.
@@ -292,10 +292,10 @@ is worth zero even if no quote exists.
 ## Daily movement reports
 
 - A Clerk Admin sends `POST /reports/daily-movements` with `{"date":"2026-10-01"}`
-  and an `Idempotency-Key` to publish a completed day in the workspace time zone.
+  and an `Idempotency-Key` to publish a completed day in the organisation time zone.
   The snapshot uses one ledger revision and publishes all account totals
   together. It does not create a ledger revision or change any wallet. If the
-  host lacks the workspace's time-zone data, publication returns `503` rather
+  host lacks the organisation's time-zone data, publication returns `503` rather
   than substituting a zone with potentially different historical rules.
 - `GET /reports/daily-movements?date=2026-10-01` returns the latest complete
   snapshot for that day, or `404` if no snapshot is available. The response
@@ -307,21 +307,21 @@ is worth zero even if no quote exists.
   timestamp; the identifier pins visibility instead of a wall-clock lookup.
 - For the next page, send `after` from `next` and `publicationId` from `id`.
   Each row reports positive debit and credit totals, and
-  signed net amounts, in the account's currency and in the workspace's base
+  signed net amounts, in the account's currency and in the organisation's base
   currency. A published day with no movements returns an empty page.
 
 These are movements, not running balances or market valuations.
 
 ## Optional asynchronous daily publication
 
-The first daily movement page includes `operating` totals in the workspace
+The first daily movement page includes `operating` totals in the organisation
 base currency across the entire selected publication. Income is credit less
 debit, expenses are debit less credit, and profit excludes realised FX, which
 is shown separately. Wallet transfers and equity are not operating income.
 Continuation pages omit the calculation; retain the first page's totals.
 
 `GET /reports/monthly-operating?month=YYYY-MM` returns the latest complete
-month at one source revision. Every workspace-local day must have a published
+month at one source revision. Every organisation-local day must have a published
 snapshot, including empty days. Until a replacement is complete, the prior
 month remains readable with its source revision and current ledger revision.
 Pass `revision` for an exact revision, not an upper bound. An incomplete
@@ -330,7 +330,7 @@ operating amounts, separate realised FX and the latest publication timestamp
 among the selected days. It does not publish missing days or mutate the ledger.
 
 `POST /reports/jobs/month` takes `{"month":"YYYY-MM"}` and an idempotency
-key from a Clerk Admin. For a completed workspace month, it atomically queues
+key from a Clerk Admin. For a completed organisation month, it atomically queues
 only missing days at one ledger revision. Replaying the same command returns
 the original receipt even after ledger changes. Existing failed jobs must be
 resumed separately. One new day is dispatched immediately; Scheduler recovery
@@ -342,7 +342,7 @@ failed job IDs, dates and source revisions. Omit `revision` to inspect the curre
 `Idempotency-Key`. A Clerk Admin receives a `202` job receipt only when
 dispatch is enabled. `GET /reports/jobs/{id}` uses financial read access.
 `GET /reports/jobs?date=YYYY-MM-DD` uses the same access and returns dispatch
-availability, the current ledger revision and the latest job for that workspace
+availability, the current ledger revision and the latest job for that organisation
 day (or `null`). Clients can recover progress without storing receipt IDs.
 `POST /reports/jobs/{id}/resume` allows an Admin to retry an exhausted job
 with a new command UUID. Job receipts are not report publications.
@@ -420,7 +420,7 @@ it also checks the frontend and actual offline browsers. See
 `Storage__Provider` defaults to `Postgres`, the only implemented provider.
 Unregistered names fail at startup rather than silently using the wrong database.
 `Api\Data\StorageRegistration.cs` is the composition point. The API works
-through scoped workspace, API key, account, rate, journal, posting and report
+through scoped organisation, API key, account, rate, journal, posting and report
 repositories. The adapters share a request-scoped unit of work. Do not expose
 `IQueryable`, provider transactions or SQL through repository contracts.
 
@@ -601,25 +601,25 @@ tests real authentication. Configure the Cloud Run container port as `8080`.
   endpoints are excluded.
 - `GET /v1/me` requires a Clerk session and returns only `clerkUserId`,
   `activeClerkOrganisationId`, and `role` (the last two may be null).
-  OpenAPI operation ID: `GetMe`; tag: `Identity`. No workspace/database lookup occurs.
+  OpenAPI operation ID: `GetMe`; tag: `Identity`. No organisation/database lookup occurs.
 - `POST /v1/organisations/current` requires Clerk Admin. Supply
   `{"baseCurrency":"XAF","timeZone":"Africa/Douala"}`; the authenticated active
   Clerk organisation is the only authority for ownership. Creation returns `201`
   and a Location header; identical repeats return `200`; different settings return
-  `409 workspace_conflict`. Supported currencies: `XAF`, `NGN`, `USD`, `EUR`
+  `409 organisation_conflict`. Supported currencies: `XAF`, `NGN`, `USD`, `EUR`
   (not `FCFA`). Timezones must be IANA identifiers or `UTC`, not Windows IDs.
   Settings are immutable in this phase.
 - `GET /v1/organisations/{organisationId}/audit-events` is Clerk Admin only.
   It returns recorded action, actor and target identifiers, timestamp and event
   ID, newest first. Use `limit` (1–100, default 25) and the returned `next`
-  event ID as `after`. A cursor from another workspace is invalid. No key
+  event ID as `after`. A cursor from another organisation is invalid. No key
   material or request bodies are returned.
 - `GET /v1/organisations/current` requires Clerk Admin/Member; a live Clerk
-  organisation with no workspace returns `404 workspace_not_initialised`.
+  organisation without accounting settings returns `404 organisation_not_initialised`.
 - `GET /v1/organisations/{organisationId}` requires financial read permission
   and matching organisation ownership. Missing, disabled, deleted, and
   cross-organisation resources return indistinguishable `404 not_found`.
-  Unknown Clerk roles have no financial access. All workspace responses contain
+  Unknown Clerk roles have no financial access. All organisation responses contain
   `id`, `clerkOrganisationId`, `baseCurrency`, and `timeZone`.
   OpenAPI operation IDs are `CreateCurrentOrganisation`, `GetCurrentOrganisation`,
   and `GetOrganisation`, tagged `Organisations`; schemas and errors are explicit.
@@ -674,7 +674,7 @@ Expired checks never fall back to stale access during an outage.
 Every directory check reads the persistent deletion tombstone before consulting
 the cache; an in-flight Backend API response is also rechecked before caching.
 Deletion overrides fresh cache entries and blocks onboarding, including when it
-arrives before the first workspace. Webhooks never delete financial rows.
+arrives before the first organisation. Webhooks never delete financial rows.
 Tombstone, local `DisabledAt`, and Svix message receipt commit together; retries
 and concurrent duplicate deliveries return `204` only after durable receipt
 confirmation. Older create/update notifications cannot resurrect a tombstone.
@@ -682,15 +682,15 @@ confirmation. Older create/update notifications cannot resurrect a tombstone.
 Cross-instance PostgreSQL advisory locks serialize lifecycle operations, including
 the absent-row case. Onboarding holds a session lock on an explicitly open
 connection around its tombstone check and a single EF `SaveChangesAsync` for
-workspace plus audit. EF owns the implicit transaction; only the named
+organisation plus audit. EF owns the implicit transaction; only the named
 `UX_Organisations_ClerkOrganisationId` uniqueness violation is recovered after
 rollback. Deletion uses transaction locks for receipt and organisation, then
 commits all effects atomically. Use direct PostgreSQL or session-affine pooling;
 transaction-mode external pooling is incompatible with session advisory locks.
 Connections and locks are released in `finally`, including failures/cancellation.
 
-The initial audit stores `workspace.created`, actor `clerk:{sub}`, and local
-workspace ID, never request payloads or secrets.
+The initial audit stores `organisation.created`, actor `clerk:{sub}`, and local
+organisation ID, never request payloads or secrets.
 
 ## Integration credentials
 
@@ -702,20 +702,20 @@ is persisted. Parsing rejects malformed/noncanonical encodings before database
 access, and verification uses constant-time digest comparison.
 
 Authentication queries PostgreSQL on every request without caching keys or
-revocation state. It verifies active workspace ownership and Clerk existence
+revocation state. It verifies active organisation ownership and Clerk existence
 using the existing organisation access boundary and directory/tombstone checks.
 It rechecks revocation after the potentially slow directory lookup. Disabled or
 deleted organisations cannot authenticate keys; dependency outages remain `503`,
 not `401`. Invalid, unknown and revoked credentials return `401`.
 
-Keys can call `GET /v1/organisations/{organisationId}` only for their own workspace
+Keys can call `GET /v1/organisations/{organisationId}` only for their own organisation
 with `financial:read`. Write-only keys receive `403` there; write does not imply
 read. Clerk-only endpoints retain explicit Clerk scheme selection, so even a valid
 API key receives `401` there, never Clerk Admin privileges. Clerk Member/unknown-role
 sessions receive `403` on key management. Authenticated Clerk Admin cross-tenant
 lookups and unknown resources return indistinguishable `404`. OpenAPI expresses
-Clerk **or** ApiKey only on the financial-read workspace route; management, current
-workspace and identity operations remain Clerk-only. There are no financial
+Clerk **or** ApiKey only on the financial-read organisation route; management, current
+organisation and identity operations remain Clerk-only. There are no financial
 mutation endpoints in this phase.
 
 Key mutations acquire the existing organisation lifecycle session advisory lock,

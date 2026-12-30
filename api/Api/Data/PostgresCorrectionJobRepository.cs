@@ -37,7 +37,7 @@ internal sealed class PostgresCorrectionJobRepository(AlizepDbContext db, ILedge
                     WHERE r."OrganisationId" = j."OrganisationId" AND r."Number" > j."SourceRevision"))
                 ORDER BY j."Id" LIMIT 10 FOR UPDATE OF j SKIP LOCKED
             )
-            UPDATE "CorrectionJobs" j SET "State" = 'failed', "Failure" = CASE WHEN stale.disabled THEN 'workspace_disabled' ELSE 'stale_revision' END,
+            UPDATE "CorrectionJobs" j SET "State" = 'failed', "Failure" = CASE WHEN stale.disabled THEN 'organisation_disabled' ELSE 'stale_revision' END,
                 "Progress" = jsonb_build_object('cleanup', true)
             FROM stale WHERE j."OrganisationId" = stale."OrganisationId" AND j."Id" = stale."Id"
             """, ct);
@@ -133,7 +133,7 @@ internal sealed class PostgresCorrectionJobRepository(AlizepDbContext db, ILedge
         var now = clock.GetUtcNow();
         if (job.State != "running" || job.Dispatch != claim.Dispatch || job.Chunk != claim.Chunk || job.DueAt <= now)
             return false;
-        if (!await store.IsActiveAsync(org.Id, org.ClerkOrganisationId, ct)) failure = "workspace_disabled";
+        if (!await store.IsActiveAsync(org.Id, org.ClerkOrganisationId, ct)) failure = "organisation_disabled";
         else if (await store.RevisionAsync(org.Id, ct) != job.SourceRevision) failure = "stale_revision";
         if (failure is not null)
         {

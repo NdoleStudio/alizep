@@ -21,7 +21,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { AccountStatementDialog } from "@/components/AccountStatementDialog";
 import { ApiError } from "@/lib/api";
 import type {
@@ -41,7 +41,7 @@ function message(error: unknown) {
 }
 
 export function AccountChart() {
-  const { id, baseCurrency } = useWorkspace();
+  const { id, baseCurrency } = useOrganisation();
   const api = useApi();
   const admin = useAuth().orgRole === "org:admin";
   const client = useQueryClient();
@@ -239,7 +239,7 @@ function AccountForm({
 }) {
   const [kind, setKind] = useState("wallet");
   const [classification, setClassification] = useState("asset");
-  const { id } = useWorkspace();
+  const { id } = useOrganisation();
   const api = useApi();
   const groups = useQuery({
     queryKey: ["accounts", id, "parents"],

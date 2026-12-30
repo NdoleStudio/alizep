@@ -9,15 +9,15 @@ namespace Api.Tests.Ledger;
 public sealed class RepositoryContractTests(PostgresFixture database)
 {
     [Fact]
-    public async Task Committed_group_revision_and_receipt_are_visible_only_in_the_owning_workspace()
+    public async Task Committed_group_revision_and_receipt_are_visible_only_in_the_owning_organisation()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
         using var other = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var owner = await ApiKeyTests.Workspace(admin);
-        var outsider = await ApiKeyTests.Workspace(other);
+        var owner = await ApiKeyTests.CreateOrganisation(admin);
+        var outsider = await ApiKeyTests.CreateOrganisation(other);
         var group = new JournalGroup { OrganisationId = owner, Reference = "order", Revision = 1 };
         var key = Guid.NewGuid();
         var now = app.Clock.GetUtcNow();
@@ -62,7 +62,7 @@ public sealed class RepositoryContractTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         await using var scope = app.Services.CreateAsyncScope();
         var keys = scope.ServiceProvider.GetRequiredService<IApiKeyRepository>();
         var store = scope.ServiceProvider.GetRequiredService<ILedgerStore>();
@@ -90,7 +90,7 @@ public sealed class RepositoryContractTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         await using var scope = app.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<ILedgerStore>();
         var groups = scope.ServiceProvider.GetRequiredService<IJournalRepository>();

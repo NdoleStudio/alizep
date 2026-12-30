@@ -48,7 +48,7 @@ public sealed class LedgerAdministrationTests(PostgresFixture database)
         var clerk = Org();
         using var admin = first.ClerkClient(clerk);
         using var other = second.ClerkClient(clerk);
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var key = Guid.NewGuid();
         var results = await Task.WhenAll(Post(admin, id, "accounts", Wallet("provider"), key),
             Post(other, id, "accounts", Wallet("provider"), key));
@@ -79,7 +79,7 @@ public sealed class LedgerAdministrationTests(PostgresFixture database)
         using var admin = app.ClerkClient(clerk);
         using var member = app.ClerkClient(clerk, "member");
         using var stranger = app.ClerkClient(Org());
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var created = await Create(admin, id, Wallet("provider"));
         var account = created.GetProperty("id").GetGuid();
         var path = PathFor(id, $"accounts/{account}");
@@ -94,7 +94,7 @@ public sealed class LedgerAdministrationTests(PostgresFixture database)
         Assert.Equal(HttpStatusCode.Unauthorized, (await Post(write, id, "accounts", Wallet("no"))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
             (await admin.PostAsJsonAsync(PathFor(id, "accounts"), Wallet("no"), Ct)).StatusCode);
-        var otherId = await ApiKeyTests.Workspace(stranger);
+        var otherId = await ApiKeyTests.CreateOrganisation(stranger);
         Assert.Equal(HttpStatusCode.NotFound,
             (await stranger.GetAsync(PathFor(otherId, $"accounts/{account}"), Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
@@ -110,7 +110,7 @@ public sealed class LedgerAdministrationTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient(Org());
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         var group = await Create(admin, id, new { code = "BANK", name = "Bank", kind = "group", classification = "asset" });
         var parent = group.GetProperty("id").GetGuid();
         var child = (await Create(admin, id, Wallet("A", parent))).GetProperty("id").GetGuid();
@@ -139,7 +139,7 @@ public sealed class LedgerAdministrationTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient(Org());
-        var id = await ApiKeyTests.Workspace(admin);
+        var id = await ApiKeyTests.CreateOrganisation(admin);
         await Create(admin, id, Wallet("A"));
         var path = PathFor(id, "accounts");
         var page = await Read(await admin.GetAsync(path + "?limit=2", Ct));
@@ -160,8 +160,8 @@ public sealed class LedgerAdministrationTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         using var first = app.ClerkClient(Org());
         using var second = app.ClerkClient(Org());
-        var org = await ApiKeyTests.Workspace(first);
-        var other = await ApiKeyTests.Workspace(second);
+        var org = await ApiKeyTests.CreateOrganisation(first);
+        var other = await ApiKeyTests.CreateOrganisation(second);
         var group = await Create(first, org, new { code = "BANK", name = "Bank", kind = "group", classification = "asset" });
         await using var db = database.CreateContext();
         db.LedgerAccounts.Add(new LedgerAccount

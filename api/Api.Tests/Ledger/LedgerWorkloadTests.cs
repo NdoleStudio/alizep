@@ -40,7 +40,7 @@ public sealed class LedgerWorkloadTests(PostgresFixture database, ITestOutputHel
         {
             var clerk = $"org_{Guid.NewGuid():N}";
             client.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-            var org = await ApiKeyTests.Workspace(client);
+            var org = await ApiKeyTests.CreateOrganisation(client);
             var root = $"/v1/organisations/{org}";
             async Task<JsonElement> Post(string path, object body)
             {

@@ -22,7 +22,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import type {
@@ -75,7 +75,7 @@ function BackgroundPreview({
   close: () => void;
   review: (preview: RatePreviewResponse) => void;
 }) {
-  const { id, baseCurrency } = useWorkspace();
+  const { id, baseCurrency } = useOrganisation();
   const api = useApi();
   const client = useQueryClient();
   const [key] = useState(() => crypto.randomUUID());
@@ -200,7 +200,7 @@ function BackgroundPreview({
             <Alert severity="warning">
               {stale || job.failure === "stale_revision"
                 ? "The ledger changed. Start a new preview."
-                : job.failure === "workspace_disabled"
+                : job.failure === "organisation_disabled"
                   ? "This organisation is disabled."
                   : job.failure === "delivery_exhausted"
                     ? resumeUnconfirmed
@@ -264,7 +264,7 @@ function BackgroundPreview({
 }
 
 export function RateSchedule() {
-  const { id, baseCurrency } = useWorkspace();
+  const { id, baseCurrency } = useOrganisation();
   const api = useApi();
   const client = useQueryClient();
   const admin = useAuth().orgRole === "org:admin";

@@ -60,16 +60,16 @@ node scripts\migration\source-coverage.mjs C:\rehearsal\inventory.json C:\rehear
 Example `inventory.json`:
 
 ```json
-{"snapshot":"rehearsal-1","collection":"transactions","organisation_id":"legacy-org","organisationId":"workspace","count":1}
+{"snapshot":"rehearsal-1","collection":"transactions","organisation_id":"legacy-org","organisationId":"organisation","count":1}
 ```
 
 Sort all three JSONL files by the lowercase source ObjectId in ascending
 order. Source rows require `_id: {"$oid":"..."}` and `organisation_id`.
 Each independently generated rehearsal result needs exactly one disposition
-per source row, with the same snapshot, collection and target workspace:
+per source row, with the same snapshot, collection and target organisation:
 
 ```json
-{"snapshot":"rehearsal-1","collection":"transactions","sourceId":"000000000000000000000001","organisationId":"workspace","disposition":"mapped","targetId":"journal-1"}
+{"snapshot":"rehearsal-1","collection":"transactions","sourceId":"000000000000000000000001","organisationId":"organisation","disposition":"mapped","targetId":"journal-1"}
 ```
 
 Use `mapped` with a stable target identifier, or `non-posting` or `exception`
@@ -100,7 +100,7 @@ cutoffs. Include the final freeze boundary as the last cutoff. Example:
 {
   "wallets": [{
     "organisation_id": "legacy-org", "account_id": "cash", "symbol": "FCFA",
-    "organisationId": "workspace", "walletId": "bank", "sourceCount": 1, "revision": "42"
+    "organisationId": "organisation", "walletId": "bank", "sourceCount": 1, "revision": "42"
   }],
   "cutoffs": ["2026-10-02T00:00:00.000Z"]
 }
@@ -124,10 +124,10 @@ partition large rehearsals by wallet and separately verify full scope coverage.
 wallets. Use independent cumulative native debits (deposits), credits
 (withdrawals) and closing balance from the same target ledger revision. Use
 the exact cutoff strings from the scope and two-place decimal strings. Pin
-the same revision string for all wallets and evidence in each workspace:
+the same revision string for all wallets and evidence in each organisation:
 
 ```json
-{"organisationId":"workspace","walletId":"bank","currency":"XAF","revision":"42","until":"2026-10-02T00:00:00.000Z","deposits":"7210.01","withdrawals":"0.00","balance":"7210.01"}
+{"organisationId":"organisation","walletId":"bank","currency":"XAF","revision":"42","until":"2026-10-02T00:00:00.000Z","deposits":"7210.01","withdrawals":"0.00","balance":"7210.01"}
 ```
 
 To generate target evidence on an authorised **isolated rehearsal copy**, use

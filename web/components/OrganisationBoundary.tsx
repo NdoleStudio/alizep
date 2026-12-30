@@ -10,16 +10,16 @@ import { useApi } from "@/lib/use-api";
 import type { OrganisationResponse } from "@/lib/generated/api";
 import { SignInControl } from "@/components/AppShell";
 
-const WorkspaceContext = createContext<OrganisationResponse | null>(null);
-export const workspaceKey = (
+const OrganisationContext = createContext<OrganisationResponse | null>(null);
+export const organisationKey = (
   userId: string | null | undefined,
   orgId: string | null | undefined,
-) => ["workspace", userId, orgId] as const;
+) => ["organisation", userId, orgId] as const;
 
-export function useWorkspace() {
-  const workspace = useContext(WorkspaceContext);
-  if (!workspace) throw new Error("WorkspaceBoundary is required");
-  return workspace;
+export function useOrganisation() {
+  const organisation = useContext(OrganisationContext);
+  if (!organisation) throw new Error("OrganisationBoundary is required");
+  return organisation;
 }
 
 export function LoadingState({ children }: { children: ReactNode }) {
@@ -30,7 +30,7 @@ export function LoadingState({ children }: { children: ReactNode }) {
   );
 }
 
-export function WorkspaceError({
+export function OrganisationError({
   error,
   retry,
 }: {
@@ -67,7 +67,7 @@ export function WorkspaceError({
   );
 }
 
-function WorkspaceQuery({
+function OrganisationQuery({
   children,
   onboarding,
 }: {
@@ -77,7 +77,7 @@ function WorkspaceQuery({
   const { userId, orgId, orgRole } = useAuth();
   const api = useApi();
   const query = useQuery({
-    queryKey: workspaceKey(userId, orgId),
+    queryKey: organisationKey(userId, orgId),
     queryFn: async ({ signal }) => {
       const { data } = await api.organisations.getCurrentOrganisation({
         signal,
@@ -93,7 +93,7 @@ function WorkspaceQuery({
     if (
       query.error instanceof ApiError &&
       query.error.status === 404 &&
-      query.error.code === "workspace_not_initialised"
+      query.error.code === "organisation_not_initialised"
     ) {
       if (orgRole !== "org:admin")
         return (
@@ -119,7 +119,7 @@ function WorkspaceQuery({
       );
     }
     return (
-      <WorkspaceError
+      <OrganisationError
         error={query.error}
         retry={() => {
           void query.refetch();
@@ -128,13 +128,13 @@ function WorkspaceQuery({
     );
   }
   return (
-    <WorkspaceContext.Provider value={query.data}>
+    <OrganisationContext.Provider value={query.data}>
       {children}
-    </WorkspaceContext.Provider>
+    </OrganisationContext.Provider>
   );
 }
 
-export function WorkspaceBoundary({
+export function OrganisationBoundary({
   children,
   onboarding,
 }: {
@@ -174,7 +174,9 @@ export function WorkspaceBoundary({
       </Alert>
     );
   }
-  return <WorkspaceQuery onboarding={onboarding}>{children}</WorkspaceQuery>;
+  return (
+    <OrganisationQuery onboarding={onboarding}>{children}</OrganisationQuery>
+  );
 }
 
 function BoxedSignIn() {

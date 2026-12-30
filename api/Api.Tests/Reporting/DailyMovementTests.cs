@@ -26,7 +26,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var org = await WorkspaceAsync(admin);
+        var org = await CreateOrganisationAsync(admin);
         await CreateAccountAsync(admin, $"/v1/organisations/{org}", "CASH", "wallet", "asset", "XAF");
         await using var db = database.CreateContext();
         var source = await db.LedgerRevisions.Where(x => x.OrganisationId == org).MaxAsync(x => x.Number, Ct);
@@ -56,7 +56,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
         using var member = app.ClerkClient(clerk, "member");
-        var org = await WorkspaceAsync(admin, "UTC");
+        var org = await CreateOrganisationAsync(admin, "UTC");
         var root = $"/v1/organisations/{org}";
         var daily = root + "/reports/daily-movements";
         var month = root + "/reports/monthly-operating?month=2026-02";
@@ -95,7 +95,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
             services.ConfigureDbContext<AlizepDbContext>((_, options) => options.AddInterceptors(commands))));
         using var publisher = observed.CreateClient();
         publisher.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + app.IssueToken(clerk));
-        var id = await WorkspaceAsync(admin, "US/Eastern");
+        var id = await CreateOrganisationAsync(admin, "US/Eastern");
         var root = $"/v1/organisations/{id}";
         var route = root + "/reports/daily-movements";
         var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "NGN");
@@ -159,7 +159,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await WorkspaceAsync(admin);
+        var id = await CreateOrganisationAsync(admin);
         var root = $"/v1/organisations/{id}";
         var route = root + "/reports/daily-movements";
         var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "XAF");
@@ -193,7 +193,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = app.ClerkClient(clerk);
-        var id = await WorkspaceAsync(admin);
+        var id = await CreateOrganisationAsync(admin);
         var root = $"/v1/organisations/{id}";
         var route = root + "/reports/daily-movements";
         var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "XAF");
@@ -218,11 +218,11 @@ public sealed class DailyMovementTests(PostgresFixture database)
     }
 
     [Fact]
-    public async Task Unavailable_workspace_time_zone_prevents_publication_with_a_dependency_error()
+    public async Task Unavailable_organisation_time_zone_prevents_publication_with_a_dependency_error()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await WorkspaceAsync(admin);
+        var id = await CreateOrganisationAsync(admin);
         await using var db = database.CreateContext();
         await db.Organisations.Where(x => x.Id == id)
             .ExecuteUpdateAsync(set => set.SetProperty(x => x.TimeZone, "Test/MissingTimeZone"), Ct);
@@ -240,7 +240,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = first.ClerkClient(clerk);
         using var other = second.ClerkClient(clerk);
-        var id = await WorkspaceAsync(admin);
+        var id = await CreateOrganisationAsync(admin);
         var route = $"/v1/organisations/{id}/reports/daily-movements";
         var today = TimeZoneInfo.ConvertTime(first.Clock.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById("America/New_York"));
         await AuthenticationTests.AssertProblem(await PostAsync(admin, route,
@@ -265,7 +265,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var id = await WorkspaceAsync(admin);
+        var id = await CreateOrganisationAsync(admin);
         var root = $"/v1/organisations/{id}";
         var route = root + "/reports/daily-movements";
         var wallet = await CreateAccountAsync(admin, root, "WALLET", "wallet", "asset", "NGN");
@@ -431,7 +431,7 @@ public sealed class DailyMovementTests(PostgresFixture database)
         };
     }
 
-    private static async Task<Guid> WorkspaceAsync(HttpClient client, string timeZone = "America/New_York") =>
+    private static async Task<Guid> CreateOrganisationAsync(HttpClient client, string timeZone = "America/New_York") =>
         (await ReadAsync(await client.PostAsJsonAsync("/v1/organisations/current",
             new { baseCurrency = "XAF", timeZone }, Ct), HttpStatusCode.Created)).GetProperty("id").GetGuid();
 

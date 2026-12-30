@@ -3,7 +3,7 @@
 import { useAuth } from "@clerk/react";
 import { Button, Stack, Typography } from "@mui/material";
 import { SignInControl } from "@/components/AppShell";
-import { LoadingState } from "@/components/WorkspaceBoundary";
+import { LoadingState } from "@/components/OrganisationBoundary";
 
 export default function Home() {
   const { isLoaded, isSignedIn } = useAuth();

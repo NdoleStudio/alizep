@@ -72,7 +72,7 @@ test.describe("static export (no live authentication claim)", () => {
   });
 });
 
-const workspace: OrganisationResponse = {
+const organisation: OrganisationResponse = {
   id: "11111111-1111-4111-8111-111111111111",
   clerkOrganisationId: "org_browser",
   baseCurrency: "XAF",
@@ -107,11 +107,11 @@ async function fixture(
       await route.fulfill({
         json: other
           ? {
-              ...workspace,
+              ...organisation,
               id: "22222222-2222-4222-8222-222222222222",
               clerkOrganisationId: "org_other",
             }
-          : workspace,
+          : organisation,
       });
     } else if (request.method() === "POST") {
       if (options.createError) {

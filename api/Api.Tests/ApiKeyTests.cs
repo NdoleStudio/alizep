@@ -28,12 +28,12 @@ public sealed class ApiKeyTests(PostgresFixture database)
         await using var app = new FoundationFactory(database.ConnectionString);
         var clerk = NewOrg();
         using var admin = app.ClerkClient(clerk);
-        var org = await Workspace(admin);
+        var org = await CreateOrganisation(admin);
         var created = await Create(admin, org);
         using var key = KeyClient(app, created.Token);
         using var member = app.ClerkClient(clerk, "member");
         using var outsider = app.ClerkClient(NewOrg());
-        var other = await Workspace(outsider);
+        var other = await CreateOrganisation(outsider);
         var path = $"/v1/organisations/{org}/audit-events";
         Assert.Equal(HttpStatusCode.Unauthorized, (await key.GetAsync(path, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(path, Ct)).StatusCode);
@@ -46,7 +46,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
         Assert.Equal(2, rows.Select(x => x.GetProperty("id").GetGuid()).Distinct().Count());
         Assert.Contains(rows, x => x.GetProperty("action").GetString() == "key.created"
             && x.GetProperty("targetId").GetGuid() == created.Key.Id);
-        Assert.Contains(rows, x => x.GetProperty("action").GetString() == "workspace.created");
+        Assert.Contains(rows, x => x.GetProperty("action").GetString() == "organisation.created");
         Assert.DoesNotContain(created.Token, first.GetRawText() + last.GetRawText());
         Assert.Equal(HttpStatusCode.BadRequest,
             (await outsider.GetAsync($"/v1/organisations/{other}/audit-events?after={cursor}", Ct)).StatusCode);
@@ -57,7 +57,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
     {
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(NewOrg());
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var first = await Create(admin, id, "  integration  ", ["financial:read", "financial:write"]);
         var second = await Create(admin, id);
         Assert.Equal("integration", first.Key.Name);
@@ -111,7 +111,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
         var clerkId = NewOrg();
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(clerkId);
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var foreignId = Guid.NewGuid();
         using var response = await admin.PostAsJsonAsync(Route(id), new
         {
@@ -139,8 +139,8 @@ public sealed class ApiKeyTests(PostgresFixture database)
         await using var other = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(clerkId);
         using var otherAdmin = other.ClerkClient(NewOrg());
-        var id = await Workspace(admin);
-        var otherId = await Workspace(otherAdmin);
+        var id = await CreateOrganisation(admin);
+        var otherId = await CreateOrganisation(otherAdmin);
         var key = await Create(admin, id);
         using var reader = KeyClient(other, key.Token);
         Assert.Equal(HttpStatusCode.OK, (await reader.GetAsync($"/v1/organisations/{id}", Ct)).StatusCode);
@@ -163,7 +163,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
     {
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(NewOrg());
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var key = await Create(admin, id, scopes: [scope]);
         using var client = KeyClient(factory, key.Token);
         Assert.Equal((HttpStatusCode)readStatus, (await client.GetAsync($"/v1/organisations/{id}", Ct)).StatusCode);
@@ -183,7 +183,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
         var clerkId = NewOrg();
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(clerkId);
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var key = await Create(admin, id);
         using var client = factory.ClerkClient(clerkId, role);
         await Problem(await client.GetAsync(Route(id), Ct), 403, "forbidden");
@@ -197,8 +197,8 @@ public sealed class ApiKeyTests(PostgresFixture database)
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var owner = factory.ClerkClient(NewOrg());
         using var outsider = factory.ClerkClient(NewOrg());
-        var id = await Workspace(owner);
-        var ownId = await Workspace(outsider);
+        var id = await CreateOrganisation(owner);
+        var ownId = await CreateOrganisation(outsider);
         var key = await Create(owner, id);
         foreach (var target in new[] { id, Guid.NewGuid() })
         {
@@ -232,7 +232,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
     {
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(NewOrg());
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         using var response = await admin.PostAsJsonAsync(Route(id), new { name, scopes }, Ct);
         await Problem(response, 400, "validation_failed");
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
@@ -247,7 +247,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
     {
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(NewOrg());
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var key = await Create(admin, id);
         var prefix = $"alizep_{key.Key.Id:N}.";
         foreach (var token in new[]
@@ -268,7 +268,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
     {
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(NewOrg());
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var key = await Create(admin, id);
         using var both = factory.ClerkClient();
         both.DefaultRequestHeaders.Add("X-Api-Key", key.Token);
@@ -294,7 +294,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
         var clerkId = NewOrg();
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(clerkId);
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var key = await Create(admin, id);
         using var reader = KeyClient(factory, key.Token);
         Assert.Equal(HttpStatusCode.OK, (await reader.GetAsync($"/v1/organisations/{id}", Ct)).StatusCode);
@@ -331,7 +331,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
             builder.ConfigureLogging(logging => logging.AddProvider(logs)));
         using var admin = observed.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", factory.IssueToken(clerkId));
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var key = await Create(admin, id);
         using var client = observed.CreateClient();
         client.DefaultRequestHeaders.Add("X-Api-Key", key.Token);
@@ -359,7 +359,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
         await using var second = new FoundationFactory(database.ConnectionString);
         using var a = first.ClerkClient(clerkId);
         using var b = second.ClerkClient(clerkId);
-        var id = await Workspace(a);
+        var id = await CreateOrganisation(a);
         var key = await Create(a, id);
         var responses = await Task.WhenAll(Enumerable.Range(0, 12).Select(i =>
             (i % 2 == 0 ? a : b).DeleteAsync($"{Route(id)}/{key.Key.Id}", Ct)));
@@ -380,7 +380,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
         var clerkId = NewOrg();
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var admin = factory.ClerkClient(clerkId);
-        var id = await Workspace(admin);
+        var id = await CreateOrganisation(admin);
         var key = revoke ? await Create(admin, id) : null;
         await using var failing = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.ConfigureDbContext<AlizepDbContext>((_, options) => options.AddInterceptors(new CorruptKeyAudit()))));
@@ -416,7 +416,7 @@ public sealed class ApiKeyTests(PostgresFixture database)
         }
     }
 
-    internal static async Task<Guid> Workspace(HttpClient admin)
+    internal static async Task<Guid> CreateOrganisation(HttpClient admin)
     {
         using var response = await OrganisationTests.Create(admin);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);

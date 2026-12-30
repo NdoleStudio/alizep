@@ -11,7 +11,7 @@ const scope = {
   snapshot: "rehearsal-1",
   collection: "transactions",
   organisation_id: "source-org",
-  organisationId: "workspace",
+  organisationId: "organisation",
   count: 2,
 };
 const source = [1, 2].map((n) => ({

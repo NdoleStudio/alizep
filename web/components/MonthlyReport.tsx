@@ -13,7 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { OperatingSummary } from "@/components/OperatingSummary";
 import { OperatingTrend } from "@/components/OperatingTrend";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import type { ReportJobReceipt } from "@/lib/generated/api";
@@ -21,7 +21,7 @@ import type { ReportJobReceipt } from "@/lib/generated/api";
 type Pending = { key: string; uncertain: boolean; resume?: ReportJobReceipt };
 
 export function MonthlyReport({ readOnly = false }: { readOnly?: boolean }) {
-  const { id, timeZone } = useWorkspace();
+  const { id, timeZone } = useOrganisation();
   const api = useApi();
   const [month, setMonth] = useState("");
   const [selected, setSelected] = useState("");
@@ -183,7 +183,7 @@ function MonthDispatch({
   revision?: string | number;
   pin: (month: string, revision: string | number) => void;
 }) {
-  const { id } = useWorkspace();
+  const { id } = useOrganisation();
   const admin = useAuth().orgRole === "org:admin";
   const client = useQueryClient();
   const api = useApi();
@@ -350,7 +350,7 @@ function ResumeDay({
   month: string;
   commands: Map<string, Pending>;
 }) {
-  const { id } = useWorkspace();
+  const { id } = useOrganisation();
   const api = useApi();
   const client = useQueryClient();
   const resume = useMutation({

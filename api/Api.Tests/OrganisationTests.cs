@@ -15,7 +15,7 @@ public sealed class OrganisationTests(PostgresFixture database)
     [Theory]
     [InlineData("member")]
     [InlineData("owner")]
-    public async Task Non_admin_cannot_initialise_a_workspace(string role)
+    public async Task Non_admin_cannot_initialise_an_organisation(string role)
     {
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var client = factory.ClerkClient(NewOrg(), role);
@@ -49,7 +49,7 @@ public sealed class OrganisationTests(PostgresFixture database)
         using var repeat = await Create(admin);
         Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
         Assert.Equal(localId, (await repeat.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid());
-        await AuthenticationTests.AssertProblem(await Create(admin, "USD"), HttpStatusCode.Conflict, "workspace_conflict");
+        await AuthenticationTests.AssertProblem(await Create(admin, "USD"), HttpStatusCode.Conflict, "organisation_conflict");
         using var member = factory.ClerkClient(id, "member");
         foreach (var route in new[] { "/v1/organisations/current", $"/v1/organisations/{localId}" })
         {
@@ -60,7 +60,7 @@ public sealed class OrganisationTests(PostgresFixture database)
         await using var db = database.CreateContext();
         var audit = await db.AuditEvents.SingleAsync(x => x.OrganisationId == localId, Ct);
         Assert.Equal("clerk:user_foundation", audit.ActorId);
-        Assert.Equal("workspace.created", audit.Action);
+        Assert.Equal("organisation.created", audit.Action);
         Assert.Equal(localId.ToString(), audit.TargetId);
     }
 
@@ -78,12 +78,12 @@ public sealed class OrganisationTests(PostgresFixture database)
     }
 
     [Fact]
-    public async Task Uninitialised_workspace_has_specific_code()
+    public async Task Uninitialised_organisation_has_specific_code()
     {
         await using var factory = new FoundationFactory(database.ConnectionString);
         using var client = factory.ClerkClient(NewOrg(), "member");
         await AuthenticationTests.AssertProblem(await client.GetAsync("/v1/organisations/current", Ct),
-            HttpStatusCode.NotFound, "workspace_not_initialised");
+            HttpStatusCode.NotFound, "organisation_not_initialised");
     }
 
     [Theory]
@@ -127,7 +127,7 @@ public sealed class OrganisationTests(PostgresFixture database)
     [InlineData(200, "[]", 503)]
     [InlineData(200, "{\"id\":42}", 503)]
     [InlineData(200, "{\"id\":\"wrong\",\"id\":\"$requested\"}", 503)]
-    public async Task Directory_failures_never_create_workspaces(int upstream, string body, int expected)
+    public async Task Directory_failures_never_create_organisations(int upstream, string body, int expected)
     {
         var id = NewOrg();
         await using var factory = new FoundationFactory(database.ConnectionString);
@@ -170,7 +170,7 @@ public sealed class OrganisationTests(PostgresFixture database)
     }
 
     [Fact]
-    public async Task Concurrent_identical_onboarding_across_instances_creates_one_workspace_and_audit()
+    public async Task Concurrent_identical_onboarding_across_instances_creates_one_organisation_and_audit()
     {
         var id = NewOrg();
         await using var first = new FoundationFactory(database.ConnectionString);
@@ -181,8 +181,8 @@ public sealed class OrganisationTests(PostgresFixture database)
         Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Created);
         Assert.All(responses, x => Assert.Contains(x.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.OK }));
         await using var db = database.CreateContext();
-        var workspace = await db.Organisations.SingleAsync(x => x.ClerkOrganisationId == id, Ct);
-        Assert.Equal(1, await db.AuditEvents.CountAsync(x => x.OrganisationId == workspace.Id, Ct));
+        var organisation = await db.Organisations.SingleAsync(x => x.ClerkOrganisationId == id, Ct);
+        Assert.Equal(1, await db.AuditEvents.CountAsync(x => x.OrganisationId == organisation.Id, Ct));
         Assert.Equal(1, first.Directory.Calls[id]);
         Assert.Equal(1, second.Directory.Calls[id]);
     }
@@ -198,15 +198,15 @@ public sealed class OrganisationTests(PostgresFixture database)
             baseCurrency = "XAF", timeZone = "UTC", clerkOrganisationId = NewOrg(), organisationId = Guid.NewGuid()
         }, Ct);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        var workspace = await created.Content.ReadFromJsonAsync<JsonElement>(Ct);
-        Assert.Equal(id, workspace.GetProperty("clerkOrganisationId").GetString());
+        var organisation = await created.Content.ReadFromJsonAsync<JsonElement>(Ct);
+        Assert.Equal(id, organisation.GetProperty("clerkOrganisationId").GetString());
         using var unknown = factory.ClerkClient(id, "owner");
         using var noActive = factory.ClerkClient();
         foreach (var client in new[] { unknown, noActive })
         {
             await AuthenticationTests.AssertProblem(await client.GetAsync("/v1/organisations/current", Ct),
                 HttpStatusCode.Forbidden, "forbidden");
-            await AuthenticationTests.AssertProblem(await client.GetAsync($"/v1/organisations/{workspace.GetProperty("id").GetGuid()}", Ct),
+            await AuthenticationTests.AssertProblem(await client.GetAsync($"/v1/organisations/{organisation.GetProperty("id").GetGuid()}", Ct),
                 HttpStatusCode.Forbidden, "forbidden");
         }
     }
@@ -224,9 +224,9 @@ public sealed class OrganisationTests(PostgresFixture database)
         Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Conflict);
         var body = await responses.Single(x => x.StatusCode == HttpStatusCode.Created).Content.ReadFromJsonAsync<JsonElement>(Ct);
         await using var db = database.CreateContext();
-        var workspace = await db.Organisations.SingleAsync(x => x.ClerkOrganisationId == id, Ct);
-        Assert.Equal(body.GetProperty("baseCurrency").GetString(), workspace.BaseCurrency);
-        Assert.Equal(1, await db.AuditEvents.CountAsync(x => x.OrganisationId == workspace.Id, Ct));
+        var organisation = await db.Organisations.SingleAsync(x => x.ClerkOrganisationId == id, Ct);
+        Assert.Equal(body.GetProperty("baseCurrency").GetString(), organisation.BaseCurrency);
+        Assert.Equal(1, await db.AuditEvents.CountAsync(x => x.OrganisationId == organisation.Id, Ct));
     }
 
     [Fact]

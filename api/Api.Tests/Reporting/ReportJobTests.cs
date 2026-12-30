@@ -35,7 +35,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         async Task<JsonElement> Post(string path, object body, HttpStatusCode expected = HttpStatusCode.OK, Guid? key = null)
         {
@@ -140,7 +140,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         async Task<JsonElement> Post(string path, object body, HttpStatusCode expected = HttpStatusCode.Created, Guid? command = null)
         {
@@ -223,7 +223,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         async Task<JsonElement> Post(string path, object body, HttpStatusCode expected = HttpStatusCode.Created, Guid? key = null)
         {
@@ -337,7 +337,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         async Task<JsonElement> Post(string path, object body, HttpStatusCode expected = HttpStatusCode.Created)
         {
@@ -397,7 +397,7 @@ public sealed class ReportJobTests(PostgresFixture database)
             await using var scope = host.Services.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().RecoverAsync(Ct);
             var retired = await db.CorrectionJobs.SingleAsync(x => x.Id == job, Ct);
-            Assert.Equal("workspace_disabled", retired.Failure);
+            Assert.Equal("organisation_disabled", retired.Failure);
             Assert.Equal("{}", retired.Progress);
             Assert.False(await db.JournalValuations.AnyAsync(x => x.BatchId == job, Ct));
             Assert.Equal(retired.SourceRevision, await db.LedgerRevisions.Where(x => x.OrganisationId == org).MaxAsync(x => x.Number, Ct));
@@ -434,7 +434,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
         using var member = host.CreateClient();
         member.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk, "member"));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var jobs = root + "/reports/jobs";
         var month = jobs + "/month";
@@ -495,7 +495,7 @@ public sealed class ReportJobTests(PostgresFixture database)
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{org}/reports/jobs";
         var day = await admin.GetFromJsonAsync<JsonElement>($"{path}?date=2026-10-01", Ct);
         Assert.False(day.GetProperty("enabled").GetBoolean());
@@ -506,7 +506,7 @@ public sealed class ReportJobTests(PostgresFixture database)
     }
 
     [Fact]
-    public async Task Job_reads_are_workspace_scoped_and_only_clerk_admins_can_start_or_resume()
+    public async Task Job_reads_are_organisation_scoped_and_only_clerk_admins_can_start_or_resume()
     {
         await using var app = new FoundationFactory(database.ConnectionString);
         var queue = new TestQueue { Available = true };
@@ -515,7 +515,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{org}/reports/jobs";
         using var start = await Start(admin, path, Guid.NewGuid());
         var id = (await start.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid();
@@ -530,7 +530,7 @@ public sealed class ReportJobTests(PostgresFixture database)
             Assert.Equal(denied, (await Start(reader, $"{path}/{id}/resume", Guid.NewGuid())).StatusCode);
         }
         using var outsider = app.ClerkClient($"org_{Guid.NewGuid():N}");
-        var other = await ApiKeyTests.Workspace(outsider);
+        var other = await ApiKeyTests.CreateOrganisation(outsider);
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"{path}/{id}", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"{path}?date=2026-10-01", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/v1/organisations/{other}/reports/jobs/{id}", Ct)).StatusCode);
@@ -629,7 +629,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}";
         var day = root + "/reports/daily-movements?date=2026-10-01";
         async Task<JsonElement> Post(string path, object body)
@@ -713,7 +713,7 @@ public sealed class ReportJobTests(PostgresFixture database)
             services.AddSingleton<IReportQueue>(queue)));
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken($"org_{Guid.NewGuid():N}"));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}/reports";
         await using var db = database.CreateContext();
         var accounts = Enumerable.Range(1, 513).Select(i => new Api.Ledger.LedgerAccount
@@ -770,7 +770,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var path = $"/v1/organisations/{org}/reports/jobs";
         var start = await Start(admin, path, Guid.NewGuid());
         var id = (await start.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("id").GetGuid();
@@ -816,7 +816,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var clerk = $"org_{Guid.NewGuid():N}";
         using var admin = host.CreateClient();
         admin.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
-        var org = await ApiKeyTests.Workspace(admin);
+        var org = await ApiKeyTests.CreateOrganisation(admin);
         var root = $"/v1/organisations/{org}/reports";
         var key = Guid.NewGuid();
         var created = await Start(admin, root + "/jobs", key);

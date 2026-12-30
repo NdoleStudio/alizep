@@ -8,7 +8,7 @@ public sealed class OrganisationDependencyTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Database_outage_fails_workspace_and_webhook_requests_explicitly_but_not_me()
+    public async Task Database_outage_fails_organisation_and_webhook_requests_explicitly_but_not_me()
     {
         await using var factory = new FoundationFactory(
             "Host=127.0.0.1;Port=1;Database=absent;Username=absent;Password=absent;Timeout=1");

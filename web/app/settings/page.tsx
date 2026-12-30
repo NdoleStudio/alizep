@@ -3,26 +3,26 @@
 import { OrganizationProfile } from "@clerk/react";
 import { Box, Stack, Typography } from "@mui/material";
 import {
-  WorkspaceBoundary,
-  useWorkspace,
-} from "@/components/WorkspaceBoundary";
-import { WorkspaceDetails } from "@/components/WorkspaceDetails";
+  OrganisationBoundary,
+  useOrganisation,
+} from "@/components/OrganisationBoundary";
+import { OrganisationDetails } from "@/components/OrganisationDetails";
 import { OnboardingForm } from "@/components/OnboardingForm";
 import { ApiKeyManager } from "@/components/ApiKeyManager";
 import { AuditHistory } from "@/components/AuditHistory";
 
-function WorkspaceKeys() {
-  const workspace = useWorkspace();
-  return <ApiKeyManager organisationId={workspace.id} />;
+function OrganisationKeys() {
+  const organisation = useOrganisation();
+  return <ApiKeyManager organisationId={organisation.id} />;
 }
 
 export default function SettingsPage() {
   return (
     <Stack spacing={3}>
       <Typography variant="h1">Settings</Typography>
-      <WorkspaceBoundary onboarding={<OnboardingForm />}>
+      <OrganisationBoundary onboarding={<OnboardingForm />}>
         <Typography variant="h2">Organisation accounting settings</Typography>
-        <WorkspaceDetails />
+        <OrganisationDetails />
         <Typography color="text.secondary">
           The base currency and time zone are read-only. Clerk manages
           membership and roles.
@@ -32,9 +32,9 @@ export default function SettingsPage() {
           <OrganizationProfile routing="hash" />
         </Box>
         <Typography variant="h2">Integration keys</Typography>
-        <WorkspaceKeys />
+        <OrganisationKeys />
         <AuditHistory />
-      </WorkspaceBoundary>
+      </OrganisationBoundary>
     </Stack>
   );
 }

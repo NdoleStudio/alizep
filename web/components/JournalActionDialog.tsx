@@ -22,7 +22,7 @@ import {
 import { useState } from "react";
 import { useApi } from "@/lib/use-api";
 import { ApiError } from "@/lib/api";
-import { useWorkspace } from "@/components/WorkspaceBoundary";
+import { useOrganisation } from "@/components/OrganisationBoundary";
 import type {
   JournalPostingResponse,
   JournalRequest,
@@ -56,7 +56,7 @@ export function JournalActionDialog({
   onSuccess: (revision: number | string) => void;
   onQueued: (receipt: CorrectionJobReceipt) => void;
 }) {
-  const { id, baseCurrency } = useWorkspace();
+  const { id, baseCurrency } = useOrganisation();
   const { journal, kind } = action;
   const api = useApi();
   const client = useQueryClient();

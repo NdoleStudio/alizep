@@ -68,21 +68,24 @@ vi.mock("@/lib/use-api", () => ({
   }),
 }));
 
-const workspace: OrganisationResponse = {
-  id: "workspace-a",
+const organisation: OrganisationResponse = {
+  id: "organisation-a",
   clerkOrganisationId: "org_a",
   baseCurrency: "XAF",
   timeZone: "Africa/Douala",
 };
-type WorkspaceResponse = Awaited<
+type CurrentOrganisationResponse = Awaited<
   ReturnType<Api<unknown>["organisations"]["getCurrentOrganisation"]>
 >;
-function response(data: OrganisationResponse, status = 200): WorkspaceResponse {
+function response(
+  data: OrganisationResponse,
+  status = 200,
+): CurrentOrganisationResponse {
   // The generator declares a non-null error type, but successful responses carry null.
   return Object.assign(new Response(null, { status }), {
     data,
     error: null,
-  }) as unknown as WorkspaceResponse;
+  }) as unknown as CurrentOrganisationResponse;
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -92,7 +95,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 const missing = () =>
-  new ApiError(404, "Not configured", "workspace_not_initialised");
+  new ApiError(404, "Not configured", "organisation_not_initialised");
 const renderPage = (page: ReactNode = <DashboardPage />) =>
   render(<Providers>{page}</Providers>);
 
@@ -106,18 +109,18 @@ beforeEach(() => {
     orgId: "org_a",
     orgRole: "org:admin",
   });
-  getCurrent.mockReset().mockResolvedValue(response(workspace));
-  createCurrent.mockReset().mockResolvedValue(response(workspace, 201));
+  getCurrent.mockReset().mockResolvedValue(response(organisation));
+  createCurrent.mockReset().mockResolvedValue(response(organisation, 201));
 });
 
-describe("workspace boundary", () => {
-  it("waits for Clerk without requesting workspace data", () => {
+describe("organisation boundary", () => {
+  it("waits for Clerk without requesting organisation data", () => {
     auth.isLoaded = false;
     renderPage();
     expect(screen.getByRole("status")).toHaveTextContent("Loading");
     expect(getCurrent).not.toHaveBeenCalled();
   });
-  it("offers sign in without requesting workspace data", () => {
+  it("offers sign in without requesting organisation data", () => {
     auth.isSignedIn = false;
     renderPage();
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
@@ -130,10 +133,10 @@ describe("workspace boundary", () => {
     expect(screen.getByText("Create Clerk organisation")).toBeInTheDocument();
     expect(getCurrent).not.toHaveBeenCalled();
   });
-  it("renders the actual member workspace read-only and forwards an AbortSignal", async () => {
+  it("renders the actual member organisation read-only and forwards an AbortSignal", async () => {
     auth.orgRole = "org:member";
     renderPage();
-    expect(await screen.findByText(workspace.id)).toBeInTheDocument();
+    expect(await screen.findByText(organisation.id)).toBeInTheDocument();
     expect(screen.getByText("XAF")).toBeInTheDocument();
     expect(screen.getByText("Africa/Douala")).toBeInTheDocument();
     expect(
@@ -145,7 +148,7 @@ describe("workspace boundary", () => {
     getCurrent.mockRejectedValue(missing());
     renderPage();
     const zone = await screen.findByRole("textbox", { name: /Time zone/ });
-    expect(screen.queryByText(/workspace/i)).not.toBeInTheDocument();
+    expect(createCurrent).not.toHaveBeenCalled();
     expect(
       screen.queryByText("Create Clerk organisation"),
     ).not.toBeInTheDocument();
@@ -160,7 +163,7 @@ describe("workspace boundary", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
-  it("does not grant members workspace-creation controls", async () => {
+  it("does not grant members organisation-creation controls", async () => {
     auth.orgRole = "org:member";
     getCurrent.mockRejectedValue(missing());
     renderPage(<OnboardingPage />);
@@ -205,18 +208,18 @@ describe("workspace boundary", () => {
       "Unable to load organisation",
     );
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(workspace.id)).toBeInTheDocument();
+    expect(await screen.findByText(organisation.id)).toBeInTheDocument();
     expect(getCurrent).toHaveBeenCalledTimes(2);
   });
-  it("rejects a workspace response for another organisation", async () => {
+  it("rejects an organisation response for another organisation", async () => {
     getCurrent.mockResolvedValue(
-      response({ ...workspace, clerkOrganisationId: "org_other" }),
+      response({ ...organisation, clerkOrganisationId: "org_other" }),
     );
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Unable to load organisation",
     );
-    expect(screen.queryByText(workspace.id)).not.toBeInTheDocument();
+    expect(screen.queryByText(organisation.id)).not.toBeInTheDocument();
   });
 });
 
@@ -249,7 +252,7 @@ describe("onboarding and settings", () => {
     "creates with typed settings and accepts %s",
     async (status) => {
       getCurrent.mockRejectedValue(missing());
-      createCurrent.mockResolvedValue(response(workspace, status));
+      createCurrent.mockResolvedValue(response(organisation, status));
       renderPage(<OnboardingPage />);
       fireEvent.change(
         await screen.findByRole("textbox", { name: /Time zone/ }),
@@ -267,10 +270,10 @@ describe("onboarding and settings", () => {
       );
     },
   );
-  it("shows conflicts without replacing workspace settings", async () => {
+  it("shows conflicts without replacing organisation settings", async () => {
     getCurrent.mockRejectedValue(missing());
     createCurrent.mockRejectedValue(
-      new ApiError(409, "Settings conflict", "workspace_settings_conflict"),
+      new ApiError(409, "Settings conflict", "organisation_conflict"),
     );
     renderPage(<OnboardingPage />);
     fireEvent.change(
@@ -332,7 +335,7 @@ describe("identity isolation", () => {
       return <DashboardPage />;
     }
     const view = renderPage(<Probe />);
-    expect(await screen.findByText(workspace.id)).toBeInTheDocument();
+    expect(await screen.findByText(organisation.id)).toBeInTheDocument();
     const previous = scopedClient!;
     previous
       .getMutationCache()
@@ -344,7 +347,7 @@ describe("identity isolation", () => {
       2,
     );
     expect(
-      previous.getQueryState(["accounts", workspace.id, "wallet-overview"])
+      previous.getQueryState(["accounts", organisation.id, "wallet-overview"])
         ?.status,
     ).toBe("success");
     expect(previous.getMutationCache().getAll()).toHaveLength(1);
@@ -357,10 +360,10 @@ describe("identity isolation", () => {
     expect(previous.getQueryCache().getAll()).toHaveLength(0);
     expect(previous.getMutationCache().getAll()).toHaveLength(0);
     expect(scopedClient).not.toBe(previous);
-    expect(screen.queryByText(workspace.id)).not.toBeInTheDocument();
+    expect(screen.queryByText(organisation.id)).not.toBeInTheDocument();
   });
   it("aborts A's pending query and never displays its late response in B", async () => {
-    const pending = deferred<WorkspaceResponse>();
+    const pending = deferred<CurrentOrganisationResponse>();
     getCurrent.mockReturnValueOnce(pending.promise);
     const view = renderPage();
     await waitFor(() => expect(getCurrent).toHaveBeenCalledTimes(1));
@@ -368,8 +371,8 @@ describe("identity isolation", () => {
     auth.orgId = "org_b";
     getCurrent.mockResolvedValue(
       response({
-        ...workspace,
-        id: "workspace-b",
+        ...organisation,
+        id: "organisation-b",
         clerkOrganisationId: "org_b",
       }),
     );
@@ -378,16 +381,16 @@ describe("identity isolation", () => {
         <DashboardPage />
       </Providers>,
     );
-    expect(await screen.findByText("workspace-b")).toBeInTheDocument();
+    expect(await screen.findByText("organisation-b")).toBeInTheDocument();
     expect(signal?.aborted).toBe(true);
-    await act(async () => pending.resolve(response(workspace)));
-    expect(screen.queryByText("workspace-a")).not.toBeInTheDocument();
+    await act(async () => pending.resolve(response(organisation)));
+    expect(screen.queryByText("organisation-a")).not.toBeInTheDocument();
   });
   it.each(["orgId", "userId"] as const)(
     "clears cached UI on %s change",
     async (field) => {
       const view = renderPage();
-      expect(await screen.findByText("workspace-a")).toBeInTheDocument();
+      expect(await screen.findByText("organisation-a")).toBeInTheDocument();
       auth[field] = `${field}_b`;
       getCurrent.mockReturnValue(new Promise(() => {}));
       view.rerender(
@@ -395,7 +398,7 @@ describe("identity isolation", () => {
           <DashboardPage />
         </Providers>,
       );
-      expect(screen.queryByText("workspace-a")).not.toBeInTheDocument();
+      expect(screen.queryByText("organisation-a")).not.toBeInTheDocument();
       expect(screen.getByRole("status")).toHaveTextContent(
         "Loading organisation",
       );
@@ -403,7 +406,7 @@ describe("identity isolation", () => {
   );
   it("clears draft and pending mutation state on switching organisations", async () => {
     getCurrent.mockRejectedValue(missing());
-    const pending = deferred<WorkspaceResponse>();
+    const pending = deferred<CurrentOrganisationResponse>();
     createCurrent.mockReturnValue(pending.promise);
     const view = renderPage(<OnboardingPage />);
     fireEvent.change(
@@ -425,7 +428,7 @@ describe("identity isolation", () => {
       await screen.findByRole("textbox", { name: /Time zone/ }),
     ).toHaveValue("");
     expect(signal?.aborted).toBe(true);
-    await act(async () => pending.resolve(response(workspace)));
+    await act(async () => pending.resolve(response(organisation)));
     expect(
       screen.queryByRole("link", { name: "Open dashboard" }),
     ).not.toBeInTheDocument();
