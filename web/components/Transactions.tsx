@@ -34,13 +34,14 @@ import {
 } from "@/components/JournalActionDialog";
 
 type Cursor = { after: string; revision: string | number };
+type SelectedGroup = JournalGroupItem & { revision: Cursor["revision"] };
 
 export function Transactions() {
   const { id } = useOrganisation();
   const api = useApi();
   const admin = useAuth().orgRole === "org:admin";
   const [filter, setFilter] = useState("");
-  const [selected, setSelected] = useState<JournalGroupItem | null>(null);
+  const [selected, setSelected] = useState<SelectedGroup | null>(null);
   const [editing, setEditing] = useState(false);
   const [unresolved, setUnresolved] = useState<Proposal | null>(null);
   const [posted, setPosted] = useState<string | null>(null);
@@ -165,7 +166,9 @@ export function Transactions() {
         <Typography>No transactions found.</Typography>
       )}
       {history.data?.pages
-        .flatMap((p) => p.items)
+        .flatMap((p) =>
+          p.items.map((item) => ({ ...item, revision: p.revision })),
+        )
         .map((item) => (
           <Box
             key={item.id}
@@ -247,7 +250,7 @@ function GroupDetails({
   close,
   act,
 }: {
-  group: JournalGroupItem;
+  group: SelectedGroup;
   close: () => void;
   act?: (choice: JournalAction) => void;
 }) {
@@ -256,18 +259,31 @@ function GroupDetails({
   const [index, setIndex] = useState(0);
   const [chosen, setChosen] = useState<JournalPostingResponse[]>([]);
   const query = useQuery({
-    queryKey: ["group", id, group.id],
+    queryKey: ["group", id, group.id, group.revision],
     queryFn: async ({ signal }) =>
-      (await api.journals.getJournalGroup(id, group.id, { signal })).data,
+      (
+        await api.journals.getJournalGroup(
+          id,
+          group.id,
+          { revision: group.revision },
+          { signal },
+        )
+      ).data,
   });
   const journals = query.data?.journals ?? [];
   const journalId = journals[index];
   const detail = useQuery({
-    queryKey: ["journal", id, journalId],
+    queryKey: ["journal", id, journalId, group.revision],
     enabled: !!journalId,
     queryFn: async ({ signal }) =>
-      (await api.journals.getJournal(id, journalId, undefined, { signal }))
-        .data,
+      (
+        await api.journals.getJournal(
+          id,
+          journalId,
+          { revision: group.revision },
+          { signal },
+        )
+      ).data,
   });
   return (
     <Dialog

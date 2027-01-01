@@ -160,6 +160,9 @@ the new adapter. A passing in-memory CRUD test is insufficient.
   and submit. A generated `int64` can be `number | string`; do not round
   revision IDs through floating point. Check response shape before dropping
   a pending command. A lost response is not a failed posting.
+- `Transactions` captures the selected page's ledger revision when opening
+  a group. Both group and journal requests and cache keys use that revision;
+  refresh the list and reopen to inspect newer activity.
 - `TransactionEditor`, `JournalActionDialog` and `CorrectionProgress` separate
   review, posting, queue acceptance, progress and publication. `RateSchedule`
   separates preview from confirmation. `DailyReport`, `MonthlyReport` and

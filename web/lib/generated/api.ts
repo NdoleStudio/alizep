@@ -1225,6 +1225,13 @@ export class Api<
     getJournalGroup: (
       organisationId: string,
       id: string,
+      query?: {
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+      },
       params: RequestParams = {},
     ) =>
       this.request<
@@ -1233,6 +1240,7 @@ export class Api<
       >({
         path: `/v1/organisations/${organisationId}/groups/${id}`,
         method: "GET",
+        query: query,
         secure: true,
         format: "json",
         ...params,

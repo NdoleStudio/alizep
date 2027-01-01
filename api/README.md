@@ -114,7 +114,9 @@ remaining refundable quantity. The refund uses its own effective quote.
   wallet. `repayment` debits a liability and reduces the wallet. Record
   interest separately as an expense in `fees`, never as principal.
 - `GET /groups`, `GET /groups/{id}` and `GET /journals/{id}` require financial
-  read permission. The list and journal reads can select a published `revision`.
+  read permission. All three accept an optional `revision` (default: current).
+  Carry the list revision through group and journal reads. Groups created later
+  return 404; later appends are excluded. Voids remain in group history.
   Filter the group list by its exact `reference`.
   Entry `book` amounts are signed base-currency values (debit positive), and
   `native` and `economic` values are preserved separately.
