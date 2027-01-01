@@ -20,7 +20,7 @@ explicit confirmation by the initiating Admin before publication.
 | [scripts](scripts)             | Reproducible build, contract and browser checks                                |
 
 **Continuing development?** Start with the [engineering handoff](docs/architecture.md)
-for the current architecture, remaining work and a new-session prompt.
+for the current architecture, remaining work and Copilot session startup.
 The [algorithm reference](docs/algorithms.md) walks through posting, FX,
 corrections, job recovery and reporting with examples and regression tests.
 
