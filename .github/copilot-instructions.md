@@ -1,11 +1,22 @@
 # Copilot Instructions
 
+## Start every Copilot session
+
+Before answering the first repository question or making changes, read
+[the engineering handoff](../docs/architecture.md) and then
+[the algorithms and worked examples](../docs/algorithms.md) in full from
+the current checkout. Do this once per session without waiting for the
+user to request it. Read long files in sections if necessary. If either
+file is unavailable, say which one; do not substitute prior chat history.
+
+Check `git status -sb` and recent commits against the handoff baseline.
+For continuation work, also check `git worktree list`, open and recently
+merged PRs, and current CI. Treat historical plans as context, not a task
+queue. Start only the work the user requested.
+
 ## Before architectural changes
 
-Read the [engineering handoff](../docs/architecture.md) first, especially
-the change checklist and the relevant source/test map. For changes to
-money, posting, rates, time, persistence, reporting or background execution,
-also read the matching [algorithms and worked examples](../docs/algorithms.md).
+Follow the handoff's change checklist and relevant source/test map.
 Verify the current implementation and tests against the approved specifications
 linked there. Flag discrepancies rather than silently inventing financial rules.
 In the same PR, update the affected guide, regression examples and contracts

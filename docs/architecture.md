@@ -7,18 +7,14 @@ assume a previous terminal, running database, signed-in browser or chat history.
 
 ## Start a new session
 
-Paste the following into a new coding session at the repository root:
+With [repository instructions](../.github/copilot-instructions.md) enabled,
+start Copilot in this checkout and describe the task and an acceptance
+example. No setup prompt is needed. The instructions tell Copilot to read
+this handoff and the algorithm reference before starting work. If your
+client does not load repository instructions, ask it to read those files first.
 
-> Read `.github/copilot-instructions.md`, `docs/architecture.md` and the
-> relevant sections of `docs/algorithms.md`. Check `git status -sb`,
-> `git worktree list`, the latest merged and open PRs and the current CI
-> results. Compare the requested change with the approved spec, current
-> code and tests. Identify the organisation, revision and publication
-> boundaries it touches. Preserve user changes, local data and Clerk
-> settings. Work on a feature branch, add a regression, verify it, open a PR
-> to main and request Copilot review. Do not provision, deploy, migrate
-> production data or run live acceptance without explicit approval. My task is:
-> **[describe the change and its acceptance example]**.
+Preserve user changes, local data and Clerk settings. Do not provision,
+deploy, migrate production data or run live acceptance without explicit approval.
 
 Use this guide for orientation and [the algorithm reference](algorithms.md)
 for behavioural detail. The [rewrite design](superpowers/specs/2026-10-07-alizep-rewrite-design.md)
