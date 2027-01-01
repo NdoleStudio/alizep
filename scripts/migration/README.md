@@ -176,3 +176,27 @@ requires an explanation, such as a wallet with no activity. This comparison
 cannot detect an omitted intermediate checkpoint without an independent
 inventory, or prove the underlying postings were valued correctly. Partition
 large runs by wallet: the query reads historical entries for each checkpoint.
+
+Set `SET LOCAL TIME ZONE 'UTC';` in the export transaction before running
+`target-checkpoints.sql`. Check the resulting JSON lines against an independent
+inventory of expected checkpoints from the reviewed rehearsal records:
+
+```powershell
+node scripts\migration\checkpoint-coverage.mjs C:\rehearsal\expected.jsonl C:\rehearsal\checkpoints.jsonl
+```
+
+Use only the following fields in the inventory, with lowercase UUIDs and
+positive decimal revision strings. Sort by organisation UUID, wallet UUID,
+then numeric checkpoint revision. Use one pin per organisation. For a wallet
+expected to have no checkpoint, use a single null checkpoint revision with
+an explicit reviewed reason instead of checkpoint rows.
+
+```jsonl
+{"organisationId":"11111111-1111-4111-8111-111111111111","walletId":"22222222-2222-4222-8222-222222222222","revision":"12","checkpointRevision":"9"}
+{"organisationId":"11111111-1111-4111-8111-111111111111","walletId":"33333333-3333-4333-8333-333333333333","revision":"12","checkpointRevision":null,"reason":"Wallet created without activity"}
+```
+
+Exit `0` prints checkpoint and explained-absence counts. Exit `2` blocks
+acceptance on empty, invalid, missing, extra, unordered or mismatched evidence.
+Never derive the inventory from the checkpoint export itself: the comparison
+cannot detect an omission shared by both files or approve an explanation.
