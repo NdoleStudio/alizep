@@ -258,6 +258,14 @@ of the journal visible at that revision, in original sequence order. Keep
 voided journals in history. A refund appended at R12 with an R9 effective
 date is absent when opening an R10 list, even after R12 has published.
 
+For chronological group lists, use the lowest journal sequence and its
+latest version at the pin, including the retained date on a void. A sale
+on 1 October with a refund on 3 October still sorts before a 2 October
+sale in oldest-first order. Correcting the sale date changes its position
+only at revisions that include the correction. Break ties by ascending
+group UUID in either direction. Resolve the cursor's date under the same
+organisation, reference and revision before comparing the next tuple.
+
 ## Exchange rate schedules
 
 Source: [RateEndpoints](../api/Api/Ledger/RateEndpoints.cs),

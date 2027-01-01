@@ -346,6 +346,8 @@ export interface JournalGroupItem {
   id: string;
   reference: string;
   description: string | null;
+  /** @format date-time */
+  effectiveAt?: string | null;
 }
 
 export interface JournalGroupPage {
@@ -1167,6 +1169,7 @@ export class Api<
          */
         limit?: number | string;
         reference?: string;
+        order?: string;
       },
       params: RequestParams = {},
     ) =>

@@ -1877,6 +1877,51 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       expect(keys[0]).toBe(keys[1]);
     });
   }
+  test("transaction date order starts a fresh list and keeps the exact reference", async ({
+    page,
+  }) => {
+    await fixture(page);
+    await page.route("https://api.alizep.test/**/groups**", (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const order = params.get("order");
+      const nextPage =
+        params.get("after") === "order" && params.get("revision") === "2";
+      const reference = params.get("reference") ?? "All";
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              id: nextPage ? "second" : "order",
+              reference,
+              effectiveAt: "2026-10-01T12:00:00Z",
+              description: `${reference} ${order} ${nextPage ? "second" : "first"}`,
+            },
+          ],
+          next: nextPage ? null : "order",
+          revision: 2,
+        },
+      });
+    });
+    await page.goto(
+      "/tests/browser/index.html?page=transactions&scenario=member",
+    );
+    await expect(page.getByText("All newest first")).toBeVisible();
+    const timestamp = page.locator('time[datetime="2026-10-01T12:00:00Z"]');
+    await expect(timestamp).toBeVisible();
+    await expect(timestamp).toHaveText(
+      /Oct 1, 2026,? 1:00:00 PM · Africa\/Douala/,
+    );
+    await page.getByLabel("Exact reference").fill("sale");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("sale newest first")).toBeVisible();
+    await page.getByRole("button", { name: "Load more transactions" }).click();
+    await expect(page.getByText("sale newest second")).toBeVisible();
+    await page.getByRole("button", { name: "Newest first" }).click();
+    await expect(page.getByText("sale oldest first")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "sale", exact: true }),
+    ).toBeVisible();
+  });
   test("transaction entries identify both accounts sharing one statement reference", async ({
     page,
   }) => {

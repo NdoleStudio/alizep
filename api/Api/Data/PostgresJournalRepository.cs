@@ -5,12 +5,35 @@ namespace Api.Data;
 
 internal sealed class PostgresJournalRepository(AlizepDbContext db) : IJournalRepository
 {
-    public async Task<JournalGroupItem[]?> ListGroupsAsync(Guid org, long revision, string? reference, Guid? after,
+    public async Task<JournalGroupItem[]?> ListGroupsAsync(Guid org, long revision, string? reference, string? order, Guid? after,
         int take, CancellationToken ct)
     {
         var query = db.JournalGroups.AsNoTracking().Where(x => x.OrganisationId == org && x.Revision <= revision);
         if (reference is not null)
             query = query.Where(x => x.Reference == reference);
+        if (order is not null)
+        {
+            // The first journal anchors the group even when a later append is backdated.
+            var dated = from g in query
+                        from date in (from j in db.Journals
+                                      join v in History(org, revision) on j.Id equals v.JournalId
+                                      where j.OrganisationId == org && j.GroupId == g.Id
+                                      orderby j.Sequence, v.Revision descending
+                                      select v.EffectiveAt).Take(1)
+                        select new { g.Id, g.Reference, g.Description, Date = date };
+            var newest = order == "newest";
+            if (after is { } anchor)
+            {
+                var row = await dated.SingleOrDefaultAsync(x => x.Id == anchor, ct);
+                if (row is null)
+                    return null;
+                dated = dated.Where(x => (newest ? x.Date < row.Date : x.Date > row.Date)
+                    || (x.Date == row.Date && x.Id.CompareTo(anchor) > 0));
+            }
+            return await (newest ? dated.OrderByDescending(x => x.Date) : dated.OrderBy(x => x.Date))
+                .ThenBy(x => x.Id).Take(take)
+                .Select(x => new JournalGroupItem(x.Id, x.Reference, x.Description, x.Date)).ToArrayAsync(ct);
+        }
         if (after is { } cursor)
         {
             if (!await query.AnyAsync(x => x.Id == cursor, ct))
@@ -18,7 +41,7 @@ internal sealed class PostgresJournalRepository(AlizepDbContext db) : IJournalRe
             query = query.Where(x => x.Id.CompareTo(cursor) > 0);
         }
         return await query.OrderBy(x => x.Id).Take(take)
-            .Select(x => new JournalGroupItem(x.Id, x.Reference, x.Description)).ToArrayAsync(ct);
+            .Select(x => new JournalGroupItem(x.Id, x.Reference, x.Description, null)).ToArrayAsync(ct);
     }
 
     public Task<JournalGroup?> FindGroupAsync(Guid org, Guid id, CancellationToken ct) =>

@@ -27,11 +27,13 @@ internal static class JournalEndpoints
 
     private static Task<IResult> ListAsync(Guid organisationId, ClaimsPrincipal user, LedgerAdministration ledger,
         IJournalRepository repository, CancellationToken ct, Guid? after = null, long? revision = null, int limit = 50,
-        string? reference = null) =>
+        string? reference = null, string? order = null) =>
         ledger.ReadAsync(organisationId, user, async (_, current) =>
         {
             if (limit is < 1 or > 100)
                 return Invalid("limit", "Use a page size from 1 to 100.");
+            if (order is not (null or "newest" or "oldest"))
+                return Invalid("order", "Use newest or oldest.");
             if (after.HasValue && !revision.HasValue)
                 return Invalid("revision", "Supply the revision returned by the first page.");
             var selected = revision ?? current;
@@ -42,7 +44,7 @@ internal static class JournalEndpoints
                 try { reference = JournalInput.Text(reference, 128, "reference"); }
                 catch (JournalProblem problem) { return problem.Result; }
             }
-            var rows = await repository.ListGroupsAsync(organisationId, selected, reference, after, limit + 1, ct);
+            var rows = await repository.ListGroupsAsync(organisationId, selected, reference, order, after, limit + 1, ct);
             if (rows is null)
                 return Invalid("after", "Use a cursor from the same journal groups and revision.");
             return Results.Ok(new JournalGroupPage(selected, rows.Take(limit).ToArray(),

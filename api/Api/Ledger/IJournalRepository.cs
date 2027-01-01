@@ -5,7 +5,7 @@ public sealed record PublishedJournal(LedgerJournal Journal, JournalVersion Vers
 
 public interface IJournalRepository
 {
-    Task<JournalGroupItem[]?> ListGroupsAsync(Guid org, long revision, string? reference, Guid? after, int take, CancellationToken ct);
+    Task<JournalGroupItem[]?> ListGroupsAsync(Guid org, long revision, string? reference, string? order, Guid? after, int take, CancellationToken ct);
     Task<JournalGroup?> FindGroupAsync(Guid org, Guid id, CancellationToken ct);
     Task<Guid[]> GroupJournalIdsAsync(Guid org, Guid groupId, long revision, CancellationToken ct);
     Task<PublishedJournal?> ReadAsync(Guid org, Guid id, long revision, CancellationToken ct);

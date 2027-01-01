@@ -37,10 +37,16 @@ type Cursor = { after: string; revision: string | number };
 type SelectedGroup = JournalGroupItem & { revision: Cursor["revision"] };
 
 export function Transactions() {
-  const { id } = useOrganisation();
+  const { id, timeZone } = useOrganisation();
   const api = useApi();
   const admin = useAuth().orgRole === "org:admin";
   const [filter, setFilter] = useState("");
+  const [order, setOrder] = useState<"newest" | "oldest">("newest");
+  const dates = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "medium",
+    timeZone,
+  });
   const [selected, setSelected] = useState<SelectedGroup | null>(null);
   const [editing, setEditing] = useState(false);
   const [unresolved, setUnresolved] = useState<Proposal | null>(null);
@@ -51,13 +57,13 @@ export function Transactions() {
   const track = (jobId: string) =>
     setJobs((items) => [jobId, ...items.filter((item) => item !== jobId)]);
   const history = useInfiniteQuery({
-    queryKey: ["transactions", id, filter],
+    queryKey: ["transactions", id, filter, order],
     initialPageParam: undefined as Cursor | undefined,
     queryFn: async ({ pageParam, signal }) =>
       (
         await api.journals.listJournalGroups(
           id,
-          { reference: filter || undefined, ...pageParam },
+          { reference: filter || undefined, order, ...pageParam },
           { signal },
         )
       ).data,
@@ -86,6 +92,13 @@ export function Transactions() {
         />
         <Button type="submit" variant="outlined">
           Search
+        </Button>
+        <Button
+          type="button"
+          variant="outlined"
+          onClick={() => setOrder(order === "newest" ? "oldest" : "newest")}
+        >
+          {order === "newest" ? "Newest first" : "Oldest first"}
         </Button>
         {admin && !action && (
           <Button
@@ -185,6 +198,13 @@ export function Transactions() {
             >
               {item.reference}
             </Button>
+            {item.effectiveAt && (
+              <Typography variant="body2" color="text.secondary">
+                <time dateTime={item.effectiveAt}>
+                  {dates.format(new Date(item.effectiveAt))} · {timeZone}
+                </time>
+              </Typography>
+            )}
             {item.description && (
               <Typography variant="body2" color="text.secondary">
                 {item.description}
