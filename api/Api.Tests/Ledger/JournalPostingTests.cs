@@ -937,14 +937,23 @@ public sealed class JournalPostingTests(PostgresFixture database)
             HttpStatusCode.Created);
         var first = await Read(await admin.GetAsync(groups + "?order=newest&limit=1", Ct));
         var cursor = first.GetProperty("next").GetGuid();
-        Assert.Contains(cursor, new[] { a, b });
+        var tied = new[] { a, b }.Order().ToArray();
+        Assert.Equal(tied[0], cursor);
         var revision = first.GetProperty("revision").GetInt64();
         await Create("later", "2026-10-04T00:00:00Z");
         var rest = await Read(await admin.GetAsync($"{groups}?order=newest&revision={revision}&after={cursor}", Ct));
-        Assert.Equal(new[] { cursor == a ? b : a, original },
+        Assert.Equal(new[] { tied[1], original },
             rest.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()));
-        var oldest = await Read(await admin.GetAsync(groups + "?order=oldest", Ct));
-        Assert.Equal(original, oldest.GetProperty("items")[0].GetProperty("id").GetGuid());
+        var oldest = $"{groups}?order=oldest&revision={revision}&limit=1";
+        var page = await Read(await admin.GetAsync(oldest, Ct));
+        foreach (var expected in new[] { original, tied[0] })
+        {
+            Assert.Equal(expected, Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            Assert.Equal(expected, page.GetProperty("next").GetGuid());
+            page = await Read(await admin.GetAsync($"{oldest}&after={expected}", Ct));
+        }
+        Assert.Equal(tied[1], Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Equal(JsonValueKind.Null, page.GetProperty("next").ValueKind);
         var detail = await Read(await admin.GetAsync($"{groups}/{original}", Ct));
         var journalId = detail.GetProperty("journals")[0].GetGuid();
         var journal = await Read(await admin.GetAsync($"{path}/journals/{journalId}", Ct));

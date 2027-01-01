@@ -1906,9 +1906,11 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       "/tests/browser/index.html?page=transactions&scenario=member",
     );
     await expect(page.getByText("All newest first")).toBeVisible();
-    await expect(
-      page.locator('time[datetime="2026-10-01T12:00:00Z"]'),
-    ).toBeVisible();
+    const timestamp = page.locator('time[datetime="2026-10-01T12:00:00Z"]');
+    await expect(timestamp).toBeVisible();
+    await expect(timestamp).toHaveText(
+      /Oct 1, 2026,? 1:00:00 PM · Africa\/Douala/,
+    );
     await page.getByLabel("Exact reference").fill("sale");
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.getByText("sale newest first")).toBeVisible();
