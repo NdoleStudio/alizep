@@ -382,6 +382,25 @@ Disabled by default. Only configure these for an approved deployment:
 
 No queue, scheduler, service identity or live deployment is created by the API.
 
+### Stateless Cloud Run execution
+
+Use an HTTP **push** queue targeting the same Cloud Run service, not a
+pull loop, a separate Cloud Run Job or a timer inside an API instance.
+One instance may accept a command, another may process its first chunk
+and a third may publish. Each request awaits its database work; no job
+requires sticky sessions, a live process between requests or local disk.
+The Cloud Tasks client and short-lived Clerk directory cache are disposable.
+PostgreSQL must stay external and support the documented advisory locks.
+
+Treat delivery as at least once. Keep the service request timeout above the
+worker budget and configure the external recovery schedule even with retries:
+an instance can stop after committing a job but before enqueueing its task.
+Keep the queue and both job flags consistent across traffic-serving revisions
+when correction processing is enabled. Test a restart between chunks and
+duplicate delivery before rollout. `ReportJobTests` exercises this offline
+with separate API hosts, controlled OIDC and disposable PostgreSQL; it
+does not verify deployed IAM, Cloud Tasks or Scheduler.
+
 ## Toolchain
 
 - .NET SDK: **10.0.401**, selected by the repository's `global.json`.

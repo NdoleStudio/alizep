@@ -74,8 +74,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.Equal(root + path, resumed.Headers.Location?.OriginalString);
         var competing = await Post("/rates/preview-jobs", quote with { rate = "0.9" }, HttpStatusCode.Accepted);
         var first = queue.Deliveries.Last(x => x.JobId == id);
-        await using (var scope = host.Services.CreateAsyncScope())
-            await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(first, Ct);
+        await PushCorrectionOnFreshHost(first, queue);
         var checkpoint = await db.CorrectionJobs.AsNoTracking().SingleAsync(x => x.Id == id, Ct);
         Assert.Equal("queued", checkpoint.State);
         Assert.Equal(0, checkpoint.Evaluated);
@@ -156,8 +155,7 @@ public sealed class ReportJobTests(PostgresFixture database)
             {
                 var message = queue.Deliveries[i];
                 if (message.JobId != id) continue;
-                await using var scope = host.Services.CreateAsyncScope();
-                await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(message, Ct);
+                await PushCorrectionOnFreshHost(message, queue);
                 if (message.Chunk == 0)
                 {
                     var progress = await admin.GetFromJsonAsync<JsonElement>($"{root}/correction-jobs/{id}", Ct);
@@ -277,7 +275,7 @@ public sealed class ReportJobTests(PostgresFixture database)
             await using var scope = host.Services.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<ReportJobRunner>().ProcessAsync(delivery, Ct);
         }
-        await Task.WhenAll(Run(first), Run(first));
+        await Task.WhenAll(Run(first), PushCorrectionOnFreshHost(first, queue));
         await using var db = database.CreateContext();
         Assert.True(await db.JournalValuations.AnyAsync(x => x.OrganisationId == org && x.BatchId == job, Ct));
         Assert.Equal(revision, await db.LedgerRevisions.Where(x => x.OrganisationId == org).MaxAsync(x => x.Number, Ct));
@@ -292,7 +290,7 @@ public sealed class ReportJobTests(PostgresFixture database)
         var competitor = await Post("/correction-jobs", correction, HttpStatusCode.Accepted);
         var competingId = competitor.GetProperty("id").GetGuid();
         var competing = queue.Deliveries.Single(x => x.JobId == competingId);
-        await Run(competing);
+        await PushCorrectionOnFreshHost(competing, queue);
         for (var index = 1; index < queue.Deliveries.Count && index < 50; index++) await Run(queue.Deliveries[index]);
         await Run(first);
         using var member = app.ClerkClient(clerk, "member");
@@ -569,38 +567,60 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.Equal(2, attempts);
     }
 
-    [Fact]
-    public async Task Internal_workers_require_their_designated_identity_and_exact_audience()
+    private const string Origin = "https://jobs.alizep.test";
+    private const string Worker = "tasks@alizep-test.iam.gserviceaccount.com";
+    private const string Scheduler = "scheduler@alizep-test.iam.gserviceaccount.com";
+
+    private async Task PushCorrectionOnFreshHost(ReportDelivery delivery, TestQueue queue)
     {
-        const string origin = "https://jobs.alizep.test";
-        const string worker = "tasks@alizep-test.iam.gserviceaccount.com";
-        const string scheduler = "scheduler@alizep-test.iam.gserviceaccount.com";
+        Assert.True(delivery.Correction);
         using var rsa = RSA.Create(2048);
         var signingKey = new RsaSecurityKey(rsa) { KeyId = "offline-google" };
         await using var app = new FoundationFactory(database.ConnectionString);
-        await using var host = app.WithWebHostBuilder(builder =>
+        await using var worker = app.WithWebHostBuilder(builder =>
         {
-            builder.UseSetting("ReportJobs:Enabled", "true");
-            builder.UseSetting("ReportJobs:Origin", origin);
-            builder.UseSetting("ReportJobs:Queue", "projects/test/locations/test/queues/test");
-            builder.UseSetting("ReportJobs:TaskIdentity", worker);
-            builder.UseSetting("ReportJobs:RecoveryIdentity", scheduler);
-            builder.ConfigureTestServices(services =>
+            ConfigureWorker(builder, signingKey, queue);
+            builder.UseSetting("ReportJobs:CorrectionsEnabled", "true");
+        });
+        using var client = worker.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", WorkerToken(signingKey, Worker));
+        using var response = await client.PostAsJsonAsync("/internal/reports/process", delivery, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    private static void ConfigureWorker(IWebHostBuilder builder, SecurityKey signingKey, TestQueue? queue = null)
+    {
+        builder.UseSetting("ReportJobs:Enabled", "true");
+        builder.UseSetting("ReportJobs:Origin", Origin);
+        builder.UseSetting("ReportJobs:Queue", "projects/test/locations/test/queues/test");
+        builder.UseSetting("ReportJobs:TaskIdentity", Worker);
+        builder.UseSetting("ReportJobs:RecoveryIdentity", Scheduler);
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IReportQueue>(queue ?? new TestQueue());
+            services.PostConfigure<JwtBearerOptions>("ReportWorker", options =>
             {
-                services.AddSingleton<IReportQueue>(new TestQueue());
-                services.PostConfigure<JwtBearerOptions>("ReportWorker", options =>
-                {
-                    var configuration = new OpenIdConnectConfiguration { Issuer = "https://accounts.google.com" };
-                    configuration.SigningKeys.Add(signingKey);
-                    options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
-                });
+                var configuration = new OpenIdConnectConfiguration { Issuer = "https://accounts.google.com" };
+                configuration.SigningKeys.Add(signingKey);
+                options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
             });
         });
-        using var client = host.CreateClient();
-        string Token(string who, string audience = origin) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+    }
+
+    private static string WorkerToken(SecurityKey signingKey, string who, string audience = Origin) =>
+        new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
             issuer: "https://accounts.google.com", audience: audience, expires: DateTime.UtcNow.AddMinutes(1),
             claims: [new("email", who), new("email_verified", "true")],
             signingCredentials: new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256)));
+
+    [Fact]
+    public async Task Internal_workers_require_their_designated_identity_and_exact_audience()
+    {
+        using var rsa = RSA.Create(2048);
+        var signingKey = new RsaSecurityKey(rsa) { KeyId = "offline-google" };
+        await using var app = new FoundationFactory(database.ConnectionString);
+        await using var host = app.WithWebHostBuilder(builder => ConfigureWorker(builder, signingKey));
+        using var client = host.CreateClient();
         async Task<HttpStatusCode> Send(string action, string token)
         {
             using var message = new HttpRequestMessage(HttpMethod.Post, "/internal/reports/" + action)
@@ -612,11 +632,11 @@ public sealed class ReportJobTests(PostgresFixture database)
             return response.StatusCode;
         }
         Assert.Equal(HttpStatusCode.Unauthorized, await Send("process", app.IssueToken("org_test")));
-        Assert.Equal(HttpStatusCode.Unauthorized, await Send("process", Token(worker, origin + "/")));
-        Assert.Equal(HttpStatusCode.Forbidden, await Send("process", Token(scheduler)));
-        Assert.Equal(HttpStatusCode.Forbidden, await Send("recover", Token(worker)));
-        Assert.Equal(HttpStatusCode.NoContent, await Send("process", Token(worker)));
-        Assert.Equal(HttpStatusCode.NoContent, await Send("recover", Token(scheduler)));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Send("process", WorkerToken(signingKey, Worker, Origin + "/")));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("process", WorkerToken(signingKey, Scheduler)));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("recover", WorkerToken(signingKey, Worker)));
+        Assert.Equal(HttpStatusCode.NoContent, await Send("process", WorkerToken(signingKey, Worker)));
+        Assert.Equal(HttpStatusCode.NoContent, await Send("recover", WorkerToken(signingKey, Scheduler)));
     }
 
     [Fact]
@@ -693,8 +713,26 @@ public sealed class ReportJobTests(PostgresFixture database)
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(day, Ct)).StatusCode);
         await Post("/groups", new { reference = "during-job", journals = new[] { expense } });
         var final = Assert.Single(queue.Deliveries, x => x.JobId == jobId && x.Chunk == 1);
-        await Run(final);
-        var page = await admin.GetFromJsonAsync<JsonElement>(day, Ct);
+        var now = app.Clock.GetUtcNow();
+        await host.DisposeAsync();
+
+        // A fresh instance receives only the delivery, not the previous host's queue or services.
+        using var rsa = RSA.Create(2048);
+        var signingKey = new RsaSecurityKey(rsa) { KeyId = "offline-google" };
+        await using var restarted = new FoundationFactory(database.ConnectionString);
+        restarted.Clock.Advance(now - restarted.Clock.GetUtcNow());
+        await using var worker = restarted.WithWebHostBuilder(builder => ConfigureWorker(builder, signingKey));
+        using var client = worker.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", WorkerToken(signingKey, Worker));
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var response = await client.PostAsJsonAsync("/internal/reports/process", final, Ct);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+        client.DefaultRequestHeaders.Authorization = new("Bearer", restarted.IssueToken(clerk));
+        var page = await client.GetFromJsonAsync<JsonElement>(day, Ct);
+        Assert.Equal(jobId, page.GetProperty("id").GetGuid());
+        Assert.Equal(1, await db.DailyMovementReports.CountAsync(x => x.OrganisationId == org, Ct));
         Assert.Equal(receipt.GetProperty("sourceRevision").GetInt64(), page.GetProperty("sourceRevision").GetInt64());
         Assert.Equal(page.GetProperty("sourceRevision").GetInt64() + 1, page.GetProperty("ledgerRevision").GetInt64());
         Assert.Equal("550.00", page.GetProperty("items").EnumerateArray()
