@@ -918,6 +918,46 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Group_search_matches_literal_text_and_only_current_published_lines_at_the_pin()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var cost = await Account(admin, path, "FULFILMENT", "category", "expense");
+        var other = await Account(admin, path, "OTHER", "category", "expense");
+        var expense = new { kind = "expense", effectiveAt = Start, walletId = wallet, categoryId = cost,
+            amount = "10", statementReference = "bank-437" };
+        var groups = path + "/groups";
+        var group = await Read(await Post(admin, groups, new
+        {
+            reference = "receipt-12", description = "5% discount", journals = new[] { expense }
+        }), HttpStatusCode.Created);
+        var revision = group.GetProperty("revision").GetInt64();
+        var journalId = group.GetProperty("journals")[0].GetGuid();
+        var id = group.GetProperty("id").GetGuid();
+        await Read(await Post(admin, groups, new { reference = "second", journals = new[] {
+            expense with { categoryId = other, statementReference = "bank-900" } } }), HttpStatusCode.Created);
+        async Task<Guid[]> Search(string term, string extra = "")
+        {
+            var page = await Read(await admin.GetAsync($"{groups}?order=newest&search={Uri.EscapeDataString(term)}{extra}", Ct));
+            return page.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()).ToArray();
+        }
+        foreach (var term in new[] { "ceipt", "%", "discount", "FULFIL", cost.ToString(), "437" })
+            Assert.Equal(id, Assert.Single(await Search(term)));
+        Assert.Empty(await Search("_"));
+        var change = new { journalId, expectedVersion = revision,
+            replacement = expense with { categoryId = other, statementReference = "replacement" } };
+        await Read(await Post(admin, path + "/corrections", new { reason = "correct expense", changes = new[] { change } }));
+        Assert.Empty(await Search("437"));
+        Assert.Empty(await Search("FULFIL"));
+        Assert.Equal(id, Assert.Single(await Search("437", $"&revision={revision}")));
+        Assert.Empty(await Search("replacement", $"&revision={revision}"));
+        await AuthenticationTests.AssertProblem(await admin.GetAsync($"{groups}?search=second&after={id}&revision={revision}", Ct),
+            HttpStatusCode.BadRequest, "validation_failed");
+    }
+
+    [Fact]
     public async Task Group_date_order_pins_the_first_journal_and_pages_through_ties()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

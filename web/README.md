@@ -310,6 +310,11 @@ exhausted delivery or review the impact later. Queuing does not publish a rate.
 Retry a lost queue or confirmation response in the open dialog to reuse its key.
 
 Use Transactions to search by exact reference and inspect posted entries.
+Select **Broader search** before submitting to match part of a group reference,
+description, statement reference, posting account name or code, or a full
+account UUID. Text matching is case-sensitive. Clear the field and submit
+to show all groups. Search returns the whole matching group, not just the
+matching line. The date order and details use the list's ledger revision.
 Admins can review a group of events, post it and retry an uncertain submission
 with the same command key while the review remains open. For a collection or
 expense, **Correct amount** replaces only the amount after a reason and review.

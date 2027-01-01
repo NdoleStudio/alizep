@@ -34,9 +34,11 @@ public sealed class LedgerWorkloadTests(PostgresFixture database, ITestOutputHel
         var writes = new ConcurrentBag<double>();
         var reads = new ConcurrentBag<double>();
         var replays = new ConcurrentBag<double>();
+        var chronological = new ConcurrentBag<double>();
+        var searches = new ConcurrentBag<double>();
         var first = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-        async Task<(Func<Task> Measure, Func<Task> Replay, Func<Task> Verify)> SeedAsync(HttpClient client)
+        async Task<(Func<Task> Measure, Func<Task> Replay, Func<Task> Browse, Func<Task> Verify)> SeedAsync(HttpClient client)
         {
             var clerk = $"org_{Guid.NewGuid():N}";
             client.DefaultRequestHeaders.Authorization = new("Bearer", app.IssueToken(clerk));
@@ -103,6 +105,29 @@ public sealed class LedgerWorkloadTests(PostgresFixture database, ITestOutputHel
                 await Post("/groups?replay=true", new { reference = "backdated", journals = Sale(instant.AddSeconds(-1)) });
                 replays.Add(Stopwatch.GetElapsedTime(replay).TotalMilliseconds);
             }
+            async Task Browse()
+            {
+                foreach (var (filter, samples) in new[] { ("", chronological), ("&search=FEES", searches) })
+                {
+                    var seen = new HashSet<Guid>();
+                    var cursor = "";
+                    for (var page = 0; page < 5; page++)
+                    {
+                        using var request = new HttpRequestMessage(HttpMethod.Get,
+                            $"{root}/groups?order=newest&limit=10{filter}{cursor}");
+                        request.Headers.Authorization = new("Bearer", app.IssueToken(clerk));
+                        var started = Stopwatch.GetTimestamp();
+                        using var response = await client.SendAsync(request, Ct);
+                        samples.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                        var result = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+                        foreach (var item in result.GetProperty("items").EnumerateArray())
+                            Assert.True(seen.Add(item.GetProperty("id").GetGuid()));
+                        cursor = $"&revision={result.GetProperty("revision")}&after={result.GetProperty("next")}";
+                    }
+                    Assert.Equal(50, seen.Count);
+                }
+            }
             async Task Verify()
             {
                 await using var db = database.CreateContext();
@@ -113,7 +138,7 @@ public sealed class LedgerWorkloadTests(PostgresFixture database, ITestOutputHel
                 Assert.Equal(count * -7070m, wallets[provider].Native);
                 Assert.Equal(count * 2, await db.Journals.CountAsync(x => x.OrganisationId == org, Ct));
             }
-            return (() => Task.WhenAll(Writer(1), Writer(2), Reader()), Replay, Verify);
+            return (() => Task.WhenAll(Writer(1), Writer(2), Reader()), Replay, Browse, Verify);
         }
 
         var elapsed = Stopwatch.StartNew();
@@ -126,6 +151,7 @@ public sealed class LedgerWorkloadTests(PostgresFixture database, ITestOutputHel
         var duration = Stopwatch.GetElapsedTime(start);
         var measuredLocks = locks.Samples.ToArray();
         await Task.WhenAll(workloads.Select(x => x.Replay()));
+        await Task.WhenAll(workloads.Select(x => x.Browse()));
         await Task.WhenAll(workloads.Select(x => x.Verify()));
         Assert.Equal(40, writes.Count);
         Assert.Equal(40, reads.Count);
@@ -133,6 +159,7 @@ public sealed class LedgerWorkloadTests(PostgresFixture database, ITestOutputHel
         output.WriteLine($"Two organisations, {days * 1000} historical sales each; elapsed including setup: {elapsed.Elapsed}.");
         output.WriteLine($"Measured sales per second with concurrent reads: {writes.Count / duration.TotalSeconds:F2}");
         foreach (var (label, samples) in new[] { ("post", writes.ToArray()), ("read", reads.ToArray()), ("backdated insert", replays.ToArray()),
+            ("chronological group page", chronological.ToArray()), ("account search page", searches.ToArray()),
             ("advisory lock command including round trip", measuredLocks) })
         {
             var sorted = samples.Order().ToArray();

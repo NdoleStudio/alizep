@@ -266,6 +266,14 @@ only at revisions that include the correction. Break ties by ascending
 group UUID in either direction. Resolve the cursor's date under the same
 organisation, reference and revision before comparing the next tuple.
 
+Apply search before cursor validation and pagination. Group reference and
+description belong to the group; account and statement matches require a
+published entry from the latest visible valuation of the active version.
+If an expense moves from A to B at R12, an account search at R11 still
+finds A. At R12 that line matches only B. Return the group once regardless
+of how many entries match. A zero-net collection without a wallet entry
+does not count as a statement movement for that wallet.
+
 ## Exchange rate schedules
 
 Source: [RateEndpoints](../api/Api/Ledger/RateEndpoints.cs),

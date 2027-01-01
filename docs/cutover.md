@@ -37,9 +37,11 @@ any writer cannot be stopped and verified, postpone the freeze.
    [replay and performance requirements](superpowers/specs/2026-12-19-phase-2-ledger-and-currency-design.md#5-write-boundary-corrections-and-replay)
    at representative scale. **The synchronous replay ceiling is not a
    launch-ready fallback.** Report publication jobs are not journal replay.
-   The optional correction worker handles replacements and voids, not
-   over-limit historical insertions or exchange-rate schedule changes.
-   Resolve these limits before cutover.
+   Exercise the optional correction worker for replacements, voids,
+   historical groups and appends, and private rate previews. Verify both
+   job flags, delivery recovery, stale-revision rejection and confirmation
+   by the initiating Admin before cutover. Queue acceptance alone is not
+   evidence of publication.
 
 Set the maintenance window from measured freeze, backup, import,
 reconciliation, smoke-test and rollback times. Record a latest abort time.

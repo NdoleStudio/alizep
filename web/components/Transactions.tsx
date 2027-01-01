@@ -40,7 +40,10 @@ export function Transactions() {
   const { id, timeZone } = useOrganisation();
   const api = useApi();
   const admin = useAuth().orgRole === "org:admin";
-  const [filter, setFilter] = useState("");
+  const [broad, setBroad] = useState(false);
+  const [filter, setFilter] = useState<{ reference?: string; search?: string }>(
+    {},
+  );
   const [order, setOrder] = useState<"newest" | "oldest">("newest");
   const dates = new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
@@ -63,7 +66,7 @@ export function Transactions() {
       (
         await api.journals.listJournalGroups(
           id,
-          { reference: filter || undefined, order, ...pageParam },
+          { ...filter, order, ...pageParam },
           { signal },
         )
       ).data,
@@ -78,17 +81,34 @@ export function Transactions() {
         sx={{ gap: 1.5, flexWrap: "wrap" }}
         onSubmit={(e) => {
           e.preventDefault();
+          const term = String(new FormData(e.currentTarget).get("term")).trim();
           setFilter(
-            String(new FormData(e.currentTarget).get("reference")).trim(),
+            !term ? {} : broad ? { search: term } : { reference: term },
           );
         }}
       >
         <TextField
           size="small"
           type="search"
-          label="Exact reference"
-          name="reference"
+          label={
+            broad ? "Reference, description or account" : "Exact reference"
+          }
+          name="term"
+          helperText={
+            broad
+              ? "Case-sensitive. Includes statement references and account codes or IDs."
+              : undefined
+          }
           sx={{ flex: "1 1 180px" }}
+        />
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={broad}
+              onChange={(_, checked) => setBroad(checked)}
+            />
+          }
+          label="Broader search"
         />
         <Button type="submit" variant="outlined">
           Search
