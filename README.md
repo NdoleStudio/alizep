@@ -19,6 +19,11 @@ explicit confirmation by the initiating Admin before publication.
 | [web](web/README.md)           | Static Next.js export, Material UI and browser-side Clerk React authentication |
 | [scripts](scripts)             | Reproducible build, contract and browser checks                                |
 
+**Continuing development?** Start with the [engineering handoff](docs/architecture.md)
+for the current architecture, remaining work and a new-session prompt.
+The [algorithm reference](docs/algorithms.md) walks through posting, FX,
+corrections, job recovery and reporting with examples and regression tests.
+
 ## Development
 
 Use the pinned .NET SDK in `global.json`, Node version in `.node-version` and

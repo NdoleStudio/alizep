@@ -1,9 +1,22 @@
 # Copilot Instructions
 
+## Before architectural changes
+
+Read the [engineering handoff](../docs/architecture.md) first, especially
+the change checklist and the relevant source/test map. For changes to
+money, posting, rates, time, persistence, reporting or background execution,
+also read the matching [algorithms and worked examples](../docs/algorithms.md).
+Verify the current implementation and tests against the approved specifications
+linked there. Flag discrepancies rather than silently inventing financial rules.
+In the same PR, update the affected guide, regression examples and contracts
+when changing an invariant, storage boundary, algorithm or operational limit.
+Check [cutover gates](../docs/cutover.md) before any release work.
+
 ## Repository boundaries
 
-Alizep contains the Phase 1 foundation, not a completed financial product or
-production deployment. The previous applications live in `NdoleStudio/alizep-legacy`.
+Alizep implements the foundation, ledger, reporting and financial UI; it is
+not a completed production migration or deployment. The previous applications
+live in `NdoleStudio/alizep-legacy`.
 
 | Path            | Implemented stack                                                                                   |
 | --------------- | --------------------------------------------------------------------------------------------------- |
