@@ -23,6 +23,14 @@ In the same PR, update the affected guide, regression examples and contracts
 when changing an invariant, storage boundary, algorithm or operational limit.
 Check [cutover gates](../docs/cutover.md) before any release work.
 
+## UI design review
+
+After creating or changing each user-facing UI element, run the `unslop`
+skill on it in context before considering it complete. Inspect the rendered
+desktop and mobile views, refine the design, and verify the result. Keep
+Alizep's branding, keyboard access, financial precision and review steps.
+If the skill is unavailable, say so and perform the visual review manually.
+
 ## Repository boundaries
 
 Alizep implements the foundation, ledger, reporting and financial UI; it is

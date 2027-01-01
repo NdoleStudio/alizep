@@ -22,6 +22,8 @@ import { CorrectionProgress } from "@/components/CorrectionProgress";
 import { useOrganisation } from "@/components/OrganisationBoundary";
 import {
   TransactionEditor,
+  eventLabel,
+  transactionDialog,
   type Proposal,
 } from "@/components/TransactionEditor";
 import type {
@@ -346,6 +348,7 @@ function GroupDetails({
       onClose={close}
       fullWidth
       maxWidth="sm"
+      sx={transactionDialog}
       aria-labelledby="group-title"
     >
       <DialogTitle id="group-title" sx={{ overflowWrap: "anywhere" }}>
@@ -353,7 +356,7 @@ function GroupDetails({
       </DialogTitle>
       <DialogContent dividers>
         {group.description && (
-          <Typography sx={{ overflowWrap: "anywhere" }}>
+          <Typography sx={{ overflowWrap: "anywhere", mb: 1, fontWeight: 500 }}>
             {group.description}
           </Typography>
         )}
@@ -363,14 +366,17 @@ function GroupDetails({
           <Typography role="status">Loading entries…</Typography>
         ) : (
           <Stack spacing={2} sx={{ overflowWrap: "anywhere" }}>
-            <Typography>
-              {detail.data.kind} · {detail.data.effectiveAt}
+            <Typography variant="body2" color="text.secondary">
+              {eventLabel(detail.data.kind)} · {detail.data.effectiveAt}
             </Typography>
             {detail.data.facts?.notes && (
               <Typography>Notes: {detail.data.facts.notes}</Typography>
             )}
             {act && detail.data.facts && (
-              <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
+              <Stack
+                direction="row"
+                sx={{ flexWrap: "wrap", gap: 1, alignItems: "center" }}
+              >
                 {journals.length > 1 && (
                   <FormControlLabel
                     label="Include in correction"
@@ -398,6 +404,7 @@ function GroupDetails({
                 {!chosen.length && (
                   <>
                     <Button
+                      variant="outlined"
                       onClick={() =>
                         act({
                           kind: "changes",
@@ -471,16 +478,30 @@ function GroupDetails({
                 key={line.ordinal}
                 sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}
               >
-                <Typography>{line.accountId}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {line.accountId}
+                </Typography>
                 {line.statementReference && (
                   <Typography variant="body2" color="text.secondary">
                     {line.statementReference}
                   </Typography>
                 )}
-                <Typography sx={{ fontVariantNumeric: "tabular-nums" }}>
-                  {line.native} {line.currency} · Book: {line.book}{" "}
-                  {baseCurrency}
-                </Typography>
+                <Stack
+                  direction="row"
+                  sx={{
+                    flexWrap: "wrap",
+                    justifyContent: "space-between",
+                    alignItems: "baseline",
+                    gap: 1,
+                  }}
+                >
+                  <Typography sx={{ fontWeight: 500 }}>
+                    {line.native} {line.currency}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Book: {line.book} {baseCurrency}
+                  </Typography>
+                </Stack>
               </Box>
             ))}
           </Stack>

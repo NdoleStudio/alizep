@@ -34,6 +34,53 @@ const kinds = {
   transfer: "Transfer",
   exchange: "Currency exchange",
 };
+const eventLabels: Record<string, string> = {
+  ...kinds,
+  customerRefund: "Customer refund",
+  providerRefund: "Provider refund",
+  feeRecovery: "Fee recovery",
+};
+export const eventLabel = (kind: string) => eventLabels[kind] ?? kind;
+const amountField = {
+  "& input": { textAlign: "right", fontVariantNumeric: "tabular-nums" },
+};
+export const transactionDialog = {
+  "& .MuiDialog-paper": {
+    m: { xs: 1.5, sm: 4 },
+    width: { xs: "calc(100% - 24px)", sm: "calc(100% - 64px)" },
+    maxHeight: { xs: "calc(100% - 24px)", sm: "calc(100% - 64px)" },
+    borderRadius: 3,
+    bgcolor: "background.paper",
+    backgroundImage: "none",
+    fontVariantNumeric: "tabular-nums",
+  },
+  "& .MuiDialogTitle-root": { px: { xs: 2, sm: 3 }, overflowWrap: "anywhere" },
+  "& .MuiDialogContent-root": { px: { xs: 2, sm: 3 } },
+  "& .MuiDialogActions-root": { px: 2, py: 1.5 },
+  "& .MuiButton-root": {
+    textTransform: "none",
+    borderRadius: 2,
+    minHeight: 40,
+  },
+  "& .MuiOutlinedInput-root": { borderRadius: 2 },
+  "& .MuiButton-root.Mui-focusVisible": {
+    outline: "2px solid",
+    outlineColor: "primary.main",
+    outlineOffset: 2,
+  },
+};
+
+const fields = {
+  display: "grid",
+  gridTemplateColumns: {
+    xs: "minmax(0, 1fr)",
+    sm: "repeat(2, minmax(0, 1fr))",
+  },
+  gap: 2,
+  alignItems: "start",
+  "& > *": { minWidth: 0 },
+};
+
 export type Proposal = {
   body: CreateJournalGroupRequest;
   appendId?: string;
@@ -182,6 +229,7 @@ export function TransactionEditor({
       open
       fullWidth
       maxWidth="sm"
+      sx={transactionDialog}
       onClose={save.isPending || uncertain ? undefined : close}
       aria-labelledby="transaction-title"
     >
@@ -239,7 +287,7 @@ export function TransactionEditor({
                   sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}
                 >
                   <Typography>
-                    {kinds[line.kind as keyof typeof kinds]} ·{" "}
+                    {eventLabel(line.kind)} ·{" "}
                     {account(line.walletId)?.name ?? line.walletId} (
                     {account(line.walletId)?.code})
                   </Typography>
@@ -309,24 +357,31 @@ export function TransactionEditor({
           ) : (
             <Stack spacing={2} sx={{ pt: 1 }}>
               {append ? (
-                <Typography>
-                  {append.reference} · {append.id}
-                </Typography>
+                <Box sx={{ overflowWrap: "anywhere" }}>
+                  <Typography sx={{ fontWeight: 500 }}>
+                    {append.reference}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Group {append.id}
+                  </Typography>
+                </Box>
               ) : (
-                <>
+                <Box sx={fields}>
                   <TextField
+                    size="small"
                     required
                     label="Order reference"
                     value={reference}
                     onChange={(e) => setReference(e.target.value)}
                   />
                   <TextField
+                    size="small"
                     label="Group description"
                     value={description}
                     slotProps={{ htmlInput: { maxLength: 512 } }}
                     onChange={(e) => setDescription(e.target.value)}
                   />
-                </>
+                </Box>
               )}
               {events.map((line, index) => (
                 <EventForm
@@ -469,6 +524,9 @@ export function EventForm({
   const exchange = line.kind === "exchange";
   const move = exchange || line.kind === "transfer";
   const foreign = !!wallet && wallet.currency !== base;
+  const needsConsideration =
+    foreign &&
+    (opening || (exchange && !!destination && destination.currency !== base));
   const linked = !!line.refundOf;
   const categories =
     line.kind === "funding"
@@ -486,10 +544,11 @@ export function EventForm({
       </MenuItem>
     ));
   return (
-    <Stack spacing={2} sx={{ borderTop: 1, borderColor: "divider", pt: 2 }}>
+    <Box sx={{ ...fields, borderTop: 1, borderColor: "divider", pt: 2 }}>
       {!linked && (
         <TextField
           select
+          size="small"
           label="Event"
           value={line.kind}
           onChange={(e) =>
@@ -514,8 +573,9 @@ export function EventForm({
       {correcting ? (
         <TextField
           required
+          size="small"
           label="Effective time (ISO 8601)"
-          helperText="Include Z or an explicit offset. Up to six fractional digits."
+          helperText="Use Z or a UTC offset, up to 6 fractional digits"
           value={line.effectiveAt}
           onChange={(e) => update({ ...line, effectiveAt: e.target.value })}
         />
@@ -523,6 +583,7 @@ export function EventForm({
         <TextField
           required
           type="datetime-local"
+          size="small"
           label="Effective time (UTC)"
           value={line.effectiveAt.slice(0, 19)}
           slotProps={{ inputLabel: { shrink: true }, htmlInput: { step: 1 } }}
@@ -541,6 +602,7 @@ export function EventForm({
         select
         required
         label="Wallet"
+        size="small"
         value={line.walletId}
         onChange={(e) =>
           update({
@@ -556,6 +618,8 @@ export function EventForm({
       </TextField>
       <TextField
         label={`Amount ${wallet?.currency ?? ""}`}
+        size="small"
+        sx={amountField}
         required
         value={line.amount}
         slotProps={{ htmlInput: { inputMode: "decimal" } }}
@@ -566,6 +630,8 @@ export function EventForm({
           select
           required
           label="Category"
+          size="small"
+          sx={{ gridColumn: "1 / -1" }}
           value={line.categoryId ?? ""}
           onChange={(e) => update({ ...line, categoryId: e.target.value })}
         >
@@ -582,6 +648,7 @@ export function EventForm({
           select
           required
           label="Destination"
+          size="small"
           value={line.destinationWalletId ?? ""}
           onChange={(e) =>
             update({
@@ -607,50 +674,58 @@ export function EventForm({
         <TextField
           required
           label={`Received ${destination?.currency ?? ""}`}
+          sx={amountField}
+          size="small"
           value={line.destinationAmount ?? ""}
           onChange={(e) =>
             update({ ...line, destinationAmount: e.target.value })
           }
         />
       )}
-      {foreign &&
-        (opening ||
-          (exchange && destination && destination.currency !== base)) && (
-          <TextField
-            required={!line.rate}
-            label={`Base value in ${base}`}
-            value={line.baseValue ?? ""}
-            onChange={(e) =>
-              update({
-                ...line,
-                baseValue: e.target.value || undefined,
-                rate: undefined,
-              })
-            }
-          />
-        )}
-      {foreign &&
-        !opening &&
-        (!exchange || (destination && destination.currency !== base)) && (
-          <TextField
-            label="Deal rate (optional)"
-            helperText={
-              exchange
-                ? "Enter either a base value or a source rate."
-                : "Leave blank to use the applicable schedule when needed."
-            }
-            value={line.rate ?? ""}
-            onChange={(e) =>
-              update({
-                ...line,
-                rate: e.target.value || undefined,
-                baseValue: undefined,
-              })
-            }
-          />
-        )}
+      {(needsConsideration || (correcting && (opening || exchange))) && (
+        <TextField
+          required={needsConsideration && !line.rate}
+          label={`Base value in ${base}`}
+          sx={amountField}
+          size="small"
+          helperText={
+            needsConsideration
+              ? undefined
+              : `Optional. Leave blank to use the ${base} amount.`
+          }
+          value={line.baseValue ?? ""}
+          onChange={(e) =>
+            update({
+              ...line,
+              baseValue: e.target.value || undefined,
+              rate: undefined,
+            })
+          }
+        />
+      )}
+      {foreign && !opening && (!exchange || needsConsideration) && (
+        <TextField
+          label="Deal rate (optional)"
+          sx={amountField}
+          size="small"
+          helperText={
+            exchange
+              ? "Enter either a base value or a source rate."
+              : "Leave blank to use the applicable schedule when needed."
+          }
+          value={line.rate ?? ""}
+          onChange={(e) =>
+            update({
+              ...line,
+              rate: e.target.value || undefined,
+              baseValue: undefined,
+            })
+          }
+        />
+      )}
       <TextField
         label="Notes"
+        size="small"
         value={line.notes ?? ""}
         slotProps={{ htmlInput: { maxLength: 512 } }}
         onChange={(e) =>
@@ -659,16 +734,34 @@ export function EventForm({
       />
       <TextField
         label="Statement reference"
+        size="small"
         value={line.statementReference ?? ""}
         onChange={(e) =>
           update({ ...line, statementReference: e.target.value || undefined })
         }
       />
       {line.fees?.map((fee, i) => (
-        <Stack key={i} spacing={1}>
+        <Box
+          key={i}
+          sx={{
+            ...fields,
+            gridColumn: "1 / -1",
+            borderTop: 1,
+            borderColor: "divider",
+            pt: 1.5,
+          }}
+        >
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ gridColumn: "1 / -1" }}
+          >
+            Fee {i + 1}
+          </Typography>
           <TextField
             select
             required
+            size="small"
             label="Fee category"
             value={fee.categoryId}
             onChange={(e) =>
@@ -689,6 +782,8 @@ export function EventForm({
           <TextField
             required
             label="Fee amount"
+            size="small"
+            sx={amountField}
             value={fee.amount}
             onChange={(e) =>
               update({
@@ -701,6 +796,7 @@ export function EventForm({
           />
           <TextField
             label="Fee statement reference"
+            size="small"
             value={fee.statementReference ?? ""}
             slotProps={{ htmlInput: { maxLength: 128 } }}
             onChange={(e) =>
@@ -716,17 +812,20 @@ export function EventForm({
           />
           <Button
             type="button"
+            color="inherit"
+            sx={{ justifySelf: "end", color: "text.secondary" }}
             onClick={() =>
               update({ ...line, fees: line.fees?.filter((_, j) => j !== i) })
             }
           >
             Remove fee
           </Button>
-        </Stack>
+        </Box>
       ))}
       {!opening && !linked && (
         <Button
           type="button"
+          sx={{ justifySelf: "start" }}
           disabled={(line.fees?.length ?? 0) >= 16}
           onClick={() =>
             update({
@@ -738,6 +837,6 @@ export function EventForm({
           Add fee
         </Button>
       )}
-    </Stack>
+    </Box>
   );
 }

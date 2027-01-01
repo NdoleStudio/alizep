@@ -1290,7 +1290,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
           `/tests/browser/index.html?page=transactions&scenario=${scenario}`,
         );
         await page.getByRole("button", { name: group.reference }).click();
-        await expect(dialog.getByText(/collection ·/)).toBeVisible();
+        await expect(dialog.getByText(/Collection ·/)).toBeVisible();
         const edit = dialog.getByRole("button", { name: "Correct amount" });
         if (scenario === "member") await expect(edit).toHaveCount(0);
         else await edit.click();
@@ -1884,7 +1884,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       });
       await select.check();
       await dialog.getByRole("button", { name: "Next" }).click();
-      await expect(dialog.getByText(/customerRefund ·/)).toBeVisible();
+      await expect(dialog.getByText(/Customer refund ·/)).toBeVisible();
       await select.check();
       await dialog.getByRole("button", { name: "Correct 2 journals" }).click();
       if (mode === "category") {
@@ -1994,6 +1994,90 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await request;
     await expect(page.getByText("FULFIL oldest first")).toBeVisible();
   });
+  for (const kind of ["openingFunds", "exchange"]) {
+    test(`admins can clear an optional base value when correcting ${kind}`, async ({
+      page,
+    }) => {
+      await fixture(page);
+      const group = {
+        id: "order",
+        reference: "Opening",
+        journals: ["original"],
+      };
+      const bank = {
+        id: "bank",
+        code: "BANK",
+        name: "Bank",
+        currency: "XAF",
+        kind: "wallet",
+      };
+      const other = {
+        ...bank,
+        id: "other",
+        code: "OTHER",
+        name: "Other",
+        currency: "NGN",
+      };
+      await page.route("https://api.alizep.test/**/accounts**", (route) =>
+        route.fulfill({
+          json: route.request().url().endsWith("/bank")
+            ? bank
+            : { items: [bank, other], revision: 6 },
+        }),
+      );
+      await page.route("https://api.alizep.test/**/groups**", (route) =>
+        route.fulfill({
+          json: route.request().url().endsWith("/order?revision=6")
+            ? group
+            : { items: [group], revision: 6 },
+        }),
+      );
+      await page.route(journalAt("original", 6), (route) =>
+        route.fulfill({
+          json: {
+            id: "original",
+            groupId: "order",
+            version: 4,
+            revision: 6,
+            kind,
+            effectiveAt: "2026-10-01T00:00:00Z",
+            facts: {
+              walletId: "bank",
+              amount: "20.00",
+              baseValue: "20.00",
+              fees: [],
+              ...(kind === "exchange" && {
+                destinationWalletId: "other",
+                destinationAmount: "40.00",
+              }),
+            },
+            entries: [],
+          },
+        }),
+      );
+      await page.route("https://api.alizep.test/**/corrections", (route) => {
+        const replacement = route.request().postDataJSON()
+          .changes[0].replacement;
+        expect(replacement).toMatchObject({ kind, amount: "23.00" });
+        expect(replacement).not.toHaveProperty("baseValue");
+        return route.fulfill({ json: { revision: 7, journals: ["original"] } });
+      });
+      await page.goto(
+        "/tests/browser/index.html?page=transactions&scenario=admin",
+      );
+      await page.getByRole("button", { name: group.reference }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Edit details" }).click();
+      await dialog.getByLabel(/Amount XAF/).fill("23.00");
+      const base = dialog.getByLabel(/Base value in XAF/);
+      await expect(base).toHaveValue("20.00");
+      await base.clear();
+      await dialog.getByLabel(/Reason/).fill("Correct amount");
+      await dialog.getByRole("button", { name: "Review changes" }).click();
+      await dialog.getByRole("button", { name: "Confirm changes" }).click();
+      await expect(dialog).toHaveCount(0);
+    });
+  }
   for (const action of ["append", "edit"]) {
     test(`admins ${action} transaction details with notes and fee references`, async ({
       page,

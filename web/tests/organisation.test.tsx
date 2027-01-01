@@ -355,7 +355,7 @@ describe("identity isolation", () => {
     expect(
       await screen.findByText("No active wallets in this organisation."),
     ).toBeInTheDocument();
-    expect(await screen.findByText("18.00 XAF")).toBeInTheDocument();
+    expect(await screen.findByText("18.00")).toHaveTextContent("18.00 XAF");
     expect(
       previous.getQueryState([
         "accounts",
@@ -377,7 +377,7 @@ describe("identity isolation", () => {
     );
     expect(previous.getQueryCache().getAll()).toHaveLength(0);
     expect(previous.getMutationCache().getAll()).toHaveLength(0);
-    expect(screen.queryByText("18.00 XAF")).not.toBeInTheDocument();
+    expect(screen.queryByText("18.00")).not.toBeInTheDocument();
     expect(scopedClient).not.toBe(previous);
     expect(screen.queryByText(organisation.id)).not.toBeInTheDocument();
   });

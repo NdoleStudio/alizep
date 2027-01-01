@@ -165,13 +165,17 @@ function AllTimeResults({ revision }: { revision: string | number }) {
     },
   });
   return (
-    <Stack component="section" aria-labelledby="all-time-results" spacing={1}>
+    <Stack
+      component="section"
+      aria-labelledby="all-time-results"
+      spacing={1}
+      sx={{ borderTop: 1, borderColor: "divider", pt: 2 }}
+    >
       <Typography variant="h2" id="all-time-results">
         All-time results
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        Posted activity through revision {revision}. Realised FX is separate
-        from operating profit.
+        Revision {revision} · Operating profit excludes realised FX
       </Typography>
       {allTime.isPending ? (
         <Typography role="status">Loading all-time results…</Typography>

@@ -23,7 +23,12 @@ import { useState } from "react";
 import { useApi } from "@/lib/use-api";
 import { ApiError } from "@/lib/api";
 import { useOrganisation } from "@/components/OrganisationBoundary";
-import { EventForm, usePostingChart } from "@/components/TransactionEditor";
+import {
+  EventForm,
+  eventLabel,
+  transactionDialog,
+  usePostingChart,
+} from "@/components/TransactionEditor";
 import type {
   JournalPostingResponse,
   JournalRequest,
@@ -86,7 +91,7 @@ export function JournalActionDialog({
   const [edits, setEdits] = useState(() =>
     selected.map((item) => ({
       line: replacement(item),
-      expanded: selected.length === 1,
+      expanded: selected.length === 1 || item.facts.baseValue != null,
       void: false,
     })),
   );
@@ -341,10 +346,16 @@ export function JournalActionDialog({
       onClose={dismiss}
       fullWidth
       maxWidth={detailed ? "sm" : "xs"}
+      sx={transactionDialog}
       aria-labelledby="action-title"
     >
       <DialogTitle id="action-title" sx={{ overflowWrap: "anywhere" }}>
-        {action.reference} · {label}
+        {action.reference} ·{" "}
+        {kind === "changes"
+          ? review
+            ? "Review changes"
+            : "Edit details"
+          : label}
       </DialogTitle>
       <DialogContent dividers>
         <Stack
@@ -364,11 +375,10 @@ export function JournalActionDialog({
         >
           {kind === "changes" ? (
             <>
-              <Alert severity="warning">
-                Corrections can change later balances. Earlier revisions remain
-                available. Provider identities and refund links cannot be
-                changed.
-              </Alert>
+              <Typography variant="body2" color="text.secondary">
+                Changes can affect later balances. Earlier revisions, provider
+                IDs and refund links are preserved.
+              </Typography>
               {detailed && chart.isError && !review && (
                 <Alert
                   severity="error"
@@ -398,11 +408,27 @@ export function JournalActionDialog({
                     key={item.id}
                     sx={{ borderTop: 1, borderColor: "divider", pt: 1.5 }}
                   >
-                    <Typography>
-                      {item.kind} · {item.effectiveAt}
+                    <Stack
+                      direction="row"
+                      sx={{
+                        alignItems: "baseline",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 1,
+                      }}
+                    >
+                      <Typography sx={{ fontWeight: 500 }}>
+                        Original · {eventLabel(item.kind)}
+                      </Typography>
+                      <Typography sx={{ fontWeight: 500 }}>
+                        {item.facts.amount} {account.data?.currency}
+                      </Typography>
+                    </Stack>
+                    <Typography variant="body2" color="text.secondary">
+                      {item.effectiveAt} · Version {item.version}
                     </Typography>
-                    <Typography variant="body2">
-                      Journal {item.id} · Version {item.version}
+                    <Typography variant="body2" color="text.secondary">
+                      Journal {item.id}
                     </Typography>
                     {item.facts.refundOf && (
                       <Typography variant="body2">
@@ -425,19 +451,42 @@ export function JournalActionDialog({
                       </Alert>
                     )}
                     {account.data && (
-                      <Typography>
+                      <Typography variant="body2" color="text.secondary">
                         {account.data.name} ({account.data.code}) ·{" "}
                         {account.data.currency}
                       </Typography>
                     )}
                     {review && edit.expanded && !edit.void ? (
-                      <Stack spacing={1}>
-                        <Typography>
-                          Replacement: {line.kind} · {line.effectiveAt}
+                      <Stack
+                        spacing={1}
+                        sx={{ borderTop: 1, borderColor: "divider", pt: 1.5 }}
+                      >
+                        <Stack
+                          direction="row"
+                          sx={{
+                            alignItems: "baseline",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: 1,
+                          }}
+                        >
+                          <Typography sx={{ fontWeight: 500 }}>
+                            Replacement · {eventLabel(line.kind)}
+                          </Typography>
+                          <Typography
+                            sx={{ color: "primary.main", fontWeight: 600 }}
+                          >
+                            {line.amount}{" "}
+                            {
+                              chart.data?.find((x) => x.id === line.walletId)
+                                ?.currency
+                            }
+                          </Typography>
+                        </Stack>
+                        <Typography variant="body2" color="text.secondary">
+                          {line.effectiveAt}
                         </Typography>
-                        <Typography>
-                          {line.amount} · {accountLabel(line.walletId)}
-                        </Typography>
+                        <Typography>{accountLabel(line.walletId)}</Typography>
                         {line.categoryId && (
                           <Typography>
                             Category: {accountLabel(line.categoryId)}
@@ -466,10 +515,20 @@ export function JournalActionDialog({
                           <Typography>Notes: {line.notes}</Typography>
                         )}
                         {line.fees?.map((fee, i) => (
-                          <Typography key={i}>
-                            Fee: {fee.amount} · {accountLabel(fee.categoryId)}{" "}
-                            {fee.statementReference}
-                          </Typography>
+                          <Stack key={i} spacing={0.5}>
+                            <Typography>
+                              Fee {i + 1}: {fee.amount} ·{" "}
+                              {accountLabel(fee.categoryId)}
+                            </Typography>
+                            {fee.statementReference && (
+                              <Typography
+                                variant="body2"
+                                color="text.secondary"
+                              >
+                                Fee reference: {fee.statementReference}
+                              </Typography>
+                            )}
+                          </Stack>
                         ))}
                       </Stack>
                     ) : review ? (
@@ -533,7 +592,7 @@ export function JournalActionDialog({
           ) : (
             <>
               <Typography>
-                {journal.kind} · {journal.effectiveAt}
+                {eventLabel(journal.kind)} · {journal.effectiveAt}
               </Typography>
               <Typography>
                 Journal {journal.id} · Version {journal.version}
