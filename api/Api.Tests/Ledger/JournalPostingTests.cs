@@ -918,6 +918,85 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Group_search_switches_accounts_only_when_a_new_valuation_of_the_same_version_is_published()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var org = await ApiKeyTests.CreateOrganisation(admin);
+        var path = $"/v1/organisations/{org}";
+        var wallet = await Account(admin, path, "BANK", "wallet", "asset", "XAF");
+        var before = await Account(admin, path, "BEFORE", "category", "expense");
+        var after = await Account(admin, path, "AFTER", "category", "expense");
+        var expense = new { kind = "expense", effectiveAt = Start, walletId = wallet, categoryId = before, amount = "10" };
+        var group = await Read(await Post(admin, path + "/groups", new { reference = "order", journals = new[] { expense } }),
+            HttpStatusCode.Created);
+        var pin = group.GetProperty("revision").GetInt64();
+        var journal = group.GetProperty("journals")[0].GetGuid();
+        await using var db = database.CreateContext();
+        var version = await db.JournalVersions.SingleAsync(x => x.OrganisationId == org && x.JournalId == journal, Ct);
+        var batch = new ValuationBatch { OrganisationId = org, SourceRevision = pin };
+        var staged = new JournalValuation { OrganisationId = org, VersionId = version.Id, BatchId = batch.Id, Revision = null };
+        db.AddRange(batch, staged);
+        foreach (var (account, amount, ordinal) in new[] { (wallet, -10m, 1), (after, 10m, 2) })
+            db.JournalEntries.Add(new JournalEntry { OrganisationId = org, ValuationId = staged.Id, AccountId = account,
+                Currency = "XAF", Ordinal = ordinal, Native = amount, Book = amount, Economic = amount });
+        await db.SaveChangesAsync(Ct);
+        async Task<int> Matches(Guid account, long revision) =>
+            (await Read(await admin.GetAsync($"{path}/groups?search={account}&revision={revision}", Ct)))
+                .GetProperty("items").GetArrayLength();
+        Assert.Equal(1, await Matches(before, pin));
+        Assert.Equal(0, await Matches(after, pin));
+        db.LedgerRevisions.Add(new LedgerRevision { OrganisationId = org, Number = pin + 1, Operation = "journals.replayed",
+            RecordedAt = app.Clock.GetUtcNow(), ActorId = "test", ChangedIds = [journal] });
+        batch.PublishedRevision = pin + 1;
+        await db.SaveChangesAsync(Ct);
+        Assert.Equal(0, await Matches(before, pin + 1));
+        Assert.Equal(1, await Matches(after, pin + 1));
+        Assert.Equal(1, await Matches(before, pin));
+        Assert.Equal(0, await Matches(after, pin));
+    }
+
+    [Fact]
+    public async Task Group_search_matches_literal_text_and_only_current_published_lines_at_the_pin()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var cost = await Account(admin, path, "FULFILMENT", "category", "expense");
+        var other = await Account(admin, path, "OTHER", "category", "expense");
+        var expense = new { kind = "expense", effectiveAt = Start, walletId = wallet, categoryId = cost,
+            amount = "10", statementReference = "bank-437" };
+        var groups = path + "/groups";
+        var group = await Read(await Post(admin, groups, new
+        {
+            reference = "receipt-12", description = "5% discount", journals = new[] { expense }
+        }), HttpStatusCode.Created);
+        var revision = group.GetProperty("revision").GetInt64();
+        var journalId = group.GetProperty("journals")[0].GetGuid();
+        var id = group.GetProperty("id").GetGuid();
+        await Read(await Post(admin, groups, new { reference = "second", journals = new[] {
+            expense with { categoryId = other, statementReference = "bank-900" } } }), HttpStatusCode.Created);
+        async Task<Guid[]> Search(string term, string extra = "")
+        {
+            var page = await Read(await admin.GetAsync($"{groups}?order=newest&search={Uri.EscapeDataString(term)}{extra}", Ct));
+            return page.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()).ToArray();
+        }
+        foreach (var term in new[] { "ceipt", "%", "discount", "FULFIL", cost.ToString(), "437" })
+            Assert.Equal(id, Assert.Single(await Search(term)));
+        Assert.Empty(await Search("_"));
+        var change = new { journalId, expectedVersion = revision,
+            replacement = expense with { categoryId = other, statementReference = "replacement" } };
+        await Read(await Post(admin, path + "/corrections", new { reason = "correct expense", changes = new[] { change } }));
+        Assert.Empty(await Search("437"));
+        Assert.Empty(await Search("FULFIL"));
+        Assert.Equal(id, Assert.Single(await Search("437", $"&revision={revision}")));
+        Assert.Empty(await Search("replacement", $"&revision={revision}"));
+        await AuthenticationTests.AssertProblem(await admin.GetAsync($"{groups}?search=second&after={id}&revision={revision}", Ct),
+            HttpStatusCode.BadRequest, "validation_failed");
+    }
+
+    [Fact]
     public async Task Group_date_order_pins_the_first_journal_and_pages_through_ties()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

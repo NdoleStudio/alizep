@@ -5,12 +5,18 @@ namespace Api.Data;
 
 internal sealed class PostgresJournalRepository(AlizepDbContext db) : IJournalRepository
 {
-    public async Task<JournalGroupItem[]?> ListGroupsAsync(Guid org, long revision, string? reference, string? order, Guid? after,
-        int take, CancellationToken ct)
+    public async Task<JournalGroupItem[]?> ListGroupsAsync(Guid org, long revision, string? reference, string? search,
+        string? order, Guid? after, int take, CancellationToken ct)
     {
         var query = db.JournalGroups.AsNoTracking().Where(x => x.OrganisationId == org && x.Revision <= revision);
         if (reference is not null)
             query = query.Where(x => x.Reference == reference);
+        if (search is not null)
+        {
+            var matches = MatchingEntryGroups(org, revision, search);
+            query = query.Where(g => g.Reference.Contains(search)
+                || (g.Description != null && g.Description.Contains(search)) || matches.Contains(g.Id));
+        }
         if (order is not null)
         {
             // The first journal anchors the group even when a later append is backdated.
@@ -42,6 +48,25 @@ internal sealed class PostgresJournalRepository(AlizepDbContext db) : IJournalRe
         }
         return await query.OrderBy(x => x.Id).Take(take)
             .Select(x => new JournalGroupItem(x.Id, x.Reference, x.Description, null)).ToArrayAsync(ct);
+    }
+
+    private IQueryable<Guid> MatchingEntryGroups(Guid org, long revision, string search)
+    {
+        Guid? accountId = Guid.TryParse(search, out var id) ? id : null;
+        var versions = History(org, revision);
+        var valuations = db.PublishedValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
+        return from e in db.JournalEntries
+               join a in db.LedgerAccounts on e.AccountId equals a.Id
+               join p in valuations on e.ValuationId equals p.Id
+               join v in versions on p.VersionId equals v.Id
+               join j in db.Journals on v.JournalId equals j.Id
+               where e.OrganisationId == org && a.OrganisationId == org && j.OrganisationId == org
+                   && (a.Id == accountId || a.Name.Contains(search) || a.Code.Contains(search)
+                       || (e.StatementReference ?? "").Contains(search))
+                   && v.Kind != "void"
+                   && !versions.Any(n => n.JournalId == v.JournalId && n.Revision > v.Revision)
+                   && !valuations.Any(n => n.VersionId == v.Id && n.Revision > p.Revision)
+               select j.GroupId;
     }
 
     public Task<JournalGroup?> FindGroupAsync(Guid org, Guid id, CancellationToken ct) =>

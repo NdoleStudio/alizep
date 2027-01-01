@@ -117,7 +117,11 @@ remaining refundable quantity. The refund uses its own effective quote.
   read permission. All three accept an optional `revision` (default: current).
   Carry the list revision through group and journal reads. Groups created later
   return 404; later appends are excluded. Voids remain in group history.
-  Filter the group list by its exact `reference`. Optional `order=newest`
+  Filter the group list by its exact `reference`. Optional `search` narrows
+  results to literal, case-sensitive substrings (1–512 characters) in group
+  references, descriptions, published statement references or posting account
+  names/codes, or an exact account UUID. Both filters apply when supplied.
+  Keep both filters unchanged across pages. Optional `order=newest`
   or `order=oldest` sorts by the first journal's effective time and includes
   `effectiveAt` on each item. Omit `order` for the original ID order.
   Keep the same order, reference and revision when passing `after`.
@@ -249,7 +253,10 @@ wallet balances. HTTP samples include in-process API work; advisory-lock
 command duration includes the database round trip, not just time waiting
 for a lock. Both organisations finish seeding before measurements start;
 replay and verification run in separate phases after all readers and writers
-finish. Two replay samples are not a latency budget.
+finish. After replay, both organisations browse five ten-group pages in
+newest-first order, then repeat with a `FEES` account search. Record these
+page timings separately from concurrent posting. The seed packs 25 sales
+per group, not one group per sale. Two replay samples are not a latency budget.
 
 The default is one day. Use `365` only on an isolated, adequately sized
 benchmark host: this creates 730,000 historical sales across two organisations.

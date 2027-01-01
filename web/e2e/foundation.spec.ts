@@ -1886,7 +1886,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       const order = params.get("order");
       const nextPage =
         params.get("after") === "order" && params.get("revision") === "2";
-      const reference = params.get("reference") ?? "All";
+      const reference =
+        params.get("reference") ?? params.get("search") ?? "All";
       return route.fulfill({
         json: {
           items: [
@@ -1921,6 +1922,19 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(
       page.getByRole("button", { name: "sale", exact: true }),
     ).toBeVisible();
+    await page.getByLabel("Broader search").check();
+    await page.getByLabel("Reference, description or account").fill("FULFIL");
+    const request = page.waitForRequest((request) => {
+      const params = new URL(request.url()).searchParams;
+      return (
+        params.get("search") === "FULFIL" &&
+        !params.has("reference") &&
+        !params.has("after")
+      );
+    });
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await request;
+    await expect(page.getByText("FULFIL oldest first")).toBeVisible();
   });
   test("transaction entries identify both accounts sharing one statement reference", async ({
     page,

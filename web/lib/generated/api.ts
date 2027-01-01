@@ -1170,6 +1170,7 @@ export class Api<
         limit?: number | string;
         reference?: string;
         order?: string;
+        search?: string;
       },
       params: RequestParams = {},
     ) =>
