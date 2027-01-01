@@ -7,6 +7,28 @@ internal sealed class PostgresDailyMovementRepository(AlizepDbContext db) : IDai
 {
     private const int BatchSize = 512;
 
+    public Task<MovementClassification[]> AllTimeAsync(Guid org, long revision, CancellationToken ct)
+    {
+        var versions = db.JournalVersions.Where(x => x.OrganisationId == org && x.Revision <= revision);
+        var valuations = db.PublishedValuations.Where(x => x.OrganisationId == org && x.Revision <= revision);
+        return (from entry in db.JournalEntries
+                join account in db.LedgerAccounts on entry.AccountId equals account.Id
+                join price in valuations on entry.ValuationId equals price.Id
+                join version in versions on price.VersionId equals version.Id
+                where entry.OrganisationId == org && account.OrganisationId == org
+                    && (account.Classification == "income" || account.Classification == "expense")
+                    && version.Kind != "void"
+                    && !versions.Any(n => n.JournalId == version.JournalId && n.Revision > version.Revision)
+                    && !valuations.Any(n => n.VersionId == version.Id && n.Revision > price.Revision)
+                group entry by new
+                {
+                    account.Classification,
+                    IsFx = account.Role == "realisedFxGain" || account.Role == "realisedFxLoss"
+                } into bucket
+                select new MovementClassification(bucket.Key.Classification, bucket.Key.IsFx, bucket.Sum(x => x.Book)))
+            .ToArrayAsync(ct);
+    }
+
     public Task<DailyMovementReport?> FindAsync(Guid org, DateOnly date, long revision, Guid? publicationId, CancellationToken ct)
     {
         var snapshots = db.DailyMovementReports.AsNoTracking()

@@ -8,6 +8,7 @@ public sealed record ClassifiedDay(DailyMovementReport Report, MovementClassific
 
 public interface IDailyMovementRepository
 {
+    Task<MovementClassification[]> AllTimeAsync(Guid org, long revision, CancellationToken ct);
     Task<MovementClassification[]> ClassifyAsync(Guid org, Guid reportId, CancellationToken ct);
     Task<ClassifiedDay[]?> CompleteMonthAsync(Guid org, DateOnly first, long current, long? revision, CancellationToken ct);
     Task<DailyMovementReport?> FindAsync(Guid org, DateOnly date, long revision, Guid? publicationId, CancellationToken ct);

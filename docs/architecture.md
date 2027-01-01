@@ -308,9 +308,9 @@ workflow comparisons, not evidence of live acceptance or import parity.
 | Login and organisation selection | Clerk sign-in and organisation switching replace legacy auth. Live membership, renewal and webhook checks remain separate. |
 | Account hierarchy and balances | Account chart, statements and valuations preserve native and book amounts separately. Archiving replaces removal. |
 | Grouped transactions | `MongoTransactionRepository` sorts parent timestamps. Use first-journal effective time, not the most recent child. Keep the list revision through details (#71, #72). |
-| Transaction filtering | Legacy reference, notes, description and account search map to group text and published entry references/accounts. There is no separate notes field; decide how to retain legacy notes during mapping. The legacy ungrouped toggle has no equivalent global list; statements are per account. |
-| Historical edits and deletion | Versioned corrections and voids replace destructive changes. The UI offers amount edits and linked corrections, not a general editor for every API field. |
-| Income, expenses and profit charts | Dashboard and reports use published operating totals and complete-month trends in the organisation zone, not browser-local legacy account arithmetic. |
+| Transaction entry and search | Create a described group or append one event. Search group text, versioned journal notes, published statement references and accounts. Fee references are independent. Legacy `TransactionFilter` displayed a grouped switch without a change handler; the old API returned groups. |
+| Historical edits and deletion | Detailed versioned replacements, quick amount corrections, linked changes and voids replace destructive edits. Preserve group identity, provider IDs, return links and the original revision. |
+| Income, expenses and profit charts | Dashboard all-time totals use active published entries at the wallet revision. Complete-month trends use daily publications in the organisation zone. Neither uses browser-local legacy arithmetic. |
 | Currency pairs | Effective-dated base quotes, previews and explicit confirmation replace direct pair edits. Do not import a quote without verifying direction and basis. |
 
 ### External gates
@@ -320,7 +320,7 @@ These are separate gates; passing one does not imply another.
 
 | Gate | Next action and acceptance evidence |
 | --- | --- |
-| Legacy feature coverage | Review differences above with operators, particularly ungrouped browsing, edit scope and notes mapping. Confirm against representative workflows before sign-off. |
+| Legacy feature coverage | Confirm the differences above with operators using representative workflows. Verify source notes and descriptions against approved migration mappings. |
 | Live identity and UI | Follow [deferred acceptance](../web/README.md#deferred-live-clerk-acceptance). Obtain approved existing development resources, distinct Admin/Member identities and two mapped organisations; verify renewal, switching, denied operations and webhook effects. Do not create resources implicitly. |
 | Scale | Run the [explicit workload](../api/README.md#explicit-ledger-workload) on an isolated host. The earlier one-day smoke seeded 1,000 sales per organisation in two organisations. It is not an annual capacity result. Capture hardware, dataset, percentiles, lock time, rows, plans, database size and resource use. The 365-day option seeds 730,000 sales; do not run it on a shared laptop. |
 | Migration | Obtain an approved consistent backup, account/identity/rate mappings and accounting decisions for missing basis, ambiguous groups and exceptions. Implement additional verified shapes, rerun twice, independently reconcile and record recovery times. Only one narrow sale shape is demonstrated. See [evidence algorithms](algorithms.md#offline-migration-evidence). |

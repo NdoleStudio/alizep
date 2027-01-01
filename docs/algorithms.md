@@ -267,7 +267,10 @@ group UUID in either direction. Resolve the cursor's date under the same
 organisation, reference and revision before comparing the next tuple.
 
 Apply search before cursor validation and pagination. Group reference and
-description belong to the group; account and statement matches require a
+description belong to the group. Notes are optional versioned facts: match
+only the latest non-void version at the pin, never a superseded note. Omit
+null notes from serialised commands so old receipt fingerprints remain valid.
+Account and statement matches require a
 published entry from the latest visible valuation of the active version.
 If an expense moves from A to B at R12, an account search at R11 still
 finds A. At R12 that line matches only B. Return the group once regardless
@@ -593,6 +596,13 @@ Classification uses the account's classification and system role, not its
 display name. Changing those semantics would require a historical reporting
 decision. Liability, equity and wallet flows are not revenue. The FX bucket
 is separate from operating profit; do not add unrealised market differences.
+
+**All time.** Use the same book-net classification over active journals and
+their latest published valuations at one revision. Do not sum published
+days: missing days, overlapping revisions and today's postings would distort
+the result. Keep archived posting accounts in history. At the reference sale
+revision the result is 68 XAF. After voiding the 7,000 expense and its 70
+fee, current profit is 7,138 XAF, while the earlier pin still returns 68.
 
 **Months.** Group daily publications by source revision and require exactly
 the calendar day count, relying on unique organisation/date/revision.

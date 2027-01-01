@@ -36,6 +36,7 @@ const kinds = {
 };
 export type Proposal = {
   body: CreateJournalGroupRequest;
+  appendId?: string;
   key: string;
   replay?: boolean;
   background?: boolean;
@@ -48,12 +49,14 @@ const event = (): JournalRequest => ({
 });
 
 export function TransactionEditor({
+  append,
   close,
   posted,
   queued,
   unresolved,
   retain,
 }: {
+  append?: { id: string; reference: string };
   close: () => void;
   posted: (reference: string) => void;
   queued: (jobId: string) => void;
@@ -63,47 +66,35 @@ export function TransactionEditor({
   const { id, baseCurrency } = useOrganisation();
   const api = useApi();
   const client = useQueryClient();
-  const [reference, setReference] = useState("");
+  const [reference, setReference] = useState(append?.reference ?? "");
+  const [description, setDescription] = useState("");
   const [events, setEvents] = useState<JournalRequest[]>(() => [event()]);
   const [review, setReview] = useState<Proposal | null>(unresolved);
   const uncertain = unresolved !== null;
-  const chart = useQuery({
-    queryKey: ["accounts", id, "posting"],
-    refetchOnWindowFocus: false,
-    gcTime: 0,
-    queryFn: async ({ signal }) => {
-      const rows: AccountResponse[] = [];
-      let cursor: { after: string; revision: string | number } | undefined;
-      do {
-        const page = await api.accounts.listAccounts(
-          id,
-          { ...cursor, limit: 100 },
-          { signal },
-        );
-        rows.push(
-          ...page.data.items.filter(
-            (x) =>
-              !x.archived && x.kind !== "group" && !x.code.startsWith("SYS-"),
-          ),
-        );
-        cursor = page.data.next
-          ? { after: page.data.next, revision: page.data.revision }
-          : undefined;
-      } while (cursor);
-      return rows;
-    },
-  });
+  const chart = usePostingChart();
   const save = useMutation({
     mutationFn: async (proposal: Proposal) => {
       const params = { headers: { "Idempotency-Key": proposal.key } };
-      const { data } = proposal.background
-        ? await api.journals.queueHistoricalGroup(id, proposal.body, params)
-        : await api.journals.createJournalGroup(
-            id,
-            proposal.body,
-            proposal.replay ? { replay: true } : undefined,
-            params,
-          );
+      const replay = proposal.replay ? { replay: true } : undefined;
+      const { appendId, body } = proposal;
+      const { data } = appendId
+        ? proposal.background
+          ? await api.journals.queueHistoricalAppend(
+              id,
+              appendId,
+              body.journals[0],
+              params,
+            )
+          : await api.journals.appendJournal(
+              id,
+              appendId,
+              body.journals[0],
+              replay,
+              params,
+            )
+        : proposal.background
+          ? await api.journals.queueHistoricalGroup(id, body, params)
+          : await api.journals.createJournalGroup(id, body, replay, params);
       if (
         typeof data?.id !== "string" ||
         !data.id.trim() ||
@@ -111,7 +102,12 @@ export function TransactionEditor({
           (!("sourceRevision" in data) ||
             data.sourceRevision == null ||
             typeof data.groupId !== "string" ||
-            !data.groupId.trim())) ||
+            !data.groupId.trim() ||
+            (appendId && data.groupId !== appendId))) ||
+        (!proposal.background &&
+          (!("revision" in data) ||
+            !data.revision ||
+            (appendId && data.id !== appendId))) ||
         !Array.isArray(data.journals) ||
         data.journals.length !== proposal.body.journals.length ||
         !data.journals.every((id) => typeof id === "string" && id.trim())
@@ -154,6 +150,8 @@ export function TransactionEditor({
       for (const name of [
         "accounts",
         "transactions",
+        "group",
+        "monthly",
         "statement",
         "journal",
         "daily",
@@ -164,7 +162,7 @@ export function TransactionEditor({
       close();
     },
   });
-  const accounts = chart.data ?? [];
+  const accounts = chart.data?.filter((account) => !account.archived) ?? [];
   const requiresBackground =
     !uncertain &&
     review?.replay &&
@@ -188,23 +186,32 @@ export function TransactionEditor({
       aria-labelledby="transaction-title"
     >
       <DialogTitle id="transaction-title">
-        {review ? "Review transaction" : "New transaction"}
+        {review
+          ? "Review transaction"
+          : append
+            ? "Append event"
+            : "New transaction"}
       </DialogTitle>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (!review && chart.isSuccess && reference.trim())
             setReview({
-              body: { reference: reference.trim(), journals: events },
+              appendId: append?.id,
+              body: {
+                reference: reference.trim(),
+                description: description.trim() || undefined,
+                journals: events,
+              },
               key: crypto.randomUUID(),
             });
         }}
         style={{ display: "flex", flexDirection: "column", minHeight: 0 }}
       >
         <DialogContent dividers>
-          {chart.isPending ? (
+          {!review && chart.isPending ? (
             <Typography role="status">Loading accounts…</Typography>
-          ) : chart.isError ? (
+          ) : !review && chart.isError ? (
             <Alert
               severity="error"
               action={
@@ -213,13 +220,19 @@ export function TransactionEditor({
             >
               Unable to load accounts.
             </Alert>
-          ) : !accounts.some((x) => x.kind === "wallet") ? (
+          ) : !review && !accounts.some((x) => x.kind === "wallet") ? (
             <Alert severity="info">
               Create an active wallet in Accounts first.
             </Alert>
           ) : review ? (
             <Stack spacing={2} sx={{ overflowWrap: "anywhere" }}>
               <Typography variant="h2">{review.body.reference}</Typography>
+              {review.appendId && (
+                <Typography>Append to group {review.appendId}</Typography>
+              )}
+              {review.body.description && (
+                <Typography>{review.body.description}</Typography>
+              )}
               {review.body.journals.map((line, i) => (
                 <Box
                   key={i}
@@ -227,7 +240,7 @@ export function TransactionEditor({
                 >
                   <Typography>
                     {kinds[line.kind as keyof typeof kinds]} ·{" "}
-                    {account(line.walletId)?.name} (
+                    {account(line.walletId)?.name ?? line.walletId} (
                     {account(line.walletId)?.code})
                   </Typography>
                   <Typography>
@@ -235,14 +248,17 @@ export function TransactionEditor({
                   </Typography>
                   {line.categoryId && (
                     <Typography>
-                      Category: {account(line.categoryId)?.name} (
+                      Category:{" "}
+                      {account(line.categoryId)?.name ?? line.categoryId} (
                       {account(line.categoryId)?.code})
                     </Typography>
                   )}
                   {line.destinationWalletId && (
                     <Typography>
-                      To: {account(line.destinationWalletId)?.name} (
-                      {account(line.destinationWalletId)?.code}) ·{" "}
+                      To:{" "}
+                      {account(line.destinationWalletId)?.name ??
+                        line.destinationWalletId}{" "}
+                      ({account(line.destinationWalletId)?.code}) ·{" "}
                       {line.destinationAmount ?? line.amount}{" "}
                       {account(line.destinationWalletId)?.currency}
                     </Typography>
@@ -256,9 +272,11 @@ export function TransactionEditor({
                   {line.fees?.map((fee, i) => (
                     <Typography key={i}>
                       Fee: {fee.amount} {account(line.walletId)?.currency} ·{" "}
-                      {account(fee.categoryId)?.code}
+                      {account(fee.categoryId)?.code ?? fee.categoryId}{" "}
+                      {fee.statementReference}
                     </Typography>
                   ))}
+                  {line.notes && <Typography>Notes: {line.notes}</Typography>}
                   <Typography color="text.secondary" variant="body2">
                     {line.effectiveAt} {line.statementReference}
                   </Typography>
@@ -290,12 +308,26 @@ export function TransactionEditor({
             </Stack>
           ) : (
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <TextField
-                required
-                label="Order reference"
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-              />
+              {append ? (
+                <Typography>
+                  {append.reference} · {append.id}
+                </Typography>
+              ) : (
+                <>
+                  <TextField
+                    required
+                    label="Order reference"
+                    value={reference}
+                    onChange={(e) => setReference(e.target.value)}
+                  />
+                  <TextField
+                    label="Group description"
+                    value={description}
+                    slotProps={{ htmlInput: { maxLength: 512 } }}
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </>
+              )}
               {events.map((line, index) => (
                 <EventForm
                   key={index}
@@ -309,23 +341,25 @@ export function TransactionEditor({
                   }
                 />
               ))}
-              <Stack direction="row">
-                <Button
-                  type="button"
-                  disabled={events.length >= 50}
-                  onClick={() => setEvents([...events, event()])}
-                >
-                  Add event
-                </Button>
-                {events.length > 1 && (
+              {!append && (
+                <Stack direction="row">
                   <Button
                     type="button"
-                    onClick={() => setEvents(events.slice(0, -1))}
+                    disabled={events.length >= 50}
+                    onClick={() => setEvents([...events, event()])}
                   >
-                    Remove last event
+                    Add event
                   </Button>
-                )}
-              </Stack>
+                  {events.length > 1 && (
+                    <Button
+                      type="button"
+                      onClick={() => setEvents(events.slice(0, -1))}
+                    >
+                      Remove last event
+                    </Button>
+                  )}
+                </Stack>
+              )}
             </Stack>
           )}
         </DialogContent>
@@ -385,13 +419,46 @@ export function TransactionEditor({
   );
 }
 
-function EventForm({
+export function usePostingChart(enabled = true) {
+  const { id } = useOrganisation();
+  const api = useApi();
+  return useQuery({
+    queryKey: ["accounts", id, "posting"],
+    enabled,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const rows: AccountResponse[] = [];
+      let cursor: { after: string; revision: string | number } | undefined;
+      do {
+        const page = await api.accounts.listAccounts(
+          id,
+          { ...cursor, limit: 100 },
+          { signal },
+        );
+        rows.push(
+          ...page.data.items.filter(
+            (x) => x.kind !== "group" && !x.code.startsWith("SYS-"),
+          ),
+        );
+        cursor = page.data.next
+          ? { after: page.data.next, revision: page.data.revision }
+          : undefined;
+      } while (cursor);
+      return rows;
+    },
+  });
+}
+
+export function EventForm({
   line,
+  correcting = false,
   accounts,
   base,
   update,
 }: {
   line: JournalRequest;
+  correcting?: boolean;
   accounts: AccountResponse[];
   base: string;
   update: (line: JournalRequest) => void;
@@ -402,6 +469,7 @@ function EventForm({
   const exchange = line.kind === "exchange";
   const move = exchange || line.kind === "transfer";
   const foreign = !!wallet && wallet.currency !== base;
+  const linked = !!line.refundOf;
   const categories =
     line.kind === "funding"
       ? ["equity", "liability"]
@@ -412,46 +480,63 @@ function EventForm({
           : ["expense"];
   const options = (rows: AccountResponse[]) =>
     rows.map((x) => (
-      <MenuItem key={x.id} value={x.id}>
+      <MenuItem key={x.id} value={x.id} disabled={x.archived}>
         {x.name} ({x.code}) {x.kind === "wallet" && x.currency}
+        {x.archived && " (archived)"}
       </MenuItem>
     ));
   return (
     <Stack spacing={2} sx={{ borderTop: 1, borderColor: "divider", pt: 2 }}>
-      <TextField
-        select
-        label="Event"
-        value={line.kind}
-        onChange={(e) =>
-          update({
-            ...event(),
-            kind: e.target.value,
-            effectiveAt: line.effectiveAt,
-          })
-        }
-      >
-        {Object.entries(kinds).map(([value, label]) => (
-          <MenuItem key={value} value={value}>
-            {label}
-          </MenuItem>
-        ))}
-      </TextField>
-      <TextField
-        required
-        type="datetime-local"
-        label="Effective time (UTC)"
-        value={line.effectiveAt.slice(0, 19)}
-        slotProps={{ inputLabel: { shrink: true }, htmlInput: { step: 1 } }}
-        onChange={(e) => {
-          const value = e.target.value;
-          update({
-            ...line,
-            effectiveAt: value
-              ? `${value.length === 16 ? value + ":00" : value}Z`
-              : "",
-          });
-        }}
-      />
+      {!linked && (
+        <TextField
+          select
+          label="Event"
+          value={line.kind}
+          onChange={(e) =>
+            update({
+              ...event(),
+              kind: e.target.value,
+              effectiveAt: line.effectiveAt,
+              source: line.source,
+              externalId: line.externalId,
+              notes: line.notes,
+              statementReference: line.statementReference,
+            })
+          }
+        >
+          {Object.entries(kinds).map(([value, label]) => (
+            <MenuItem key={value} value={value}>
+              {label}
+            </MenuItem>
+          ))}
+        </TextField>
+      )}
+      {correcting ? (
+        <TextField
+          required
+          label="Effective time (ISO 8601)"
+          helperText="Include Z or an explicit offset. Up to six fractional digits."
+          value={line.effectiveAt}
+          onChange={(e) => update({ ...line, effectiveAt: e.target.value })}
+        />
+      ) : (
+        <TextField
+          required
+          type="datetime-local"
+          label="Effective time (UTC)"
+          value={line.effectiveAt.slice(0, 19)}
+          slotProps={{ inputLabel: { shrink: true }, htmlInput: { step: 1 } }}
+          onChange={(e) => {
+            const value = e.target.value;
+            update({
+              ...line,
+              effectiveAt: value
+                ? `${value.length === 16 ? value + ":00" : value}Z`
+                : "",
+            });
+          }}
+        />
+      )}
       <TextField
         select
         required
@@ -476,7 +561,7 @@ function EventForm({
         slotProps={{ htmlInput: { inputMode: "decimal" } }}
         onChange={(e) => update({ ...line, amount: e.target.value })}
       />
-      {!opening && !move && (
+      {!opening && !move && !linked && (
         <TextField
           select
           required
@@ -503,6 +588,7 @@ function EventForm({
               ...line,
               destinationWalletId: e.target.value,
               baseValue: undefined,
+              rate: undefined,
             })
           }
         >
@@ -531,22 +617,46 @@ function EventForm({
         (opening ||
           (exchange && destination && destination.currency !== base)) && (
           <TextField
-            required
+            required={!line.rate}
             label={`Base value in ${base}`}
             value={line.baseValue ?? ""}
-            onChange={(e) => update({ ...line, baseValue: e.target.value })}
+            onChange={(e) =>
+              update({
+                ...line,
+                baseValue: e.target.value || undefined,
+                rate: undefined,
+              })
+            }
           />
         )}
-      {foreign && !opening && !exchange && (
-        <TextField
-          label="Deal rate (optional)"
-          helperText="Leave blank to use the applicable schedule when needed."
-          value={line.rate ?? ""}
-          onChange={(e) =>
-            update({ ...line, rate: e.target.value || undefined })
-          }
-        />
-      )}
+      {foreign &&
+        !opening &&
+        (!exchange || (destination && destination.currency !== base)) && (
+          <TextField
+            label="Deal rate (optional)"
+            helperText={
+              exchange
+                ? "Enter either a base value or a source rate."
+                : "Leave blank to use the applicable schedule when needed."
+            }
+            value={line.rate ?? ""}
+            onChange={(e) =>
+              update({
+                ...line,
+                rate: e.target.value || undefined,
+                baseValue: undefined,
+              })
+            }
+          />
+        )}
+      <TextField
+        label="Notes"
+        value={line.notes ?? ""}
+        slotProps={{ htmlInput: { maxLength: 512 } }}
+        onChange={(e) =>
+          update({ ...line, notes: e.target.value || undefined })
+        }
+      />
       <TextField
         label="Statement reference"
         value={line.statementReference ?? ""}
@@ -589,6 +699,21 @@ function EventForm({
               })
             }
           />
+          <TextField
+            label="Fee statement reference"
+            value={fee.statementReference ?? ""}
+            slotProps={{ htmlInput: { maxLength: 128 } }}
+            onChange={(e) =>
+              update({
+                ...line,
+                fees: line.fees?.map((x, j) =>
+                  i === j
+                    ? { ...x, statementReference: e.target.value || undefined }
+                    : x,
+                ),
+              })
+            }
+          />
           <Button
             type="button"
             onClick={() =>
@@ -599,7 +724,7 @@ function EventForm({
           </Button>
         </Stack>
       ))}
-      {!opening && (
+      {!opening && !linked && (
         <Button
           type="button"
           disabled={(line.fees?.length ?? 0) >= 16}

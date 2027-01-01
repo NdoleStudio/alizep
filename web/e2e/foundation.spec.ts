@@ -776,6 +776,17 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       realisedFx: "0.00",
     };
     await page.route(
+      "https://api.alizep.test/**/reports/all-time-operating?revision=6",
+      (route) =>
+        route.fulfill({
+          json: {
+            revision: 6,
+            baseCurrency: "XAF",
+            operating: { ...operating, income: "80.00", profit: "68.00" },
+          },
+        }),
+    );
+    await page.route(
       "https://api.alizep.test/**/reports/monthly-operating**",
       (route) =>
         route.fulfill({
@@ -804,6 +815,9 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         }),
     );
     await page.goto("/tests/browser/index.html?page=dashboard&scenario=admin");
+    await expect(
+      page.getByRole("region", { name: "All-time results" }),
+    ).toContainText("68.00 XAF");
     await page.getByLabel("Report month").fill("2026-02");
     await page.getByRole("button", { name: "View month" }).click();
     await expect(
@@ -1569,9 +1583,11 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
           });
         expect(r.postDataJSON()).toMatchObject({
           reference: "Example",
+          description: "Delivery",
           journals: [
             {
               kind: "collection",
+              notes: "Counter sale",
               walletId: "wallet",
               categoryId: "sales",
               amount: "7210.01",
@@ -1652,6 +1668,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       await dialog
         .getByLabel("Order reference", { exact: false })
         .fill("Example");
+      await dialog.getByLabel("Group description").fill("Delivery");
+      await dialog.getByLabel("Notes").fill("Counter sale");
       await dialog.getByRole("combobox", { name: /Wallet/ }).click();
       await page.getByRole("option", { name: /Bank/ }).click();
       await dialog.getByRole("combobox", { name: /Category/ }).click();
@@ -1730,7 +1748,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       await noOverflow(page);
     });
   }
-  for (const mode of ["replace", "mixed", "void"]) {
+  for (const mode of ["replace", "mixed", "void", "category"]) {
     test(`an admin corrects a sale and its linked refund in one reviewed request (${mode})`, async ({
       page,
     }) => {
@@ -1740,6 +1758,31 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         reference: "Order linked",
         journals: ["sale", "refund"],
       };
+      if (mode === "category")
+        await page.route("https://api.alizep.test/**/accounts?**", (route) =>
+          route.fulfill({
+            json: {
+              items: [
+                {
+                  id: "bank",
+                  name: "Bank",
+                  kind: "wallet",
+                  code: "BANK",
+                  currency: "XAF",
+                },
+                ...["income", "retail"].map((id) => ({
+                  id,
+                  name: id,
+                  kind: "category",
+                  code: id.toUpperCase(),
+                  currency: "XAF",
+                  classification: "income",
+                })),
+              ],
+              revision: 9,
+            },
+          }),
+        );
       await page.route("https://api.alizep.test/**/groups**", (route) =>
         route.fulfill({
           json: route.request().url().endsWith("/groups/order?revision=9")
@@ -1802,12 +1845,12 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
                     kind: "collection",
                     effectiveAt,
                     walletId: "bank",
-                    amount: "6.50",
+                    amount: mode === "category" ? "10.00" : "6.50",
                     fees: [],
-                    categoryId: "income",
+                    categoryId: mode === "category" ? "retail" : "income",
                   },
                 },
-            mode !== "replace"
+            mode === "mixed" || mode === "void"
               ? { journalId: "refund", expectedVersion: 7, void: true }
               : {
                   journalId: "refund",
@@ -1816,7 +1859,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
                     kind: "customerRefund",
                     effectiveAt,
                     walletId: "bank",
-                    amount: "4.00",
+                    amount: mode === "category" ? "8.00" : "4.00",
                     fees: [],
                     refundOf: "sale",
                   },
@@ -1844,30 +1887,45 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       await expect(dialog.getByText(/customerRefund ·/)).toBeVisible();
       await select.check();
       await dialog.getByRole("button", { name: "Correct 2 journals" }).click();
-      if (mode === "void")
+      if (mode === "category") {
+        await dialog
+          .getByRole("button", { name: "Edit details" })
+          .first()
+          .click();
+        await dialog.getByRole("combobox", { name: /Category/ }).click();
+        await page.getByRole("option", { name: /retail/ }).click();
+      } else if (mode === "void")
         await dialog
           .getByRole("checkbox", { name: "Void this journal (10.00 XAF)" })
           .check();
       else await dialog.getByLabel("Amount for sale").fill("6.50");
-      if (mode !== "replace")
+      if (mode === "mixed" || mode === "void")
         await dialog
           .getByRole("checkbox", { name: "Void this journal (8.00 XAF)" })
           .check();
-      else await dialog.getByLabel("Amount for refund").fill("4.00");
+      else if (mode === "replace")
+        await dialog.getByLabel("Amount for refund").fill("4.00");
       await dialog
         .getByLabel("Reason", { exact: false })
         .fill("Correct linked amounts");
       await dialog.getByRole("button", { name: "Review changes" }).click();
-      await expect(
-        dialog.getByText(
-          mode === "void" ? "10.00 XAF to void" : "10.00 XAF to 6.50 XAF",
-        ),
-      ).toBeVisible();
-      await expect(
-        dialog.getByText(
-          mode === "replace" ? "8.00 XAF to 4.00 XAF" : "8.00 XAF to void",
-        ),
-      ).toBeVisible();
+      if (mode === "category") {
+        await expect(dialog.getByText(/Category: retail/)).toBeVisible();
+        await expect(
+          dialog.getByText(/Category follows the corrected source/),
+        ).toBeVisible();
+      } else {
+        await expect(
+          dialog.getByText(
+            mode === "void" ? "10.00 XAF to void" : "10.00 XAF to 6.50 XAF",
+          ),
+        ).toBeVisible();
+        await expect(
+          dialog.getByText(
+            mode === "replace" ? "8.00 XAF to 4.00 XAF" : "8.00 XAF to void",
+          ),
+        ).toBeVisible();
+      }
       expect(keys).toHaveLength(0);
       await dialog.getByRole("button", { name: "Confirm changes" }).click();
       await dialog.getByRole("button", { name: "Retry", exact: true }).click();
@@ -1936,6 +1994,179 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await request;
     await expect(page.getByText("FULFIL oldest first")).toBeVisible();
   });
+  for (const action of ["append", "edit"]) {
+    test(`admins ${action} transaction details with notes and fee references`, async ({
+      page,
+    }) => {
+      await fixture(page);
+      const group = { id: "order", reference: "Order ABC", journals: ["sale"] };
+      const bank = {
+        id: "bank",
+        name: "Bank",
+        code: "CASH",
+        kind: "wallet",
+        currency: "XAF",
+        classification: "asset",
+      };
+      const accounts = [
+        bank,
+        {
+          ...bank,
+          id: "sales",
+          kind: "category",
+          code: "INC",
+          name: "Sales",
+          classification: "income",
+        },
+        {
+          ...bank,
+          id: "fee",
+          kind: "category",
+          code: "COST",
+          name: "Fees",
+          classification: "expense",
+        },
+      ];
+      await page.route("https://api.alizep.test/**/accounts**", (route) =>
+        route.fulfill({
+          json: route.request().url().endsWith("/bank")
+            ? bank
+            : { items: accounts, revision: 6 },
+        }),
+      );
+      const keys: string[] = [];
+      const effectiveAt = "2026-10-01T12:00:00.000001Z";
+      await page.route(journalAt("sale", 6), (route) =>
+        route.fulfill({
+          json: {
+            id: "sale",
+            groupId: "order",
+            kind: "collection",
+            source: "pos",
+            externalId: "32",
+            version: 4,
+            revision: 6,
+            effectiveAt,
+            facts: {
+              walletId: "bank",
+              categoryId: "sales",
+              amount: "20.00",
+              fees: [],
+              notes: "Old note",
+            },
+            entries: [],
+          },
+        }),
+      );
+      await page.route("https://api.alizep.test/**/groups**", (route) => {
+        const req = route.request();
+        if (req.method() === "GET")
+          return route.fulfill({
+            json: req.url().endsWith("/order?revision=6")
+              ? group
+              : { items: [group], revision: 6 },
+          });
+        expect(req.url()).toContain("/groups/order/journals");
+        expect(req.postDataJSON()).toMatchObject({
+          walletId: "bank",
+          categoryId: "sales",
+          amount: "20.00",
+          notes: "New note",
+          fees: [
+            {
+              categoryId: "fee",
+              amount: "1.25",
+              statementReference: "processor-42",
+            },
+          ],
+        });
+        keys.push(req.headers()["idempotency-key"]);
+        return route.fulfill({
+          status: 201,
+          json: {
+            id: keys.length === 1 ? "wrong" : "order",
+            revision: 7,
+            journals: ["new"],
+          },
+        });
+      });
+      await page.route("https://api.alizep.test/**/corrections", (route) => {
+        const req = route.request();
+        expect(req.postDataJSON()).toEqual({
+          reason: "Add fee",
+          changes: [
+            {
+              journalId: "sale",
+              expectedVersion: 4,
+              replacement: {
+                kind: "collection",
+                effectiveAt,
+                source: "pos",
+                externalId: "32",
+                walletId: "bank",
+                categoryId: "sales",
+                amount: "20.00",
+                notes: "New note",
+                fees: [
+                  {
+                    categoryId: "fee",
+                    amount: "1.25",
+                    statementReference: "processor-42",
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        keys.push(req.headers()["idempotency-key"]);
+        return route.fulfill({ json: { revision: 7, journals: ["sale"] } });
+      });
+      await page.goto(
+        "/tests/browser/index.html?page=transactions&scenario=admin",
+      );
+      await page.getByRole("button", { name: group.reference }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByText("Notes: Old note")).toBeVisible();
+      await dialog
+        .getByRole("button", {
+          name: action === "append" ? "Append event" : "Edit details",
+        })
+        .click();
+      if (action === "append") {
+        await expect(
+          dialog.getByRole("button", { name: "Add event" }),
+        ).toHaveCount(0);
+        await dialog.getByRole("combobox", { name: /Wallet/ }).click();
+        await page.getByRole("option", { name: /Bank/ }).click();
+        await dialog.getByRole("combobox", { name: /Category/ }).click();
+        await page.getByRole("option", { name: /Sales/ }).click();
+        await dialog.getByLabel(/Amount XAF/).fill("20.00");
+      } else await dialog.getByLabel(/Reason/).fill("Add fee");
+      await dialog.getByLabel("Notes").fill("New note");
+      await dialog.getByRole("button", { name: "Add fee" }).click();
+      await dialog.getByRole("combobox", { name: /Fee category/ }).click();
+      await page.getByRole("option", { name: /Fees/ }).click();
+      await dialog.getByLabel(/Fee amount/).fill("1.25");
+      await dialog.getByLabel("Fee statement reference").fill("processor-42");
+      await dialog
+        .getByRole("button", {
+          name: action === "append" ? "Review transaction" : "Review changes",
+        })
+        .click();
+      await expect(dialog.getByText(/processor-42/)).toBeVisible();
+      expect(keys).toHaveLength(0);
+      await dialog
+        .getByRole("button", {
+          name: action === "append" ? "Post transaction" : "Confirm changes",
+        })
+        .click();
+      if (action === "append")
+        await dialog.getByRole("button", { name: "Retry posting" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(keys[0]).toBeTruthy();
+      if (action === "append") expect(keys[1]).toBe(keys[0]);
+    });
+  }
   test("transaction entries identify both accounts sharing one statement reference", async ({
     page,
   }) => {
@@ -2636,6 +2867,22 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await fixture(page);
     let quoted = false;
     await page.route(
+      "https://api.alizep.test/**/reports/all-time-operating**",
+      (route) =>
+        route.fulfill({
+          json: {
+            revision: 4,
+            baseCurrency: "XAF",
+            operating: {
+              income: "15.00",
+              expenses: "4.00",
+              profit: "11.00",
+              realisedFx: "0.00",
+            },
+          },
+        }),
+    );
+    await page.route(
       "https://api.alizep.test/**/reports/wallet-overview",
       (route) =>
         route.fulfill({
@@ -2671,9 +2918,14 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     await expect(page.getByText(/Missing reporting rate: NGN/)).toBeVisible();
     await expect(page.getByText("456.00 NGN")).toBeVisible();
     await expect(page.getByText("328.00 XAF")).toBeVisible();
+    await expect(
+      page.getByText("Unable to load all-time results."),
+    ).toBeVisible();
+    await expect(page.getByText("11.00 XAF")).toHaveCount(0);
     quoted = true;
     await page.getByRole("button", { name: "Refresh balances" }).click();
     await expect(page.getByText("373.60 XAF")).toBeVisible();
+    await expect(page.getByText("11.00 XAF")).toBeVisible();
     await expect(page.getByText("273.60 XAF")).toBeVisible();
     await expect(page.getByText(/Missing reporting rate/)).toHaveCount(0);
     await noOverflow(page);

@@ -52,6 +52,7 @@ export function Transactions() {
   });
   const [selected, setSelected] = useState<SelectedGroup | null>(null);
   const [editing, setEditing] = useState(false);
+  const [append, setAppend] = useState<JournalGroupItem>();
   const [unresolved, setUnresolved] = useState<Proposal | null>(null);
   const [posted, setPosted] = useState<string | null>(null);
   const [action, setAction] = useState<JournalAction | null>(null);
@@ -125,6 +126,7 @@ export function Transactions() {
             variant="contained"
             onClick={() => {
               setPosted(null);
+              if (!unresolved) setAppend(undefined);
               setEditing(true);
             }}
           >
@@ -258,6 +260,16 @@ export function Transactions() {
       {selected && (
         <GroupDetails
           group={selected}
+          append={
+            admin && !unresolved && !action
+              ? () => {
+                  setAppend(selected);
+                  setSelected(null);
+                  setPosted(null);
+                  setEditing(true);
+                }
+              : undefined
+          }
           close={() => setSelected(null)}
           act={
             admin && !unresolved && !action
@@ -271,6 +283,7 @@ export function Transactions() {
       )}
       {editing && admin && (
         <TransactionEditor
+          append={append}
           close={() => setEditing(false)}
           posted={setPosted}
           queued={(jobId) => {
@@ -287,10 +300,12 @@ export function Transactions() {
 
 function GroupDetails({
   group,
+  append,
   close,
   act,
 }: {
   group: SelectedGroup;
+  append?: () => void;
   close: () => void;
   act?: (choice: JournalAction) => void;
 }) {
@@ -337,6 +352,11 @@ function GroupDetails({
         {group.reference}
       </DialogTitle>
       <DialogContent dividers>
+        {group.description && (
+          <Typography sx={{ overflowWrap: "anywhere" }}>
+            {group.description}
+          </Typography>
+        )}
         {query.isError || detail.isError ? (
           <Alert severity="error">This journal is unavailable or voided.</Alert>
         ) : detail.isPending ? (
@@ -346,6 +366,9 @@ function GroupDetails({
             <Typography>
               {detail.data.kind} · {detail.data.effectiveAt}
             </Typography>
+            {detail.data.facts?.notes && (
+              <Typography>Notes: {detail.data.facts.notes}</Typography>
+            )}
             {act && detail.data.facts && (
               <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
                 {journals.length > 1 && (
@@ -374,6 +397,18 @@ function GroupDetails({
                 )}
                 {!chosen.length && (
                   <>
+                    <Button
+                      onClick={() =>
+                        act({
+                          kind: "changes",
+                          journal: detail.data,
+                          selected: [detail.data],
+                          reference: group.reference,
+                        })
+                      }
+                    >
+                      Edit details
+                    </Button>
                     {["expense", "collection"].includes(detail.data.kind) && (
                       <>
                         <Button
@@ -452,6 +487,9 @@ function GroupDetails({
         )}
       </DialogContent>
       <DialogActions sx={{ flexWrap: "wrap", rowGap: 1 }}>
+        {append && query.isSuccess && !chosen.length && (
+          <Button onClick={append}>Append event</Button>
+        )}
         {act && chosen.length > 0 && (
           <Button
             disabled={chosen.length < 2}

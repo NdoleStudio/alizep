@@ -14,8 +14,16 @@ internal sealed class PostgresJournalRepository(AlizepDbContext db) : IJournalRe
         if (search is not null)
         {
             var matches = MatchingEntryGroups(org, revision, search);
+            var notes = db.Database.SqlQuery<Guid>($"""
+                SELECT j."GroupId" AS "Value" FROM "Journals" j
+                JOIN "JournalVersions" v ON v."OrganisationId" = j."OrganisationId" AND v."JournalId" = j."Id"
+                WHERE j."OrganisationId" = {org} AND v."Revision" <= {revision} AND v."Kind" <> 'void'
+                  AND strpos(v."Facts"->>'notes', {search}) > 0
+                  AND NOT EXISTS (SELECT 1 FROM "JournalVersions" n WHERE n."OrganisationId" = {org}
+                    AND n."JournalId" = j."Id" AND n."Revision" > v."Revision" AND n."Revision" <= {revision})
+                """);
             query = query.Where(g => g.Reference.Contains(search)
-                || (g.Description != null && g.Description.Contains(search)) || matches.Contains(g.Id));
+                || (g.Description != null && g.Description.Contains(search)) || matches.Contains(g.Id) || notes.Contains(g.Id));
         }
         if (order is not null)
         {

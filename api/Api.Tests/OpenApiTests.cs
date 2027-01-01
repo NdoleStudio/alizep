@@ -17,7 +17,7 @@ public sealed class OpenApiTests
         var root = document.RootElement;
         Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
         var paths = root.GetProperty("paths");
-        Assert.Equal(35, paths.EnumerateObject().Count());
+        Assert.Equal(36, paths.EnumerateObject().Count());
         Assert.False(paths.TryGetProperty("/internal/clerk/webhook", out _));
         Assert.All(paths.EnumerateObject(), path => Assert.StartsWith("/v1/", path.Name));
         var names = new HashSet<string>();
@@ -30,7 +30,7 @@ public sealed class OpenApiTests
             var security = operation.GetProperty("security");
             var acceptsApiKey = name is "GetCorrectionJob" or "GetOrganisation" or "GetAccount" or "GetAccountStatement" or "ListAccounts" or "ListRates"
                 or "CreateJournalGroup" or "AppendJournal" or "GetJournal" or "GetJournalGroup" or "ListJournalGroups" or "GetDailyMovements"
-                or "GetMonthlyOperating" or "GetWalletOverview" or "GetWalletValuation" or "CorrectJournals" or "GetReportJob" or "GetReportJobDay" or "GetReportMonth";
+                or "GetAllTimeOperating" or "GetMonthlyOperating" or "GetWalletOverview" or "GetWalletValuation" or "CorrectJournals" or "GetReportJob" or "GetReportJobDay" or "GetReportMonth";
             Assert.Equal(acceptsApiKey ? 2 : 1, security.GetArrayLength());
             Assert.Single(security[0].EnumerateObject());
             Assert.True(security[0].TryGetProperty("ClerkBearer", out _));
@@ -52,7 +52,7 @@ public sealed class OpenApiTests
             }
         }
         Assert.Equal(new[] { "AppendJournal", "ArchiveAccount", "ConfirmRate", "ConfirmRatePreviewJob", "CorrectJournals", "CreateAccount", "CreateApiKey",
-            "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetAccountStatement", "GetCorrectionJob", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
+            "CreateCurrentOrganisation", "CreateJournalGroup", "GetAccount", "GetAccountStatement", "GetAllTimeOperating", "GetCorrectionJob", "GetCurrentOrganisation", "GetDailyMovements", "GetJournal",
             "GetJournalGroup", "GetMe", "GetMonthlyOperating", "GetOrganisation", "GetRatePreviewJob", "GetReportJob", "GetReportJobDay", "GetReportMonth", "GetWalletOverview", "GetWalletValuation", "ListAccounts", "ListApiKeys", "ListAuditEvents", "ListJournalGroups",
             "ListRates", "PreviewRate", "PublishDailyMovements", "QueueHistoricalAppend", "QueueHistoricalGroup", "QueueRatePreview", "RestoreAccount", "ResumeCorrectionJob", "ResumeReportJob", "RevokeApiKey", "StartCorrectionJob", "StartReportJob", "StartReportMonth" },
             names.Order(StringComparer.Ordinal).ToArray());

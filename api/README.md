@@ -119,7 +119,7 @@ remaining refundable quantity. The refund uses its own effective quote.
   return 404; later appends are excluded. Voids remain in group history.
   Filter the group list by its exact `reference`. Optional `search` narrows
   results to literal, case-sensitive substrings (1–512 characters) in group
-  references, descriptions, published statement references or posting account
+  references, descriptions, active journal notes, published statement references or posting account
   names/codes, or an exact account UUID. Both filters apply when supplied.
   Keep both filters unchanged across pages. Optional `order=newest`
   or `order=oldest` sorts by the first journal's effective time and includes
@@ -127,6 +127,13 @@ remaining refundable quantity. The refund uses its own effective quote.
   Keep the same order, reference and revision when passing `after`.
   Entry `book` amounts are signed base-currency values (debit positive), and
   `native` and `economic` values are preserved separately.
+
+Journal requests, including replacements and appended refunds, accept optional
+`notes` (1–512 trimmed characters without control characters). Read them in
+`facts.notes`. Notes belong to a version, unlike the group's `description`.
+Omit the field on older commands; absent notes do not change their fingerprints.
+For a replacement, send the full intended facts including any notes to keep.
+Each fee can carry a separate `statementReference` of up to 128 characters.
 
 Future-effective events are rejected. Posting before existing activity in the same wallet returns
 `409 replay_required` for new events by default. To insert a historical group,
@@ -265,6 +272,12 @@ utilisation alongside results. Neither the small run nor a passing test
 establishes a production SLA.
 
 ## Account statements
+
+`GET /reports/all-time-operating` returns `revision`, `baseCurrency` and
+`operating` (income, expenses, profit and separate realised FX) over all
+active published entries, including today. Supply `revision` to match the
+wallet overview, or omit it for the current ledger head. This financial-read
+endpoint needs no daily publications and does not create a snapshot.
 
 `GET /reports/wallet-overview` reads current active wallets at one organisation
 revision. It values each signed position using the reporting quote at the API

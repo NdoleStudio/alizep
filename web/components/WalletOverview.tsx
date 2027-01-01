@@ -3,6 +3,7 @@
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import { useOrganisation } from "@/components/OrganisationBoundary";
+import { OperatingSummary } from "@/components/OperatingSummary";
 import { useApi } from "@/lib/use-api";
 
 export function WalletOverview() {
@@ -138,6 +139,52 @@ export function WalletOverview() {
             ))}
           </>
         ))}
+      {report && <AllTimeResults revision={report.revision} />}
+    </Stack>
+  );
+}
+
+function AllTimeResults({ revision }: { revision: string | number }) {
+  const { id, baseCurrency } = useOrganisation();
+  const api = useApi();
+  const allTime = useQuery({
+    queryKey: ["accounts", id, "all-time-operating", revision],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.reports.getAllTimeOperating(
+        id,
+        { revision },
+        { signal },
+      );
+      if (
+        !data?.operating ||
+        String(data.revision) !== String(revision) ||
+        data.baseCurrency !== baseCurrency
+      )
+        throw new Error("Inconsistent operating results");
+      return data.operating;
+    },
+  });
+  return (
+    <Stack component="section" aria-labelledby="all-time-results" spacing={1}>
+      <Typography variant="h2" id="all-time-results">
+        All-time results
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        Posted activity through revision {revision}. Realised FX is separate
+        from operating profit.
+      </Typography>
+      {allTime.isPending ? (
+        <Typography role="status">Loading all-time results…</Typography>
+      ) : allTime.isError ? (
+        <Alert
+          severity="error"
+          action={<Button onClick={() => void allTime.refetch()}>Retry</Button>}
+        >
+          Unable to load all-time results.
+        </Alert>
+      ) : (
+        <OperatingSummary totals={allTime.data} currency={baseCurrency} />
+      )}
     </Stack>
   );
 }
