@@ -67,6 +67,16 @@ export interface AccountStatement {
   next: string | null;
 }
 
+export interface AllTimeOperatingReport {
+  /**
+   * @format int64
+   * @pattern ^-?(?:0|[1-9]\d*)$
+   */
+  revision: number | string;
+  baseCurrency: string;
+  operating: OperatingTotals;
+}
+
 export interface ApiKeySummary {
   /** @format uuid */
   id: string;
@@ -332,6 +342,7 @@ export interface JournalFactsResponse {
    * @pattern ^-?(?:0|[1-9]\d*)$
    */
   feeIndex: number | string | null;
+  notes?: string | null;
 }
 
 export interface JournalFeeRequest {
@@ -435,6 +446,7 @@ export interface JournalRequest {
    * @pattern ^-?(?:0|[1-9]\d*)$
    */
   feeIndex?: number | string | null;
+  notes?: string | null;
 }
 
 export interface MeResponse {
@@ -1357,6 +1369,37 @@ export class Api<
       }),
   };
   reports = {
+    /**
+     * No description
+     *
+     * @tags Reports
+     * @name GetAllTimeOperating
+     * @request GET:/v1/organisations/{organisationId}/reports/all-time-operating
+     * @secure
+     */
+    getAllTimeOperating: (
+      organisationId: string,
+      query?: {
+        /**
+         * @format int64
+         * @pattern ^-?(?:0|[1-9]\d*)$
+         */
+        revision?: number | string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<
+        AllTimeOperatingReport,
+        HttpValidationProblemDetails | ProblemDetails
+      >({
+        path: `/v1/organisations/${organisationId}/reports/all-time-operating`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
     /**
      * No description
      *

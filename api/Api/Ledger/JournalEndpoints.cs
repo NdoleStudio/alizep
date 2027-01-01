@@ -85,7 +85,7 @@ internal static class JournalEndpoints
                 input.Rate?.ToString("0.############", CultureInfo.InvariantCulture), input.StatementReference,
                 input.Fees.Select(x => new JournalFeeRequest(x.CategoryId, Money(x.Amount), x.StatementReference)).ToArray(),
                 input.DestinationWalletId, input.DestinationAmount is { } received ? Money(received) : null,
-                input.RefundOf, input.FeeIndex);
+                input.RefundOf, input.FeeIndex, input.Notes);
             return Results.Ok(new JournalPostingResponse(id, journal.GroupId, journal.Sequence, valuation.Revision!.Value, version.Revision,
                 version.EffectiveAt, version.Kind, journal.Source, journal.ExternalId, facts,
                 entries.Select(x => new JournalEntryResponse(x.AccountId, x.Ordinal,

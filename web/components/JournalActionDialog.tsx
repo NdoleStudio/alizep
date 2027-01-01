@@ -23,6 +23,12 @@ import { useState } from "react";
 import { useApi } from "@/lib/use-api";
 import { ApiError } from "@/lib/api";
 import { useOrganisation } from "@/components/OrganisationBoundary";
+import {
+  EventForm,
+  eventLabel,
+  transactionDialog,
+  usePostingChart,
+} from "@/components/TransactionEditor";
 import type {
   JournalPostingResponse,
   JournalRequest,
@@ -45,6 +51,17 @@ type Command = {
   background?: boolean;
 };
 
+function replacement(item: JournalPostingResponse): JournalRequest {
+  return {
+    ...item.facts,
+    categoryId: item.facts.refundOf ? undefined : item.facts.categoryId,
+    kind: item.kind,
+    effectiveAt: item.effectiveAt,
+    source: item.source,
+    externalId: item.externalId,
+  };
+}
+
 export function JournalActionDialog({
   action,
   close,
@@ -65,13 +82,41 @@ export function JournalActionDialog({
   const [amount, setAmount] = useState(correcting ? journal.facts.amount : "");
   const [rate, setRate] = useState("");
   const [refundTime, setRefundTime] = useState("");
+  const [notes, setNotes] = useState("");
+  const [statementReference, setStatementReference] = useState("");
   const [review, setReview] = useState<Command | null>(null);
   const [uncertain, setUncertain] = useState(false);
   const [hidden, setHidden] = useState(false);
   const selected = action.kind === "changes" ? action.selected : [];
   const [edits, setEdits] = useState(() =>
-    selected.map((item) => ({ amount: item.facts.amount, void: false })),
+    selected.map((item) => ({
+      line: replacement(item),
+      expanded: selected.length === 1 || item.facts.baseValue != null,
+      void: false,
+    })),
   );
+  const detailed = edits.some((edit) => edit.expanded && !edit.void);
+  const changed = edits.map(
+    (edit, i) =>
+      edit.void ||
+      JSON.stringify({ ...edit.line, amount: edit.line.amount.trim() }) !==
+        JSON.stringify(replacement(selected[i])),
+  );
+  // A linked return may need a new derived category even when its amount stays the same.
+  const followsSource = (item: JournalPostingResponse) =>
+    selected.some(
+      (source, index) =>
+        source.id === item.facts.refundOf &&
+        changed[index] &&
+        !edits[index].void,
+    );
+  const chart = usePostingChart(detailed);
+  const accountLabel = (accountId: string) => {
+    const entry = chart.data?.find((account) => account.id === accountId);
+    return entry
+      ? `${entry.name} (${entry.code}) ${entry.currency}`
+      : accountId;
+  };
   const walletIds = [...new Set(selected.map((item) => item.facts.walletId))];
   const wallets = useQueries({
     queries: walletIds.map((walletId) => ({
@@ -239,15 +284,8 @@ export function JournalActionDialog({
               ? { void: true }
               : {
                   replacement: {
-                    ...item.facts,
-                    categoryId: item.facts.refundOf
-                      ? undefined
-                      : item.facts.categoryId,
-                    amount: edits[index].amount.trim(),
-                    kind: item.kind,
-                    effectiveAt: item.effectiveAt,
-                    source: item.source,
-                    externalId: item.externalId,
+                    ...edits[index].line,
+                    amount: edits[index].line.amount.trim(),
                   },
                 }),
           })),
@@ -290,6 +328,8 @@ export function JournalActionDialog({
                 : "providerRefund",
           walletId: journal.facts.walletId,
           refundOf: journal.id,
+          notes: notes.trim() || undefined,
+          statementReference: statementReference.trim() || undefined,
           amount: amount.trim(),
           rate: rate.trim() || undefined,
           effectiveAt: refundTime
@@ -305,21 +345,53 @@ export function JournalActionDialog({
       open
       onClose={dismiss}
       fullWidth
-      maxWidth="xs"
+      maxWidth={detailed ? "sm" : "xs"}
+      sx={transactionDialog}
       aria-labelledby="action-title"
     >
       <DialogTitle id="action-title" sx={{ overflowWrap: "anywhere" }}>
-        {action.reference} · {label}
+        {action.reference} ·{" "}
+        {kind === "changes"
+          ? review
+            ? "Review changes"
+            : "Edit details"
+          : label}
       </DialogTitle>
       <DialogContent dividers>
-        <Stack spacing={2} sx={{ overflowWrap: "anywhere" }}>
+        <Stack
+          component="form"
+          id="journal-action-form"
+          spacing={2}
+          sx={{ overflowWrap: "anywhere" }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (
+              !review &&
+              event.nativeEvent instanceof SubmitEvent &&
+              event.nativeEvent.submitter
+            )
+              propose();
+          }}
+        >
           {kind === "changes" ? (
             <>
-              <Alert severity="warning">
-                These changes apply together and can affect later balances.
-                Change each selected amount or mark the journal void. Earlier
-                revisions remain available.
-              </Alert>
+              <Typography variant="body2" color="text.secondary">
+                Changes can affect later balances. Earlier revisions, provider
+                IDs and refund links are preserved.
+              </Typography>
+              {detailed && chart.isError && !review && (
+                <Alert
+                  severity="error"
+                  action={
+                    <Button onClick={() => void chart.refetch()}>Retry</Button>
+                  }
+                >
+                  Unable to load accounts.
+                </Alert>
+              )}
+              {detailed && chart.isPending && !review && (
+                <Typography role="status">Loading accounts…</Typography>
+              )}
               {selected.map((item, index) => {
                 const edit = edits[index];
                 const account = wallets[walletIds.indexOf(item.facts.walletId)];
@@ -329,28 +401,41 @@ export function JournalActionDialog({
                       i === index ? { ...value, ...patch } : value,
                     ),
                   );
-                const editable = [
-                  "collection",
-                  "expense",
-                  "providerRefund",
-                  "customerRefund",
-                  "feeRecovery",
-                ].includes(item.kind);
+                const line = edit.line;
                 return (
                   <Stack
                     spacing={1}
                     key={item.id}
                     sx={{ borderTop: 1, borderColor: "divider", pt: 1.5 }}
                   >
-                    <Typography>
-                      {item.kind} · {item.effectiveAt}
+                    <Stack
+                      direction="row"
+                      sx={{
+                        alignItems: "baseline",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 1,
+                      }}
+                    >
+                      <Typography sx={{ fontWeight: 500 }}>
+                        Original · {eventLabel(item.kind)}
+                      </Typography>
+                      <Typography sx={{ fontWeight: 500 }}>
+                        {item.facts.amount} {account.data?.currency}
+                      </Typography>
+                    </Stack>
+                    <Typography variant="body2" color="text.secondary">
+                      {item.effectiveAt} · Version {item.version}
                     </Typography>
-                    <Typography variant="body2">
-                      Journal {item.id} · Version {item.version}
+                    <Typography variant="body2" color="text.secondary">
+                      Journal {item.id}
                     </Typography>
                     {item.facts.refundOf && (
                       <Typography variant="body2">
                         Linked to {item.facts.refundOf}
+                        {followsSource(item) &&
+                          !edit.void &&
+                          " · Category follows the corrected source."}
                       </Typography>
                     )}
                     {account.isError && (
@@ -366,35 +451,126 @@ export function JournalActionDialog({
                       </Alert>
                     )}
                     {account.data && (
-                      <Typography>
+                      <Typography variant="body2" color="text.secondary">
                         {account.data.name} ({account.data.code}) ·{" "}
                         {account.data.currency}
                       </Typography>
                     )}
-                    {review ? (
+                    {review && edit.expanded && !edit.void ? (
+                      <Stack
+                        spacing={1}
+                        sx={{ borderTop: 1, borderColor: "divider", pt: 1.5 }}
+                      >
+                        <Stack
+                          direction="row"
+                          sx={{
+                            alignItems: "baseline",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: 1,
+                          }}
+                        >
+                          <Typography sx={{ fontWeight: 500 }}>
+                            Replacement · {eventLabel(line.kind)}
+                          </Typography>
+                          <Typography
+                            sx={{ color: "primary.main", fontWeight: 600 }}
+                          >
+                            {line.amount}{" "}
+                            {
+                              chart.data?.find((x) => x.id === line.walletId)
+                                ?.currency
+                            }
+                          </Typography>
+                        </Stack>
+                        <Typography variant="body2" color="text.secondary">
+                          {line.effectiveAt}
+                        </Typography>
+                        <Typography>{accountLabel(line.walletId)}</Typography>
+                        {line.categoryId && (
+                          <Typography>
+                            Category: {accountLabel(line.categoryId)}
+                          </Typography>
+                        )}
+                        {line.destinationWalletId && (
+                          <Typography>
+                            To: {accountLabel(line.destinationWalletId)} ·{" "}
+                            {line.destinationAmount ?? line.amount}
+                          </Typography>
+                        )}
+                        {line.rate && (
+                          <Typography>Rate: {line.rate}</Typography>
+                        )}
+                        {line.baseValue && (
+                          <Typography>
+                            Base value: {line.baseValue} {baseCurrency}
+                          </Typography>
+                        )}
+                        {line.statementReference && (
+                          <Typography>
+                            Statement reference: {line.statementReference}
+                          </Typography>
+                        )}
+                        {line.notes && (
+                          <Typography>Notes: {line.notes}</Typography>
+                        )}
+                        {line.fees?.map((fee, i) => (
+                          <Stack key={i} spacing={0.5}>
+                            <Typography>
+                              Fee {i + 1}: {fee.amount} ·{" "}
+                              {accountLabel(fee.categoryId)}
+                            </Typography>
+                            {fee.statementReference && (
+                              <Typography
+                                variant="body2"
+                                color="text.secondary"
+                              >
+                                Fee reference: {fee.statementReference}
+                              </Typography>
+                            )}
+                          </Stack>
+                        ))}
+                      </Stack>
+                    ) : review ? (
                       <Typography>
                         {item.facts.amount} {account.data?.currency} to{" "}
                         {edit.void
                           ? "void"
-                          : `${edit.amount.trim()} ${account.data?.currency}`}
+                          : `${line.amount.trim()} ${account.data?.currency}`}
                       </Typography>
                     ) : (
                       <>
-                        {editable && !edit.void && (
-                          <TextField
-                            required
-                            label="Corrected amount"
-                            value={edit.amount}
-                            onChange={(event) =>
-                              update({ amount: event.target.value })
-                            }
-                            slotProps={{
-                              htmlInput: {
-                                inputMode: "decimal",
-                                "aria-label": `Amount for ${item.id}`,
-                              },
-                            }}
+                        {edit.expanded && !edit.void && chart.data && (
+                          <EventForm
+                            line={line}
+                            correcting
+                            base={baseCurrency}
+                            accounts={chart.data}
+                            update={(line) => update({ line })}
                           />
+                        )}
+                        {!edit.expanded && !edit.void && (
+                          <>
+                            <TextField
+                              required
+                              label="Corrected amount"
+                              value={line.amount}
+                              onChange={(event) =>
+                                update({
+                                  line: { ...line, amount: event.target.value },
+                                })
+                              }
+                              slotProps={{
+                                htmlInput: {
+                                  inputMode: "decimal",
+                                  "aria-label": `Amount for ${item.id}`,
+                                },
+                              }}
+                            />
+                            <Button onClick={() => update({ expanded: true })}>
+                              Edit details
+                            </Button>
+                          </>
                         )}
                         <FormControlLabel
                           label={`Void this journal (${item.facts.amount} ${account.data?.currency ?? ""})`}
@@ -416,7 +592,7 @@ export function JournalActionDialog({
           ) : (
             <>
               <Typography>
-                {journal.kind} · {journal.effectiveAt}
+                {eventLabel(journal.kind)} · {journal.effectiveAt}
               </Typography>
               <Typography>
                 Journal {journal.id} · Version {journal.version}
@@ -494,6 +670,14 @@ export function JournalActionDialog({
                     Rate: {review.body.rate} {baseCurrency}
                   </Typography>
                 )}
+                {review.body.notes && (
+                  <Typography>Notes: {review.body.notes}</Typography>
+                )}
+                {review.body.statementReference && (
+                  <Typography>
+                    Statement reference: {review.body.statementReference}
+                  </Typography>
+                )}
               </>
             )
           ) : voiding || correcting || kind === "changes" ? (
@@ -527,6 +711,18 @@ export function JournalActionDialog({
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 slotProps={{ htmlInput: { inputMode: "decimal" } }}
+              />
+              <TextField
+                label="Notes"
+                value={notes}
+                slotProps={{ htmlInput: { maxLength: 512 } }}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+              <TextField
+                label="Statement reference"
+                value={statementReference}
+                slotProps={{ htmlInput: { maxLength: 128 } }}
+                onChange={(e) => setStatementReference(e.target.value)}
               />
               <TextField
                 label="Refund time (UTC)"
@@ -620,12 +816,15 @@ export function JournalActionDialog({
             disabled={
               kind === "changes"
                 ? !reason.trim() ||
+                  (detailed && !chart.isSuccess) ||
                   wallets.some((account) => !account.data || account.isError) ||
                   edits.some(
                     (edit, i) =>
                       !edit.void &&
-                      (!edit.amount.trim() ||
-                        edit.amount.trim() === selected[i].facts.amount),
+                      (!edit.line.amount.trim() ||
+                        !edit.line.walletId ||
+                        !edit.line.effectiveAt ||
+                        (!changed[i] && !followsSource(selected[i]))),
                   )
                 : correcting
                   ? !reason.trim() ||
@@ -637,7 +836,8 @@ export function JournalActionDialog({
                     ? !reason.trim()
                     : !amount.trim() || !wallet.data || wallet.data.archived
             }
-            onClick={propose}
+            type="submit"
+            form="journal-action-form"
           >
             Review {label}
           </Button>

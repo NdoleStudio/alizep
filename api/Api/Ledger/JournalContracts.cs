@@ -12,7 +12,8 @@ public sealed record JournalRequest(string Kind, string EffectiveAt, Guid Wallet
     Guid? CategoryId = null, string? BaseValue = null, string? Rate = null,
     JournalFeeRequest[]? Fees = null, string? StatementReference = null, string? Source = null,
     string? ExternalId = null, Guid? DestinationWalletId = null, string? DestinationAmount = null,
-    Guid? RefundOf = null, int? FeeIndex = null);
+    Guid? RefundOf = null, int? FeeIndex = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notes = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record JournalFeeRequest(Guid CategoryId, string Amount, string? StatementReference = null);
@@ -27,7 +28,7 @@ public sealed record JournalPostingResponse(Guid Id, Guid GroupId, long Sequence
     JournalEntryResponse[] Entries);
 public sealed record JournalFactsResponse(Guid WalletId, string Amount, Guid? CategoryId, string? BaseValue,
     string? Rate, string? StatementReference, JournalFeeRequest[] Fees, Guid? DestinationWalletId, string? DestinationAmount,
-    Guid? RefundOf, int? FeeIndex);
+    Guid? RefundOf, int? FeeIndex, string? Notes = null);
 public sealed record JournalEntryResponse(Guid AccountId, int Ordinal, string Currency, string Native,
     string Book, string Economic, Guid? RatePointId, string? StatementReference);
 
@@ -37,7 +38,8 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? DestinationWalletId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? DestinationAmount,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? RefundOf,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? FeeIndex)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? FeeIndex,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notes = null)
 {
     public static JournalInput Parse(JournalRequest request, string? groupSource)
     {
@@ -88,7 +90,7 @@ internal sealed record JournalInput(string Kind, DateTimeOffset EffectiveAt, Gui
             Text(request.Source, 128, "source") ?? groupSource,
             Text(request.ExternalId, 128, "externalId"), request.DestinationWalletId,
             request.DestinationAmount is null ? null : PositiveMoney(request.DestinationAmount, "destinationAmount"),
-            request.RefundOf, request.FeeIndex);
+            request.RefundOf, request.FeeIndex, Text(request.Notes, 512, "notes"));
     }
 
     public static string? Text(string? value, int limit, string field)

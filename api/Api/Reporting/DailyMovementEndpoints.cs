@@ -15,6 +15,7 @@ public sealed record DailyMovementPublication(Guid Id, DateOnly Date, long Sourc
 public sealed record DailyMovementItem(Guid AccountId, string Currency, string NativeDebit, string NativeCredit, string NativeNet,
     string BookDebit, string BookCredit, string BookNet);
 public sealed record OperatingTotals(string Income, string Expenses, string Profit, string RealisedFx);
+public sealed record AllTimeOperatingReport(long Revision, string BaseCurrency, OperatingTotals Operating);
 public sealed record OperatingDay(DateOnly Date, Guid PublicationId, OperatingTotals Operating);
 public sealed record MonthlyOperatingReport(string Month, string BaseCurrency, string TimeZone, long SourceRevision,
     long LedgerRevision, DateTimeOffset? SourceRecordedAt, DateTimeOffset PublicationRecordedAt, OperatingTotals Operating,
@@ -27,12 +28,32 @@ internal static class DailyMovementEndpoints
 {
     public static void MapDailyMovementEndpoints(this IEndpointRouteBuilder routes)
     {
+        Describe<AllTimeOperatingReport>(routes.MapGet("/v1/organisations/{organisationId:guid}/reports/all-time-operating",
+            AllTimeAsync).WithTags("Reports"), "GetAllTimeOperating", AuthConstants.FinancialRead);
         Describe<MonthlyOperatingReport>(routes.MapGet("/v1/organisations/{organisationId:guid}/reports/monthly-operating",
             MonthAsync).WithTags("Reports"), "GetMonthlyOperating", AuthConstants.FinancialRead);
         var group = routes.MapGroup("/v1/organisations/{organisationId:guid}/reports/daily-movements").WithTags("Reports");
         Describe<DailyMovementPage>(group.MapGet("", GetAsync), "GetDailyMovements", AuthConstants.FinancialRead);
         Describe<DailyMovementPublication>(group.MapPost("", PublishAsync), "PublishDailyMovements", AuthConstants.ClerkAdmin, 201);
     }
+
+    private static Task<IResult> AllTimeAsync(Guid organisationId, ClaimsPrincipal user, LedgerAdministration ledger,
+        IDailyMovementRepository db, CancellationToken ct, long? revision = null) =>
+        ledger.ReadAsync(organisationId, user, async (org, current) =>
+        {
+            var pin = revision ?? current;
+            if (pin < 0 || pin > current)
+                return Invalid("revision", "Select an existing ledger revision.");
+            try
+            {
+                var totals = Totals(await db.AllTimeAsync(organisationId, pin, ct));
+                return Results.Ok(new AllTimeOperatingReport(pin, org.BaseCurrency, totals));
+            }
+            catch (OverflowException)
+            {
+                return Conflict("report_overflow", "Operating totals exceed the supported range.");
+            }
+        }, ct);
 
     private static Task<IResult> MonthAsync(Guid organisationId, string month, ClaimsPrincipal user, LedgerAdministration ledger,
         IDailyMovementRepository db, CancellationToken ct, long? revision = null) =>

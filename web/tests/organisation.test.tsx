@@ -46,6 +46,18 @@ vi.mock("@clerk/react", () => ({
 vi.mock("@/lib/use-api", () => ({
   useApi: () => ({
     reports: {
+      getAllTimeOperating: async () => ({
+        data: {
+          revision: 1,
+          baseCurrency: "XAF",
+          operating: {
+            income: "30.00",
+            expenses: "12.00",
+            profit: "18.00",
+            realisedFx: "0.00",
+          },
+        },
+      }),
       getWalletOverview: async () => ({
         data: {
           at: "2026-10-01T12:00:00Z",
@@ -343,9 +355,15 @@ describe("identity isolation", () => {
     expect(
       await screen.findByText("No active wallets in this organisation."),
     ).toBeInTheDocument();
-    expect(previous.getQueryCache().findAll({ type: "active" })).toHaveLength(
-      2,
-    );
+    expect(await screen.findByText("18.00")).toHaveTextContent("18.00 XAF");
+    expect(
+      previous.getQueryState([
+        "accounts",
+        organisation.id,
+        "all-time-operating",
+        1,
+      ])?.status,
+    ).toBe("success");
     expect(
       previous.getQueryState(["accounts", organisation.id, "wallet-overview"])
         ?.status,
@@ -359,6 +377,7 @@ describe("identity isolation", () => {
     );
     expect(previous.getQueryCache().getAll()).toHaveLength(0);
     expect(previous.getMutationCache().getAll()).toHaveLength(0);
+    expect(screen.queryByText("18.00")).not.toBeInTheDocument();
     expect(scopedClient).not.toBe(previous);
     expect(screen.queryByText(organisation.id)).not.toBeInTheDocument();
   });

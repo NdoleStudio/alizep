@@ -111,6 +111,12 @@ public sealed class DailyMovementTests(PostgresFixture database)
             }
         }), HttpStatusCode.Created);
         var selected = group.GetProperty("revision").GetInt64();
+        var allTime = root + "/reports/all-time-operating";
+        var activity = (await ReadAsync(await member.GetAsync(allTime, Ct))).GetProperty("operating");
+        Assert.Equal("-19.00", activity.GetProperty("profit").GetString());
+        Assert.Equal("4.00", activity.GetProperty("realisedFx").GetString());
+        await AuthenticationTests.AssertProblem(await member.GetAsync($"{allTime}?revision={selected + 1}", Ct),
+            HttpStatusCode.BadRequest, "validation_failed");
         Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(route + "?date=" + Day, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(member, route, new { date = Day })).StatusCode);
 
@@ -166,7 +172,10 @@ public sealed class DailyMovementTests(PostgresFixture database)
         var sales = await CreateAccountAsync(admin, root, "SALES", "category", "income");
         var cost = await CreateAccountAsync(admin, root, "COST", "category", "expense");
         var fees = await CreateAccountAsync(admin, root, "FEES", "category", "expense");
-        await ReadAsync(await PostAsync(admin, root + "/groups", new
+        var allTime = root + "/reports/all-time-operating";
+        var empty = await ReadAsync(await admin.GetAsync(allTime, Ct));
+        Assert.Equal("0.00", empty.GetProperty("operating").GetProperty("profit").GetString());
+        var sale = await ReadAsync(await PostAsync(admin, root + "/groups", new
         {
             reference = "operating-margin",
             journals = new object[]
@@ -178,6 +187,9 @@ public sealed class DailyMovementTests(PostgresFixture database)
                     amount = "7000", fees = new[] { new { categoryId = fees, amount = "70" } } }
             }
         }), HttpStatusCode.Created);
+        var pin = sale.GetProperty("revision").GetInt64();
+        var current = await ReadAsync(await admin.GetAsync(allTime, Ct));
+        Assert.Equal("68.00", current.GetProperty("operating").GetProperty("profit").GetString());
         await ReadAsync(await PostAsync(admin, route, new { date = Day }), HttpStatusCode.Created);
         var page = await ReadAsync(await admin.GetAsync(route + $"?date={Day}&limit=1", Ct));
         var totals = page.GetProperty("operating");
@@ -185,6 +197,12 @@ public sealed class DailyMovementTests(PostgresFixture database)
         Assert.Equal("7142.00", totals.GetProperty("expenses").GetString());
         Assert.Equal("68.00", totals.GetProperty("profit").GetString());
         Assert.Equal("0.00", totals.GetProperty("realisedFx").GetString());
+        var change = new { journalId = sale.GetProperty("journals")[2].GetGuid(), expectedVersion = pin, @void = true };
+        await ReadAsync(await PostAsync(admin, root + "/corrections", new { reason = "void expense", changes = new[] { change } }));
+        var revised = await ReadAsync(await admin.GetAsync(allTime, Ct));
+        Assert.Equal("7138.00", revised.GetProperty("operating").GetProperty("profit").GetString());
+        var pinned = await ReadAsync(await admin.GetAsync($"{allTime}?revision={pin}", Ct));
+        Assert.Equal(totals.GetRawText(), pinned.GetProperty("operating").GetRawText());
     }
 
     [Fact]

@@ -311,17 +311,27 @@ Retry a lost queue or confirmation response in the open dialog to reuse its key.
 
 Use Transactions to search by exact reference and inspect posted entries.
 Select **Broader search** before submitting to match part of a group reference,
-description, statement reference, posting account name or code, or a full
+description, journal notes, statement reference, posting account name or code, or a full
 account UUID. Text matching is case-sensitive. Clear the field and submit
 to show all groups. Search returns the whole matching group, not just the
 matching line. The date order and details use the list's ledger revision.
+Admins can add a group description, notes on each event and separate statement
+references on each fee. **Append event** adds one event to the displayed
+group without creating a second group. Review the group ID and event before
+posting. Historical appends use the same explicit replay and queue choices.
 Admins can review a group of events, post it and retry an uncertain submission
 with the same command key while the review remains open. For a collection or
 expense, **Correct amount** replaces only the amount after a reason and review.
 The original effective instant, accounts, fees, rate settings and provider
 references are preserved. The API checks the journal version and linked refunds.
+Use **Edit details** for a full journal replacement. Review the effective
+instant including offset, wallets, category, consideration, fees, references
+and notes. Provider identities and return links are preserved. Group reference
+and description are not journal fields and cannot be rewritten by a correction.
 For linked changes within a group, use **Include in correction** on each
-journal, then review the selected amounts or voids together. A single reason
+journal, then review the selected details, amounts or voids together. Include
+linked returns when changing the source category even if amounts stay fixed.
+A single reason
 and idempotency key cover the entire correction, up to 50 journals.
 Refunds and fee recoveries accept an optional UTC time. Leaving it blank
 uses the instant you open review. If the wallet has later activity, choose
@@ -344,6 +354,9 @@ job. Members can follow progress by selecting the same day. The last published
 report stays visible until the replacement is ready.
 Monthly operating results use a complete set of daily publications at one
 revision. Select **View month** again to check for a newer complete report.
+Dashboard shows **All-time results** at the wallet revision, independent of
+which days or months have been published. Refresh balances to pick up new
+postings and corrections. Realised FX is separate from operating profit.
 Dashboard and Reports share the income, expense and operating profit trend
 chart. Select a measure to compare days; the table below retains the exact
 amounts. The dashboard is read-only. Use Reports to manage publication.

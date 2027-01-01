@@ -966,7 +966,7 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var cost = await Account(admin, path, "FULFILMENT", "category", "expense");
         var other = await Account(admin, path, "OTHER", "category", "expense");
         var expense = new { kind = "expense", effectiveAt = Start, walletId = wallet, categoryId = cost,
-            amount = "10", statementReference = "bank-437" };
+            amount = "10", statementReference = "bank-437", notes = "Dispatch confirmed" };
         var groups = path + "/groups";
         var group = await Read(await Post(admin, groups, new
         {
@@ -976,18 +976,24 @@ public sealed class JournalPostingTests(PostgresFixture database)
         var journalId = group.GetProperty("journals")[0].GetGuid();
         var id = group.GetProperty("id").GetGuid();
         await Read(await Post(admin, groups, new { reference = "second", journals = new[] {
-            expense with { categoryId = other, statementReference = "bank-900" } } }), HttpStatusCode.Created);
+            expense with { categoryId = other, statementReference = "bank-900", notes = "Pending" } } }), HttpStatusCode.Created);
         async Task<Guid[]> Search(string term, string extra = "")
         {
             var page = await Read(await admin.GetAsync($"{groups}?order=newest&search={Uri.EscapeDataString(term)}{extra}", Ct));
             return page.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()).ToArray();
         }
-        foreach (var term in new[] { "ceipt", "%", "discount", "FULFIL", cost.ToString(), "437" })
+        foreach (var term in new[] { "ceipt", "%", "discount", "FULFIL", cost.ToString(), "437", "confirmed" })
             Assert.Equal(id, Assert.Single(await Search(term)));
         Assert.Empty(await Search("_"));
         var change = new { journalId, expectedVersion = revision,
-            replacement = expense with { categoryId = other, statementReference = "replacement" } };
+            replacement = expense with { categoryId = other, statementReference = "replacement", notes = "Delivered" } };
         await Read(await Post(admin, path + "/corrections", new { reason = "correct expense", changes = new[] { change } }));
+        var journal = $"{path}/journals/{journalId}";
+        Assert.Equal("Delivered", (await Read(await admin.GetAsync(journal, Ct))).GetProperty("facts").GetProperty("notes").GetString());
+        Assert.Equal("Dispatch confirmed", (await Read(await admin.GetAsync($"{journal}?revision={revision}", Ct)))
+            .GetProperty("facts").GetProperty("notes").GetString());
+        Assert.Empty(await Search("confirmed"));
+        Assert.Equal(id, Assert.Single(await Search("confirmed", $"&revision={revision}")));
         Assert.Empty(await Search("437"));
         Assert.Empty(await Search("FULFIL"));
         Assert.Equal(id, Assert.Single(await Search("437", $"&revision={revision}")));

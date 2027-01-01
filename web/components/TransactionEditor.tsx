@@ -34,8 +34,56 @@ const kinds = {
   transfer: "Transfer",
   exchange: "Currency exchange",
 };
+const eventLabels: Record<string, string> = {
+  ...kinds,
+  customerRefund: "Customer refund",
+  providerRefund: "Provider refund",
+  feeRecovery: "Fee recovery",
+};
+export const eventLabel = (kind: string) => eventLabels[kind] ?? kind;
+const amountField = {
+  "& input": { textAlign: "right", fontVariantNumeric: "tabular-nums" },
+};
+export const transactionDialog = {
+  "& .MuiDialog-paper": {
+    m: { xs: 1.5, sm: 4 },
+    width: { xs: "calc(100% - 24px)", sm: "calc(100% - 64px)" },
+    maxHeight: { xs: "calc(100% - 24px)", sm: "calc(100% - 64px)" },
+    borderRadius: 3,
+    bgcolor: "background.paper",
+    backgroundImage: "none",
+    fontVariantNumeric: "tabular-nums",
+  },
+  "& .MuiDialogTitle-root": { px: { xs: 2, sm: 3 }, overflowWrap: "anywhere" },
+  "& .MuiDialogContent-root": { px: { xs: 2, sm: 3 } },
+  "& .MuiDialogActions-root": { px: 2, py: 1.5 },
+  "& .MuiButton-root": {
+    textTransform: "none",
+    borderRadius: 2,
+    minHeight: 40,
+  },
+  "& .MuiOutlinedInput-root": { borderRadius: 2 },
+  "& .MuiButton-root.Mui-focusVisible": {
+    outline: "2px solid",
+    outlineColor: "primary.main",
+    outlineOffset: 2,
+  },
+};
+
+const fields = {
+  display: "grid",
+  gridTemplateColumns: {
+    xs: "minmax(0, 1fr)",
+    sm: "repeat(2, minmax(0, 1fr))",
+  },
+  gap: 2,
+  alignItems: "start",
+  "& > *": { minWidth: 0 },
+};
+
 export type Proposal = {
   body: CreateJournalGroupRequest;
+  appendId?: string;
   key: string;
   replay?: boolean;
   background?: boolean;
@@ -48,12 +96,14 @@ const event = (): JournalRequest => ({
 });
 
 export function TransactionEditor({
+  append,
   close,
   posted,
   queued,
   unresolved,
   retain,
 }: {
+  append?: { id: string; reference: string };
   close: () => void;
   posted: (reference: string) => void;
   queued: (jobId: string) => void;
@@ -63,47 +113,35 @@ export function TransactionEditor({
   const { id, baseCurrency } = useOrganisation();
   const api = useApi();
   const client = useQueryClient();
-  const [reference, setReference] = useState("");
+  const [reference, setReference] = useState(append?.reference ?? "");
+  const [description, setDescription] = useState("");
   const [events, setEvents] = useState<JournalRequest[]>(() => [event()]);
   const [review, setReview] = useState<Proposal | null>(unresolved);
   const uncertain = unresolved !== null;
-  const chart = useQuery({
-    queryKey: ["accounts", id, "posting"],
-    refetchOnWindowFocus: false,
-    gcTime: 0,
-    queryFn: async ({ signal }) => {
-      const rows: AccountResponse[] = [];
-      let cursor: { after: string; revision: string | number } | undefined;
-      do {
-        const page = await api.accounts.listAccounts(
-          id,
-          { ...cursor, limit: 100 },
-          { signal },
-        );
-        rows.push(
-          ...page.data.items.filter(
-            (x) =>
-              !x.archived && x.kind !== "group" && !x.code.startsWith("SYS-"),
-          ),
-        );
-        cursor = page.data.next
-          ? { after: page.data.next, revision: page.data.revision }
-          : undefined;
-      } while (cursor);
-      return rows;
-    },
-  });
+  const chart = usePostingChart();
   const save = useMutation({
     mutationFn: async (proposal: Proposal) => {
       const params = { headers: { "Idempotency-Key": proposal.key } };
-      const { data } = proposal.background
-        ? await api.journals.queueHistoricalGroup(id, proposal.body, params)
-        : await api.journals.createJournalGroup(
-            id,
-            proposal.body,
-            proposal.replay ? { replay: true } : undefined,
-            params,
-          );
+      const replay = proposal.replay ? { replay: true } : undefined;
+      const { appendId, body } = proposal;
+      const { data } = appendId
+        ? proposal.background
+          ? await api.journals.queueHistoricalAppend(
+              id,
+              appendId,
+              body.journals[0],
+              params,
+            )
+          : await api.journals.appendJournal(
+              id,
+              appendId,
+              body.journals[0],
+              replay,
+              params,
+            )
+        : proposal.background
+          ? await api.journals.queueHistoricalGroup(id, body, params)
+          : await api.journals.createJournalGroup(id, body, replay, params);
       if (
         typeof data?.id !== "string" ||
         !data.id.trim() ||
@@ -111,7 +149,12 @@ export function TransactionEditor({
           (!("sourceRevision" in data) ||
             data.sourceRevision == null ||
             typeof data.groupId !== "string" ||
-            !data.groupId.trim())) ||
+            !data.groupId.trim() ||
+            (appendId && data.groupId !== appendId))) ||
+        (!proposal.background &&
+          (!("revision" in data) ||
+            !data.revision ||
+            (appendId && data.id !== appendId))) ||
         !Array.isArray(data.journals) ||
         data.journals.length !== proposal.body.journals.length ||
         !data.journals.every((id) => typeof id === "string" && id.trim())
@@ -154,6 +197,8 @@ export function TransactionEditor({
       for (const name of [
         "accounts",
         "transactions",
+        "group",
+        "monthly",
         "statement",
         "journal",
         "daily",
@@ -164,7 +209,7 @@ export function TransactionEditor({
       close();
     },
   });
-  const accounts = chart.data ?? [];
+  const accounts = chart.data?.filter((account) => !account.archived) ?? [];
   const requiresBackground =
     !uncertain &&
     review?.replay &&
@@ -184,27 +229,37 @@ export function TransactionEditor({
       open
       fullWidth
       maxWidth="sm"
+      sx={transactionDialog}
       onClose={save.isPending || uncertain ? undefined : close}
       aria-labelledby="transaction-title"
     >
       <DialogTitle id="transaction-title">
-        {review ? "Review transaction" : "New transaction"}
+        {review
+          ? "Review transaction"
+          : append
+            ? "Append event"
+            : "New transaction"}
       </DialogTitle>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (!review && chart.isSuccess && reference.trim())
             setReview({
-              body: { reference: reference.trim(), journals: events },
+              appendId: append?.id,
+              body: {
+                reference: reference.trim(),
+                description: description.trim() || undefined,
+                journals: events,
+              },
               key: crypto.randomUUID(),
             });
         }}
         style={{ display: "flex", flexDirection: "column", minHeight: 0 }}
       >
         <DialogContent dividers>
-          {chart.isPending ? (
+          {!review && chart.isPending ? (
             <Typography role="status">Loading accounts…</Typography>
-          ) : chart.isError ? (
+          ) : !review && chart.isError ? (
             <Alert
               severity="error"
               action={
@@ -213,21 +268,27 @@ export function TransactionEditor({
             >
               Unable to load accounts.
             </Alert>
-          ) : !accounts.some((x) => x.kind === "wallet") ? (
+          ) : !review && !accounts.some((x) => x.kind === "wallet") ? (
             <Alert severity="info">
               Create an active wallet in Accounts first.
             </Alert>
           ) : review ? (
             <Stack spacing={2} sx={{ overflowWrap: "anywhere" }}>
               <Typography variant="h2">{review.body.reference}</Typography>
+              {review.appendId && (
+                <Typography>Append to group {review.appendId}</Typography>
+              )}
+              {review.body.description && (
+                <Typography>{review.body.description}</Typography>
+              )}
               {review.body.journals.map((line, i) => (
                 <Box
                   key={i}
                   sx={{ borderTop: 1, borderColor: "divider", pt: 1 }}
                 >
                   <Typography>
-                    {kinds[line.kind as keyof typeof kinds]} ·{" "}
-                    {account(line.walletId)?.name} (
+                    {eventLabel(line.kind)} ·{" "}
+                    {account(line.walletId)?.name ?? line.walletId} (
                     {account(line.walletId)?.code})
                   </Typography>
                   <Typography>
@@ -235,14 +296,17 @@ export function TransactionEditor({
                   </Typography>
                   {line.categoryId && (
                     <Typography>
-                      Category: {account(line.categoryId)?.name} (
+                      Category:{" "}
+                      {account(line.categoryId)?.name ?? line.categoryId} (
                       {account(line.categoryId)?.code})
                     </Typography>
                   )}
                   {line.destinationWalletId && (
                     <Typography>
-                      To: {account(line.destinationWalletId)?.name} (
-                      {account(line.destinationWalletId)?.code}) ·{" "}
+                      To:{" "}
+                      {account(line.destinationWalletId)?.name ??
+                        line.destinationWalletId}{" "}
+                      ({account(line.destinationWalletId)?.code}) ·{" "}
                       {line.destinationAmount ?? line.amount}{" "}
                       {account(line.destinationWalletId)?.currency}
                     </Typography>
@@ -256,9 +320,11 @@ export function TransactionEditor({
                   {line.fees?.map((fee, i) => (
                     <Typography key={i}>
                       Fee: {fee.amount} {account(line.walletId)?.currency} ·{" "}
-                      {account(fee.categoryId)?.code}
+                      {account(fee.categoryId)?.code ?? fee.categoryId}{" "}
+                      {fee.statementReference}
                     </Typography>
                   ))}
+                  {line.notes && <Typography>Notes: {line.notes}</Typography>}
                   <Typography color="text.secondary" variant="body2">
                     {line.effectiveAt} {line.statementReference}
                   </Typography>
@@ -290,12 +356,33 @@ export function TransactionEditor({
             </Stack>
           ) : (
             <Stack spacing={2} sx={{ pt: 1 }}>
-              <TextField
-                required
-                label="Order reference"
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-              />
+              {append ? (
+                <Box sx={{ overflowWrap: "anywhere" }}>
+                  <Typography sx={{ fontWeight: 500 }}>
+                    {append.reference}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Group {append.id}
+                  </Typography>
+                </Box>
+              ) : (
+                <Box sx={fields}>
+                  <TextField
+                    size="small"
+                    required
+                    label="Order reference"
+                    value={reference}
+                    onChange={(e) => setReference(e.target.value)}
+                  />
+                  <TextField
+                    size="small"
+                    label="Group description"
+                    value={description}
+                    slotProps={{ htmlInput: { maxLength: 512 } }}
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </Box>
+              )}
               {events.map((line, index) => (
                 <EventForm
                   key={index}
@@ -309,23 +396,25 @@ export function TransactionEditor({
                   }
                 />
               ))}
-              <Stack direction="row">
-                <Button
-                  type="button"
-                  disabled={events.length >= 50}
-                  onClick={() => setEvents([...events, event()])}
-                >
-                  Add event
-                </Button>
-                {events.length > 1 && (
+              {!append && (
+                <Stack direction="row">
                   <Button
                     type="button"
-                    onClick={() => setEvents(events.slice(0, -1))}
+                    disabled={events.length >= 50}
+                    onClick={() => setEvents([...events, event()])}
                   >
-                    Remove last event
+                    Add event
                   </Button>
-                )}
-              </Stack>
+                  {events.length > 1 && (
+                    <Button
+                      type="button"
+                      onClick={() => setEvents(events.slice(0, -1))}
+                    >
+                      Remove last event
+                    </Button>
+                  )}
+                </Stack>
+              )}
             </Stack>
           )}
         </DialogContent>
@@ -385,13 +474,46 @@ export function TransactionEditor({
   );
 }
 
-function EventForm({
+export function usePostingChart(enabled = true) {
+  const { id } = useOrganisation();
+  const api = useApi();
+  return useQuery({
+    queryKey: ["accounts", id, "posting"],
+    enabled,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const rows: AccountResponse[] = [];
+      let cursor: { after: string; revision: string | number } | undefined;
+      do {
+        const page = await api.accounts.listAccounts(
+          id,
+          { ...cursor, limit: 100 },
+          { signal },
+        );
+        rows.push(
+          ...page.data.items.filter(
+            (x) => x.kind !== "group" && !x.code.startsWith("SYS-"),
+          ),
+        );
+        cursor = page.data.next
+          ? { after: page.data.next, revision: page.data.revision }
+          : undefined;
+      } while (cursor);
+      return rows;
+    },
+  });
+}
+
+export function EventForm({
   line,
+  correcting = false,
   accounts,
   base,
   update,
 }: {
   line: JournalRequest;
+  correcting?: boolean;
   accounts: AccountResponse[];
   base: string;
   update: (line: JournalRequest) => void;
@@ -402,6 +524,10 @@ function EventForm({
   const exchange = line.kind === "exchange";
   const move = exchange || line.kind === "transfer";
   const foreign = !!wallet && wallet.currency !== base;
+  const needsConsideration =
+    foreign &&
+    (opening || (exchange && !!destination && destination.currency !== base));
+  const linked = !!line.refundOf;
   const categories =
     line.kind === "funding"
       ? ["equity", "liability"]
@@ -412,50 +538,71 @@ function EventForm({
           : ["expense"];
   const options = (rows: AccountResponse[]) =>
     rows.map((x) => (
-      <MenuItem key={x.id} value={x.id}>
+      <MenuItem key={x.id} value={x.id} disabled={x.archived}>
         {x.name} ({x.code}) {x.kind === "wallet" && x.currency}
+        {x.archived && " (archived)"}
       </MenuItem>
     ));
   return (
-    <Stack spacing={2} sx={{ borderTop: 1, borderColor: "divider", pt: 2 }}>
-      <TextField
-        select
-        label="Event"
-        value={line.kind}
-        onChange={(e) =>
-          update({
-            ...event(),
-            kind: e.target.value,
-            effectiveAt: line.effectiveAt,
-          })
-        }
-      >
-        {Object.entries(kinds).map(([value, label]) => (
-          <MenuItem key={value} value={value}>
-            {label}
-          </MenuItem>
-        ))}
-      </TextField>
-      <TextField
-        required
-        type="datetime-local"
-        label="Effective time (UTC)"
-        value={line.effectiveAt.slice(0, 19)}
-        slotProps={{ inputLabel: { shrink: true }, htmlInput: { step: 1 } }}
-        onChange={(e) => {
-          const value = e.target.value;
-          update({
-            ...line,
-            effectiveAt: value
-              ? `${value.length === 16 ? value + ":00" : value}Z`
-              : "",
-          });
-        }}
-      />
+    <Box sx={{ ...fields, borderTop: 1, borderColor: "divider", pt: 2 }}>
+      {!linked && (
+        <TextField
+          select
+          size="small"
+          label="Event"
+          value={line.kind}
+          onChange={(e) =>
+            update({
+              ...event(),
+              kind: e.target.value,
+              effectiveAt: line.effectiveAt,
+              source: line.source,
+              externalId: line.externalId,
+              notes: line.notes,
+              statementReference: line.statementReference,
+            })
+          }
+        >
+          {Object.entries(kinds).map(([value, label]) => (
+            <MenuItem key={value} value={value}>
+              {label}
+            </MenuItem>
+          ))}
+        </TextField>
+      )}
+      {correcting ? (
+        <TextField
+          required
+          size="small"
+          label="Effective time (ISO 8601)"
+          helperText="Use Z or a UTC offset, up to 6 fractional digits"
+          value={line.effectiveAt}
+          onChange={(e) => update({ ...line, effectiveAt: e.target.value })}
+        />
+      ) : (
+        <TextField
+          required
+          type="datetime-local"
+          size="small"
+          label="Effective time (UTC)"
+          value={line.effectiveAt.slice(0, 19)}
+          slotProps={{ inputLabel: { shrink: true }, htmlInput: { step: 1 } }}
+          onChange={(e) => {
+            const value = e.target.value;
+            update({
+              ...line,
+              effectiveAt: value
+                ? `${value.length === 16 ? value + ":00" : value}Z`
+                : "",
+            });
+          }}
+        />
+      )}
       <TextField
         select
         required
         label="Wallet"
+        size="small"
         value={line.walletId}
         onChange={(e) =>
           update({
@@ -471,16 +618,20 @@ function EventForm({
       </TextField>
       <TextField
         label={`Amount ${wallet?.currency ?? ""}`}
+        size="small"
+        sx={amountField}
         required
         value={line.amount}
         slotProps={{ htmlInput: { inputMode: "decimal" } }}
         onChange={(e) => update({ ...line, amount: e.target.value })}
       />
-      {!opening && !move && (
+      {!opening && !move && !linked && (
         <TextField
           select
           required
           label="Category"
+          size="small"
+          sx={{ gridColumn: "1 / -1" }}
           value={line.categoryId ?? ""}
           onChange={(e) => update({ ...line, categoryId: e.target.value })}
         >
@@ -497,12 +648,14 @@ function EventForm({
           select
           required
           label="Destination"
+          size="small"
           value={line.destinationWalletId ?? ""}
           onChange={(e) =>
             update({
               ...line,
               destinationWalletId: e.target.value,
               baseValue: undefined,
+              rate: undefined,
             })
           }
         >
@@ -521,44 +674,94 @@ function EventForm({
         <TextField
           required
           label={`Received ${destination?.currency ?? ""}`}
+          sx={amountField}
+          size="small"
           value={line.destinationAmount ?? ""}
           onChange={(e) =>
             update({ ...line, destinationAmount: e.target.value })
           }
         />
       )}
-      {foreign &&
-        (opening ||
-          (exchange && destination && destination.currency !== base)) && (
-          <TextField
-            required
-            label={`Base value in ${base}`}
-            value={line.baseValue ?? ""}
-            onChange={(e) => update({ ...line, baseValue: e.target.value })}
-          />
-        )}
-      {foreign && !opening && !exchange && (
+      {(needsConsideration || (correcting && (opening || exchange))) && (
+        <TextField
+          required={needsConsideration && !line.rate}
+          label={`Base value in ${base}`}
+          sx={amountField}
+          size="small"
+          helperText={
+            needsConsideration
+              ? undefined
+              : `Optional. Leave blank to use the ${base} amount.`
+          }
+          value={line.baseValue ?? ""}
+          onChange={(e) =>
+            update({
+              ...line,
+              baseValue: e.target.value || undefined,
+              rate: undefined,
+            })
+          }
+        />
+      )}
+      {foreign && !opening && (!exchange || needsConsideration) && (
         <TextField
           label="Deal rate (optional)"
-          helperText="Leave blank to use the applicable schedule when needed."
+          sx={amountField}
+          size="small"
+          helperText={
+            exchange
+              ? "Enter either a base value or a source rate."
+              : "Leave blank to use the applicable schedule when needed."
+          }
           value={line.rate ?? ""}
           onChange={(e) =>
-            update({ ...line, rate: e.target.value || undefined })
+            update({
+              ...line,
+              rate: e.target.value || undefined,
+              baseValue: undefined,
+            })
           }
         />
       )}
       <TextField
+        label="Notes"
+        size="small"
+        value={line.notes ?? ""}
+        slotProps={{ htmlInput: { maxLength: 512 } }}
+        onChange={(e) =>
+          update({ ...line, notes: e.target.value || undefined })
+        }
+      />
+      <TextField
         label="Statement reference"
+        size="small"
         value={line.statementReference ?? ""}
         onChange={(e) =>
           update({ ...line, statementReference: e.target.value || undefined })
         }
       />
       {line.fees?.map((fee, i) => (
-        <Stack key={i} spacing={1}>
+        <Box
+          key={i}
+          sx={{
+            ...fields,
+            gridColumn: "1 / -1",
+            borderTop: 1,
+            borderColor: "divider",
+            pt: 1.5,
+          }}
+        >
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ gridColumn: "1 / -1" }}
+          >
+            Fee {i + 1}
+          </Typography>
           <TextField
             select
             required
+            size="small"
             label="Fee category"
             value={fee.categoryId}
             onChange={(e) =>
@@ -579,6 +782,8 @@ function EventForm({
           <TextField
             required
             label="Fee amount"
+            size="small"
+            sx={amountField}
             value={fee.amount}
             onChange={(e) =>
               update({
@@ -589,19 +794,38 @@ function EventForm({
               })
             }
           />
+          <TextField
+            label="Fee statement reference"
+            size="small"
+            value={fee.statementReference ?? ""}
+            slotProps={{ htmlInput: { maxLength: 128 } }}
+            onChange={(e) =>
+              update({
+                ...line,
+                fees: line.fees?.map((x, j) =>
+                  i === j
+                    ? { ...x, statementReference: e.target.value || undefined }
+                    : x,
+                ),
+              })
+            }
+          />
           <Button
             type="button"
+            color="inherit"
+            sx={{ justifySelf: "end", color: "text.secondary" }}
             onClick={() =>
               update({ ...line, fees: line.fees?.filter((_, j) => j !== i) })
             }
           >
             Remove fee
           </Button>
-        </Stack>
+        </Box>
       ))}
-      {!opening && (
+      {!opening && !linked && (
         <Button
           type="button"
+          sx={{ justifySelf: "start" }}
           disabled={(line.fees?.length ?? 0) >= 16}
           onClick={() =>
             update({
@@ -613,6 +837,6 @@ function EventForm({
           Add fee
         </Button>
       )}
-    </Stack>
+    </Box>
   );
 }
