@@ -252,6 +252,12 @@ balance, non-void, initial valuation and batch sealing constraints. Direct
 valuations carry a revision; staged ones reference a private batch whose
 publication supplies the effective revision. Do not mutate sealed batches.
 
+For transaction browsing, pin the list revision through group membership
+and each journal read. Membership requires a group and at least one version
+of the journal visible at that revision, in original sequence order. Keep
+voided journals in history. A refund appended at R12 with an R9 effective
+date is absent when opening an R10 list, even after R12 has published.
+
 ## Exchange rate schedules
 
 Source: [RateEndpoints](../api/Api/Ledger/RateEndpoints.cs),

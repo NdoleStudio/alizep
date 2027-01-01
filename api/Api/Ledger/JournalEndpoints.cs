@@ -50,13 +50,16 @@ internal static class JournalEndpoints
         }, ct);
 
     private static Task<IResult> GetGroupAsync(Guid organisationId, Guid id, ClaimsPrincipal user,
-        LedgerAdministration ledger, IJournalRepository repository, CancellationToken ct) =>
-        ledger.ReadAsync(organisationId, user, async (_, _) =>
+        LedgerAdministration ledger, IJournalRepository repository, CancellationToken ct, long? revision = null) =>
+        ledger.ReadAsync(organisationId, user, async (_, current) =>
         {
+            var selected = revision ?? current;
+            if (selected < 0 || selected > current)
+                return Invalid("revision", "Select an existing ledger revision.");
             var group = await repository.FindGroupAsync(organisationId, id, ct);
-            if (group is null)
+            if (group is null || group.Revision > selected)
                 return Results.NotFound();
-            var journals = await repository.GroupJournalIdsAsync(organisationId, id, ct);
+            var journals = await repository.GroupJournalIdsAsync(organisationId, id, selected, ct);
             return Results.Ok(new JournalGroupResponse(id, group.Reference, group.Description,
                 group.Source, group.ExternalId, journals));
         }, ct);

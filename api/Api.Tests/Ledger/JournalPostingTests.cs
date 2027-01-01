@@ -943,6 +943,11 @@ public sealed class JournalPostingTests(PostgresFixture database)
         Assert.Equal(appended.GetRawText(), (await Read(await Post(admin, route + "/journals", second, key), HttpStatusCode.Created)).GetRawText());
         var prior = group.GetProperty("revision").GetInt64();
         Assert.Equal(prior + 1, appended.GetProperty("revision").GetInt64());
+        var pinned = await Read(await admin.GetAsync(route + "?revision=" + prior, Ct));
+        Assert.Equal(group.GetProperty("journals").GetRawText(), pinned.GetProperty("journals").GetRawText());
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(route + "?revision=" + (prior - 1), Ct)).StatusCode);
+        await AuthenticationTests.AssertProblem(await admin.GetAsync(route + "?revision=" + (prior + 2), Ct),
+            HttpStatusCode.BadRequest, "validation_failed");
         var journal = path + "/journals/" + appended.GetProperty("journals")[0].GetGuid();
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(journal + "?revision=" + prior, Ct)).StatusCode);
         Assert.Equal("provider", (await Read(await admin.GetAsync(journal, Ct))).GetProperty("source").GetString());

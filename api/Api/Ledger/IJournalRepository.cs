@@ -7,7 +7,7 @@ public interface IJournalRepository
 {
     Task<JournalGroupItem[]?> ListGroupsAsync(Guid org, long revision, string? reference, Guid? after, int take, CancellationToken ct);
     Task<JournalGroup?> FindGroupAsync(Guid org, Guid id, CancellationToken ct);
-    Task<Guid[]> GroupJournalIdsAsync(Guid org, Guid groupId, CancellationToken ct);
+    Task<Guid[]> GroupJournalIdsAsync(Guid org, Guid groupId, long revision, CancellationToken ct);
     Task<PublishedJournal?> ReadAsync(Guid org, Guid id, long revision, CancellationToken ct);
     Task<JournalVersion?> OriginalAsync(Guid org, Guid groupId, Guid journalId, long revision, CancellationToken ct);
     Task<decimal> RefundedAsync(Guid org, Guid original, int? feeIndex, long revision, CancellationToken ct);

@@ -173,6 +173,9 @@ async function noOverflow(page: Page) {
 }
 
 test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
+  const journalAt = (id: string, revision: number) =>
+    `https://api.alizep.test/**/journals/${id}?revision=${revision}`;
+
   test("only admins can open and page organisation audit history", async ({
     page,
   }) => {
@@ -259,7 +262,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       const req = route.request();
       if (req.method() === "GET")
         return route.fulfill({
-          json: req.url().endsWith("/groups/order")
+          json: req.url().endsWith("/groups/order?revision=3")
             ? group
             : { items: [group], next: null, revision: 3 },
         });
@@ -314,7 +317,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         },
       });
     });
-    await page.route("https://api.alizep.test/**/journals/expense", (route) =>
+    await page.route(journalAt("expense", 3), (route) =>
       route.fulfill({
         json: {
           id: "expense",
@@ -431,9 +434,9 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       const req = route.request();
       if (req.method() === "GET")
         return route.fulfill({
-          json: req.url().endsWith("/groups/order")
+          json: req.url().endsWith("/groups/order?revision=9")
             ? group
-            : req.url().endsWith("/groups/other")
+            : req.url().endsWith("/groups/other?revision=9")
               ? other
               : { items: [group, other], next: null, revision: 9 },
         });
@@ -456,11 +459,15 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         json: { id: "order", revision: 10, journals: ["refund"] },
       });
     });
-    await page.route("https://api.alizep.test/**/journals/*sale", (route) =>
+    await page.route(journalAt("*sale", 9), (route) =>
       route.fulfill({
         json: {
-          id: route.request().url().endsWith("/sale") ? "sale" : "other-sale",
-          groupId: route.request().url().endsWith("/sale") ? "order" : "other",
+          id: route.request().url().endsWith("/sale?revision=9")
+            ? "sale"
+            : "other-sale",
+          groupId: route.request().url().endsWith("/sale?revision=9")
+            ? "order"
+            : "other",
           effectiveAt: "2026-10-01T00:00:00Z",
           kind: "collection",
           version: 3,
@@ -1147,12 +1154,12 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       };
       await page.route("https://api.alizep.test/**/groups**", (route) =>
         route.fulfill({
-          json: route.request().url().endsWith("/groups/order")
+          json: route.request().url().endsWith("/groups/order?revision=10")
             ? group
             : { items: [group], next: null, revision: 10 },
         }),
       );
-      await page.route("https://api.alizep.test/**/journals/sale", (route) =>
+      await page.route(journalAt("sale", 10), (route) =>
         route.fulfill({
           json: {
             ...identity,
@@ -1735,7 +1742,7 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
       };
       await page.route("https://api.alizep.test/**/groups**", (route) =>
         route.fulfill({
-          json: route.request().url().endsWith("/groups/order")
+          json: route.request().url().endsWith("/groups/order?revision=9")
             ? group
             : { items: [group], next: null, revision: 9 },
         }),
@@ -1751,8 +1758,8 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
         }),
       );
       const effectiveAt = "2026-10-01T12:00:00.000001Z";
-      await page.route("https://api.alizep.test/**/journals/*", (route) => {
-        const refund = route.request().url().endsWith("/refund");
+      await page.route(journalAt("*", 9), (route) => {
+        const refund = route.request().url().endsWith("/refund?revision=9");
         return route.fulfill({
           json: {
             id: refund ? "refund" : "sale",
@@ -1877,12 +1884,12 @@ test.describe("mock fixture (real UI/adapter, mocked Clerk and HTTP)", () => {
     const group = { id: "order", reference: "Order ABC", journals: ["sale"] };
     await page.route("https://api.alizep.test/**/groups**", (route) =>
       route.fulfill({
-        json: route.request().url().endsWith("/groups/order")
+        json: route.request().url().endsWith("/groups/order?revision=2")
           ? group
           : { items: [group], next: null, revision: 2 },
       }),
     );
-    await page.route("https://api.alizep.test/**/journals/sale", (route) =>
+    await page.route(journalAt("sale", 2), (route) =>
       route.fulfill({
         json: {
           kind: "collection",

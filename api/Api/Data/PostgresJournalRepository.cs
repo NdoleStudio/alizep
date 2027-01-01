@@ -24,8 +24,9 @@ internal sealed class PostgresJournalRepository(AlizepDbContext db) : IJournalRe
     public Task<JournalGroup?> FindGroupAsync(Guid org, Guid id, CancellationToken ct) =>
         db.JournalGroups.AsNoTracking().SingleOrDefaultAsync(x => x.OrganisationId == org && x.Id == id, ct);
 
-    public Task<Guid[]> GroupJournalIdsAsync(Guid org, Guid groupId, CancellationToken ct) =>
+    public Task<Guid[]> GroupJournalIdsAsync(Guid org, Guid groupId, long revision, CancellationToken ct) =>
         db.Journals.Where(x => x.OrganisationId == org && x.GroupId == groupId)
+            .Where(x => History(org, revision).Any(v => v.JournalId == x.Id))
             .OrderBy(x => x.Sequence).Select(x => x.Id).ToArrayAsync(ct);
 
     private IQueryable<JournalVersion> History(Guid org, long revision) =>
