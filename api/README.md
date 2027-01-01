@@ -117,7 +117,10 @@ remaining refundable quantity. The refund uses its own effective quote.
   read permission. All three accept an optional `revision` (default: current).
   Carry the list revision through group and journal reads. Groups created later
   return 404; later appends are excluded. Voids remain in group history.
-  Filter the group list by its exact `reference`.
+  Filter the group list by its exact `reference`. Optional `order=newest`
+  or `order=oldest` sorts by the first journal's effective time and includes
+  `effectiveAt` on each item. Omit `order` for the original ID order.
+  Keep the same order, reference and revision when passing `after`.
   Entry `book` amounts are signed base-currency values (debit positive), and
   `native` and `economic` values are preserved separately.
 

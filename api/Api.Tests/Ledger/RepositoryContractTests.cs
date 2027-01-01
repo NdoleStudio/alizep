@@ -51,7 +51,7 @@ public sealed class RepositoryContractTests(PostgresFixture database)
         Assert.Null(await ledger.ReceiptAsync(outsider, "test", key, ct));
         Assert.Equal("order", (await groups.FindGroupAsync(owner, group.Id, ct))?.Reference);
         Assert.Null(await groups.FindGroupAsync(outsider, group.Id, ct));
-        Assert.Empty((await groups.ListGroupsAsync(owner, 0, null, null, 10, ct))!);
+        Assert.Empty((await groups.ListGroupsAsync(owner, 0, null, null, null, 10, ct))!);
         await snapshot.CommitAsync(ct);
     }
 

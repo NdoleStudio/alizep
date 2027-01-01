@@ -160,7 +160,9 @@ the new adapter. A passing in-memory CRUD test is insufficient.
   and submit. A generated `int64` can be `number | string`; do not round
   revision IDs through floating point. Check response shape before dropping
   a pending command. A lost response is not a failed posting.
-- `Transactions` captures the selected page's ledger revision when opening
+- `Transactions` requests newest-first or oldest-first ordering from the
+  API and displays the first journal's effective time in the organisation's
+  time zone. It captures the selected page's ledger revision when opening
   a group. Both group and journal requests and cache keys use that revision;
   refresh the list and reopen to inspect newer activity.
 - `TransactionEditor`, `JournalActionDialog` and `CorrectionProgress` separate

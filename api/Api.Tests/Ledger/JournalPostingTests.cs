@@ -918,6 +918,48 @@ public sealed class JournalPostingTests(PostgresFixture database)
     }
 
     [Fact]
+    public async Task Group_date_order_pins_the_first_journal_and_pages_through_ties()
+    {
+        await using var app = new FoundationFactory(database.ConnectionString);
+        using var admin = app.ClerkClient($"org_{Guid.NewGuid():N}");
+        var path = $"/v1/organisations/{await ApiKeyTests.CreateOrganisation(admin)}";
+        var wallet = await Account(admin, path, "WALLET", "wallet", "asset", "XAF");
+        var cost = await Account(admin, path, "COST", "category", "expense");
+        var expense = new { kind = "expense", effectiveAt = Start, walletId = wallet, categoryId = cost, amount = "10" };
+        var groups = path + "/groups";
+        async Task<Guid> Create(string reference, string instant) =>
+            (await Read(await Post(admin, groups, new { reference, journals = new[] { expense with { effectiveAt = instant } } }),
+                HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        var original = await Create("original", Start);
+        var a = await Create("a", Later);
+        var b = await Create("b", Later);
+        await Read(await Post(admin, $"{groups}/{original}/journals", expense with { effectiveAt = "2026-10-03T00:00:00Z" }),
+            HttpStatusCode.Created);
+        var first = await Read(await admin.GetAsync(groups + "?order=newest&limit=1", Ct));
+        var cursor = first.GetProperty("next").GetGuid();
+        Assert.Contains(cursor, new[] { a, b });
+        var revision = first.GetProperty("revision").GetInt64();
+        await Create("later", "2026-10-04T00:00:00Z");
+        var rest = await Read(await admin.GetAsync($"{groups}?order=newest&revision={revision}&after={cursor}", Ct));
+        Assert.Equal(new[] { cursor == a ? b : a, original },
+            rest.GetProperty("items").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()));
+        var oldest = await Read(await admin.GetAsync(groups + "?order=oldest", Ct));
+        Assert.Equal(original, oldest.GetProperty("items")[0].GetProperty("id").GetGuid());
+        var detail = await Read(await admin.GetAsync($"{groups}/{original}", Ct));
+        var journalId = detail.GetProperty("journals")[0].GetGuid();
+        var journal = await Read(await admin.GetAsync($"{path}/journals/{journalId}", Ct));
+        var change = new { journalId, expectedVersion = journal.GetProperty("version").GetInt64(),
+            replacement = expense with { effectiveAt = "2026-10-05T00:00:00Z" } };
+        await Read(await Post(admin, path + "/corrections", new { reason = "correct date", changes = new[] { change } }));
+        var refreshed = await Read(await admin.GetAsync(groups + "?order=newest", Ct));
+        Assert.Equal(original, refreshed.GetProperty("items")[0].GetProperty("id").GetGuid());
+        var pinned = await Read(await admin.GetAsync($"{groups}?order=oldest&revision={revision}", Ct));
+        Assert.Equal(DateTimeOffset.Parse(Start), pinned.GetProperty("items")[0].GetProperty("effectiveAt").GetDateTimeOffset());
+        await AuthenticationTests.AssertProblem(await admin.GetAsync(groups + "?order=unknown", Ct),
+            HttpStatusCode.BadRequest, "validation_failed");
+    }
+
+    [Fact]
     public async Task Appended_event_has_a_new_publication_revision_but_keeps_group_identity()
     {
         await using var app = new FoundationFactory(database.ConnectionString);

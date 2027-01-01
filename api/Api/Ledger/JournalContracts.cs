@@ -20,7 +20,7 @@ public sealed record JournalFeeRequest(Guid CategoryId, string Amount, string? S
 public sealed record JournalGroupReceipt(Guid Id, long Revision, Guid[] Journals);
 public sealed record JournalGroupResponse(Guid Id, string Reference, string? Description, string? Source,
     string? ExternalId, Guid[] Journals);
-public sealed record JournalGroupItem(Guid Id, string Reference, string? Description);
+public sealed record JournalGroupItem(Guid Id, string Reference, string? Description, DateTimeOffset? EffectiveAt = null);
 public sealed record JournalGroupPage(long Revision, JournalGroupItem[] Items, Guid? Next);
 public sealed record JournalPostingResponse(Guid Id, Guid GroupId, long Sequence, long Revision, long Version,
     DateTimeOffset EffectiveAt, string Kind, string? Source, string? ExternalId, JournalFactsResponse Facts,
